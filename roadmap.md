@@ -1,0 +1,14 @@
+# Pi, Your Personal Ai — roadmap
+
+- [x] Design system (parchment / forest green, Lora + Inter) and Pi emblem
+- [x] Chat page with saved chats list (separate chats, stored on device), each chat at its own URL
+- [x] Welcome screen + starter chips, Normal/Thinking mode toggle
+- [x] Attachments: JSON/TXT/MD/PDF/photos with preview bar; memory files kept for context
+- [x] Settings drawer: export/import backup, optional OpenRouter key override, memory list
+- [x] Server chat endpoint via OpenRouter with free-model fallback (key stored as secret)
+- [x] PWA manifest + icon + guarded service worker (PWABuilder-ready)
+- [x] Head metadata, tests, verify in browser
+
+## Open
+- [ ] Live replies: the OpenRouter key from chat is rejected by OpenRouter ("User not found") — waiting on a new key from Abhiraj.
+- [ ] Confirm /sw.js is produced in the published build (check after first publish).

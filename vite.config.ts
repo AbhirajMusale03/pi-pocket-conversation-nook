@@ -8,11 +8,62 @@
 // hosting already compresses at the edge.
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
     server: { entry: "server" },
+  },
+  vite: {
+    plugins: [
+      // Generates /sw.js only. The manifest is the static public/manifest.webmanifest, and
+      // registration happens solely in src/lib/pwa-register.ts (never in dev or preview).
+      VitePWA({
+        strategies: "generateSW",
+        filename: "sw.js",
+        registerType: "autoUpdate",
+        injectRegister: null,
+        manifest: false,
+        devOptions: { enabled: false },
+        workbox: {
+          // Server-rendered app: no index.html shell to fall back to.
+          navigateFallback: null,
+          globPatterns: ["**/*.{js,css,svg,png,ico,webmanifest,woff2}"],
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          runtimeCaching: [
+            {
+              // Pages: always try the network first so updates show immediately.
+              urlPattern: ({ request, url }) =>
+                request.mode === "navigate" &&
+                !url.pathname.startsWith("/~oauth") &&
+                !url.pathname.startsWith("/api/"),
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "pi-pages",
+                networkTimeoutSeconds: 4,
+                expiration: { maxEntries: 20 },
+              },
+            },
+            {
+              // Hashed build assets never change.
+              urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/assets/"),
+              handler: "CacheFirst",
+              options: { cacheName: "pi-assets", expiration: { maxEntries: 200 } },
+            },
+            {
+              urlPattern: ({ url }) =>
+                url.origin === "https://fonts.googleapis.com" || url.origin === "https://fonts.gstatic.com",
+              handler: "StaleWhileRevalidate",
+              options: { cacheName: "pi-fonts", expiration: { maxEntries: 20 } },
+            },
+          ],
+        },
+      }),
+    ],
   },
 });

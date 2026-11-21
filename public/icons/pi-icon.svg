@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#FAF7F2"/>
+  <circle cx="256" cy="256" r="216" fill="#163329"/>
+  <circle cx="256" cy="256" r="216" fill="none" stroke="#22493B" stroke-width="6"/>
+  <text x="250" y="304" text-anchor="middle" font-family="Lora, Georgia, 'Times New Roman', serif" font-style="italic" font-weight="600" font-size="190" fill="#FAF7F2">Pi</text>
+  <circle cx="392" cy="392" r="34" fill="#34C47A" stroke="#FAF7F2" stroke-width="12"/>
+</svg>

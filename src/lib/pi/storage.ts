@@ -1,0 +1,213 @@
+/**
+ * Everything Pi remembers lives on this device in localStorage:
+ * chat list, each chat's messages, memory files and settings.
+ */
+import { useSyncExternalStore } from "react";
+
+import type { Memory, PiMode, PiUIMessage, Thread } from "./types";
+
+const THREADS_KEY = "pi.threads.v1";
+const MEMORIES_KEY = "pi.memories.v1";
+const SETTINGS_KEY = "pi.settings.v1";
+const messagesKey = (id: string) => `pi.messages.${id}`;
+
+export type Settings = { apiKey: string; mode: PiMode };
+const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal" };
+const EMPTY_THREADS: Thread[] = [];
+const EMPTY_MEMORIES: Memory[] = [];
+
+export class StorageFullError extends Error {
+  constructor() {
+    super("This phone's storage for Pi is full. Export a backup and delete some old chats.");
+    this.name = "StorageFullError";
+  }
+}
+
+const listeners = new Set<() => void>();
+const cache = new Map<string, { raw: string | null; value: unknown }>();
+
+function emit() {
+  for (const l of listeners) l();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key?.startsWith("pi.")) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function read<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  const raw = window.localStorage.getItem(key);
+  const hit = cache.get(key);
+  if (hit && hit.raw === raw) return hit.value as T;
+  let value: T = fallback;
+  if (raw) {
+    try {
+      value = JSON.parse(raw) as T;
+    } catch {
+      value = fallback;
+    }
+  }
+  cache.set(key, { raw, value });
+  return value;
+}
+
+function write(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    throw new StorageFullError();
+  }
+  emit();
+}
+
+/* ---------- threads & messages ---------- */
+
+export function getThreads(): Thread[] {
+  return read<Thread[]>(THREADS_KEY, EMPTY_THREADS);
+}
+
+export function loadMessages(threadId: string): PiUIMessage[] {
+  return read<PiUIMessage[]>(messagesKey(threadId), []);
+}
+
+export function titleFromMessages(messages: PiUIMessage[]): string {
+  const firstUser = messages.find((m) => m.role === "user");
+  if (!firstUser) return "New chat";
+  const text = firstUser.parts
+    .map((p) => (p.type === "text" ? p.text : ""))
+    .join(" ")
+    .trim();
+  if (text) return text.length > 48 ? `${text.slice(0, 47).trimEnd()}…` : text;
+  const attachment = firstUser.parts.find((p) => p.type === "data-attachment");
+  if (attachment && attachment.type === "data-attachment") return `📎 ${attachment.data.name}`;
+  return "A shared photo";
+}
+
+export function saveThreadMessages(threadId: string, messages: PiUIMessage[]) {
+  if (messages.length === 0) return;
+  write(messagesKey(threadId), messages);
+  const now = Date.now();
+  const threads = getThreads();
+  const existing = threads.find((t) => t.id === threadId);
+  const next: Thread = existing
+    ? { ...existing, title: titleFromMessages(messages), updatedAt: now }
+    : { id: threadId, title: titleFromMessages(messages), createdAt: now, updatedAt: now };
+  write(THREADS_KEY, [next, ...threads.filter((t) => t.id !== threadId)]);
+}
+
+export function deleteThread(threadId: string) {
+  window.localStorage.removeItem(messagesKey(threadId));
+  write(
+    THREADS_KEY,
+    getThreads().filter((t) => t.id !== threadId),
+  );
+}
+
+/* ---------- memories ---------- */
+
+export function getMemories(): Memory[] {
+  return read<Memory[]>(MEMORIES_KEY, EMPTY_MEMORIES);
+}
+
+export function addMemories(items: Memory[]) {
+  if (items.length === 0) return;
+  const names = new Set(items.map((m) => m.name));
+  // Re-uploading a file with the same name refreshes it instead of duplicating.
+  write(MEMORIES_KEY, [...items, ...getMemories().filter((m) => !names.has(m.name))]);
+}
+
+export function removeMemory(id: string) {
+  write(
+    MEMORIES_KEY,
+    getMemories().filter((m) => m.id !== id),
+  );
+}
+
+/* ---------- settings ---------- */
+
+export function getSettings(): Settings {
+  return read<Settings>(SETTINGS_KEY, DEFAULT_SETTINGS);
+}
+
+export function updateSettings(patch: Partial<Settings>) {
+  write(SETTINGS_KEY, { ...getSettings(), ...patch });
+}
+
+/* ---------- backup ---------- */
+
+export type Backup = {
+  app: "personal-pi";
+  version: 1;
+  exportedAt: string;
+  threads: Thread[];
+  messages: Record<string, PiUIMessage[]>;
+  memories: Memory[];
+  settings: { mode: PiMode };
+};
+
+export function exportBackup(): Backup {
+  const threads = getThreads();
+  const messages: Record<string, PiUIMessage[]> = {};
+  for (const t of threads) messages[t.id] = loadMessages(t.id);
+  return {
+    app: "personal-pi",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    threads,
+    messages,
+    memories: getMemories(),
+    settings: { mode: getSettings().mode },
+  };
+}
+
+export function importBackup(data: unknown): { chats: number; memories: number } {
+  const backup = data as Partial<Backup>;
+  if (!backup || backup.app !== "personal-pi" || !Array.isArray(backup.threads)) {
+    throw new Error("That file isn't a Pi backup.");
+  }
+  const existing = getThreads();
+  const incomingIds = new Set(backup.threads.map((t) => t.id));
+  for (const t of backup.threads) {
+    const msgs = backup.messages?.[t.id];
+    if (Array.isArray(msgs)) write(messagesKey(t.id), msgs);
+  }
+  const merged = [...backup.threads, ...existing.filter((t) => !incomingIds.has(t.id))].sort(
+    (a, b) => b.updatedAt - a.updatedAt,
+  );
+  write(THREADS_KEY, merged);
+  if (Array.isArray(backup.memories)) addMemories(backup.memories);
+  return { chats: backup.threads.length, memories: backup.memories?.length ?? 0 };
+}
+
+export function clearAllData() {
+  const keys: string[] = [];
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const k = window.localStorage.key(i);
+    if (k?.startsWith("pi.")) keys.push(k);
+  }
+  for (const k of keys) window.localStorage.removeItem(k);
+  cache.clear();
+  emit();
+}
+
+/* ---------- hooks ---------- */
+
+export function useThreads() {
+  return useSyncExternalStore(subscribe, getThreads, () => EMPTY_THREADS);
+}
+
+export function useMemories() {
+  return useSyncExternalStore(subscribe, getMemories, () => EMPTY_MEMORIES);
+}
+
+export function useSettings() {
+  return useSyncExternalStore(subscribe, getSettings, () => DEFAULT_SETTINGS);
+}

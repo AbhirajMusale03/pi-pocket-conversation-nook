@@ -1,23 +1,36 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { nanoid } from "nanoid";
+import { useEffect, useRef } from "react";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+import { PiSplash } from "@/components/pi/PiSplash";
+
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Pi, Your Personal Ai — Abhiraj's Private Companion" },
+      {
+        name: "description",
+        content: "Pi is Abhiraj's warm, caring personal AI companion and protective older brother.",
+      },
+      { property: "og:title", content: "Pi, Your Personal Ai" },
+      { property: "og:description", content: "Abhiraj's private, deeply caring AI companion 🤍" },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
+/** Opening the app starts a fresh chat; saved chats live in the chat list. */
 function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
+  const navigate = useNavigate();
+  const started = useRef(false);
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void navigate({ to: "/chat/$threadId", params: { threadId: nanoid(10) }, replace: true });
+  }, [navigate]);
+
+  return <PiSplash />;
 }

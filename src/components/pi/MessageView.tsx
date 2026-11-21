@@ -1,0 +1,74 @@
+import { Check, Copy, FileJson, FileText } from "lucide-react";
+import { useState } from "react";
+
+import { Message, MessageAction, MessageActions, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import type { PiUIMessage } from "@/lib/pi/types";
+
+function textOf(message: PiUIMessage) {
+  return message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+}
+
+export function MessageView({ message, streaming }: { message: PiUIMessage; streaming: boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  if (message.role === "user") {
+    const images = message.parts.filter((p) => p.type === "file" && p.mediaType.startsWith("image/"));
+    const docs = message.parts.filter((p) => p.type === "data-attachment");
+    const text = textOf(message);
+    return (
+      <Message from="user" className="max-w-[85%] animate-rise">
+        <MessageContent className="gap-2 text-[0.95rem] leading-relaxed group-[.is-user]:rounded-3xl group-[.is-user]:rounded-br-lg group-[.is-user]:bg-user-bubble group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-user-bubble-foreground group-[.is-user]:shadow-soft">
+          {images.length > 0 && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {images.map((img, i) =>
+                img.type === "file" ? (
+                  <img
+                    key={i}
+                    src={img.url}
+                    alt={img.filename ?? "Shared photo"}
+                    className={images.length === 1 ? "col-span-2 max-h-72 rounded-2xl object-cover" : "aspect-square rounded-xl object-cover"}
+                  />
+                ) : null,
+              )}
+            </div>
+          )}
+          {docs.map((d, i) =>
+            d.type === "data-attachment" ? (
+              <div key={i} className="flex items-center gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs">
+                {d.data.kind === "json" ? <FileJson className="size-4 shrink-0" /> : <FileText className="size-4 shrink-0" />}
+                <span className="truncate">{d.data.name}</span>
+              </div>
+            ) : null,
+          )}
+          {text && <p className="whitespace-pre-wrap break-words">{text}</p>}
+        </MessageContent>
+      </Message>
+    );
+  }
+
+  const text = textOf(message);
+  if (!text) return null;
+
+  return (
+    <Message from="assistant" className="max-w-[92%] animate-rise">
+      <MessageContent className="pi-voice rounded-3xl rounded-tl-lg border border-border/80 bg-pi-card px-5 py-3.5 text-pi-card-foreground shadow-card">
+        <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
+      </MessageContent>
+      {!streaming && (
+        <MessageActions className="pl-2 opacity-70">
+          <MessageAction
+            tooltip="Copy"
+            label="Copy"
+            onClick={() => {
+              void navigator.clipboard.writeText(text);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          </MessageAction>
+        </MessageActions>
+      )}
+    </Message>
+  );
+}
