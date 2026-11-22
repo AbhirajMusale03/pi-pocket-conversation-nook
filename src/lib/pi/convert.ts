@@ -6,51 +6,99 @@ export type WireMessage = {
   parts: Array<Record<string, unknown> & { type: string }>;
 };
 
+export type LinkContext = {
+  /** Readable descriptions of shared links (title, artist, platform…). */
+  notes: string[];
+  /** Video links a video-capable model may be able to watch directly (e.g. YouTube). */
+  videoUrls: string[];
+};
+
 export const HISTORY_LIMIT = 30;
 const ATTACHMENT_INLINE_CHARS = 12_000;
 
-/** Client-side: keep recent history and drop photo data from all but the newest message. */
+function mediaKind(part: Record<string, unknown>): "image" | "audio" | "video" | null {
+  if (part["type"] !== "file" || typeof part["mediaType"] !== "string") return null;
+  const t = part["mediaType"];
+  if (t.startsWith("image/")) return "image";
+  if (t.startsWith("audio/")) return "audio";
+  if (t.startsWith("video/")) return "video";
+  return null;
+}
+
+const EARLIER: Record<"image" | "audio" | "video", string> = {
+  image: "[shared a photo earlier]",
+  audio: "[shared an audio clip earlier]",
+  video: "[shared a video earlier]",
+};
+
+/** Client-side: keep recent history and drop media data from all but the newest message. */
 export function trimForRequest<T extends WireMessage>(messages: T[]): T[] {
   const recent = messages.slice(-HISTORY_LIMIT);
   return recent.map((m, i) => {
     if (i === recent.length - 1) return m;
-    const parts = m.parts.map((p) =>
-      p.type === "file" && typeof p["mediaType"] === "string" && p["mediaType"].startsWith("image/")
-        ? { type: "text", text: "[shared a photo earlier]" }
-        : p,
-    );
+    const parts = m.parts.map((p) => {
+      const kind = mediaKind(p);
+      return kind ? { type: "text", text: EARLIER[kind] } : p;
+    });
     return { ...m, parts } as T;
   });
 }
 
+function base64Of(dataUrl: string): string {
+  const comma = dataUrl.indexOf(",");
+  return comma === -1 ? dataUrl : dataUrl.slice(comma + 1);
+}
+
+function audioFormat(mediaType: string): string {
+  const sub = mediaType.split("/")[1]?.split(";")[0] ?? "wav";
+  if (sub === "mpeg" || sub === "mp3") return "mp3";
+  if (sub === "x-wav" || sub === "wave") return "wav";
+  if (sub === "mp4" || sub === "x-m4a") return "m4a";
+  return sub;
+}
+
 /** Server-side: UI messages -> OpenRouter chat messages. */
-export function toChatMessages(messages: WireMessage[], systemPrompt: string): ChatMessage[] {
+export function toChatMessages(
+  messages: WireMessage[],
+  systemPrompt: string,
+  links?: LinkContext,
+): ChatMessage[] {
   const out: ChatMessage[] = [{ role: "system", content: systemPrompt }];
   const recent = messages.slice(-HISTORY_LIMIT);
 
   recent.forEach((m, index) => {
     if (m.role === "system") return;
-    const isLast = index === recent.length - 1;
+    const isLatestUser = index === recent.length - 1 && m.role === "user";
     const parts: ContentPart[] = [];
 
     for (const p of m.parts) {
+      const kind = mediaKind(p);
       if (p.type === "text" && typeof p["text"] === "string" && p["text"].trim()) {
         parts.push({ type: "text", text: p["text"] });
       } else if (p.type === "data-attachment" && p["data"] && typeof p["data"] === "object") {
         const data = p["data"] as { name?: string; text?: string };
         const body = String(data.text ?? "").slice(0, ATTACHMENT_INLINE_CHARS);
-        parts.push({
-          type: "text",
-          text: `[Abhiraj attached the file "${data.name ?? "file"}"]\n${body}`,
-        });
-      } else if (p.type === "file" && typeof p["url"] === "string") {
-        const mediaType = String(p["mediaType"] ?? "");
-        if (mediaType.startsWith("image/") && isLast && m.role === "user") {
-          parts.push({ type: "image_url", image_url: { url: p["url"] } });
-        } else if (mediaType.startsWith("image/")) {
-          parts.push({ type: "text", text: "[shared a photo earlier]" });
+        parts.push({ type: "text", text: `[Abhiraj attached the file "${data.name ?? "file"}"]\n${body}` });
+      } else if (kind) {
+        const url = typeof p["url"] === "string" ? p["url"] : "";
+        const name = typeof p["filename"] === "string" ? p["filename"] : kind;
+        if (!isLatestUser || !url) {
+          parts.push({ type: "text", text: EARLIER[kind] });
+        } else if (kind === "image") {
+          parts.push({ type: "image_url", image_url: { url } });
+        } else if (kind === "audio") {
+          parts.push({ type: "text", text: `[Abhiraj sent you an audio clip: "${name}". Listen closely to it.]` });
+          parts.push({ type: "input_audio", input_audio: { data: base64Of(url), format: audioFormat(String(p["mediaType"])) } });
+        } else {
+          parts.push({ type: "text", text: `[Abhiraj sent you a video: "${name}". Watch it closely.]` });
+          parts.push({ type: "video_url", video_url: { url } });
         }
       }
+    }
+
+    if (isLatestUser && links) {
+      for (const note of links.notes) parts.push({ type: "text", text: note });
+      for (const url of links.videoUrls) parts.push({ type: "video_url", video_url: { url } });
     }
 
     if (parts.length === 0) return;
@@ -64,4 +112,13 @@ export function toChatMessages(messages: WireMessage[], systemPrompt: string): C
   });
 
   return out;
+}
+
+/** Last user message's typed text (used to find shared links). */
+export function latestUserText(messages: WireMessage[]): string {
+  const last = messages.at(-1);
+  if (!last || last.role !== "user") return "";
+  return last.parts
+    .map((p) => (p.type === "text" && typeof p["text"] === "string" ? p["text"] : ""))
+    .join(" ");
 }

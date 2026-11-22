@@ -11,8 +11,10 @@ const MEMORIES_KEY = "pi.memories.v1";
 const SETTINGS_KEY = "pi.settings.v1";
 const messagesKey = (id: string) => `pi.messages.${id}`;
 
-export type Settings = { apiKey: string; mode: PiMode };
-const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal" };
+export type Theme = "dark" | "light";
+export type Settings = { apiKey: string; mode: PiMode; theme: Theme };
+// Night mode is the default look.
+export const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal", theme: "dark" };
 const EMPTY_THREADS: Thread[] = [];
 const EMPTY_MEMORIES: Memory[] = [];
 
@@ -88,12 +90,29 @@ export function titleFromMessages(messages: PiUIMessage[]): string {
   if (text) return text.length > 48 ? `${text.slice(0, 47).trimEnd()}…` : text;
   const attachment = firstUser.parts.find((p) => p.type === "data-attachment");
   if (attachment && attachment.type === "data-attachment") return `📎 ${attachment.data.name}`;
+  const media = firstUser.parts.find((p) => p.type === "file");
+  if (media && media.type === "file") {
+    if (media.mediaType.startsWith("audio/")) return `🎵 ${media.filename ?? "Audio"}`;
+    if (media.mediaType.startsWith("video/")) return `🎬 ${media.filename ?? "Video"}`;
+  }
   return "A shared photo";
+}
+
+/** Audio and video are too big to keep on the phone; keep a named placeholder instead. */
+export function stripHeavyMedia(messages: PiUIMessage[]): PiUIMessage[] {
+  return messages.map((m) => ({
+    ...m,
+    parts: m.parts.map((p) =>
+      p.type === "file" && (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/"))
+        ? { ...p, url: "" }
+        : p,
+    ),
+  }));
 }
 
 export function saveThreadMessages(threadId: string, messages: PiUIMessage[]) {
   if (messages.length === 0) return;
-  write(messagesKey(threadId), messages);
+  write(messagesKey(threadId), stripHeavyMedia(messages));
   const now = Date.now();
   const threads = getThreads();
   const existing = threads.find((t) => t.id === threadId);
@@ -133,8 +152,16 @@ export function removeMemory(id: string) {
 
 /* ---------- settings ---------- */
 
+let mergedFrom: Partial<Settings> | undefined;
+let merged: Settings = DEFAULT_SETTINGS;
+
 export function getSettings(): Settings {
-  return read<Settings>(SETTINGS_KEY, DEFAULT_SETTINGS);
+  const stored = read<Partial<Settings>>(SETTINGS_KEY, DEFAULT_SETTINGS);
+  if (stored !== mergedFrom) {
+    mergedFrom = stored;
+    merged = { ...DEFAULT_SETTINGS, ...stored };
+  }
+  return merged;
 }
 
 export function updateSettings(patch: Partial<Settings>) {

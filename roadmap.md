@@ -12,3 +12,8 @@
 ## Open
 - [ ] Live replies: the OpenRouter key from chat is rejected by OpenRouter ("User not found") — waiting on a new key from Abhiraj.
 - [ ] Confirm /sw.js is produced in the published build (check after first publish).
+
+## Round 2
+- [ ] Dark mode (default) + light mode switch, saved on the phone
+- [ ] Install Pi as an app: in-app install button + guide; APK file via PWABuilder after publishing
+- [ ] Pi can "hear/see" media: audio & video files (listen/understand) and music/video links (YouTube, Spotify, etc.)

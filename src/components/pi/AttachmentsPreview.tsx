@@ -1,4 +1,4 @@
-import { FileJson, FileText, X } from "lucide-react";
+import { FileJson, FileText, Film, Music, X } from "lucide-react";
 
 import { PromptInputHeader, usePromptInputAttachments } from "@/components/ai-elements/prompt-input";
 
@@ -12,6 +12,8 @@ export function AttachmentsPreview() {
       {files.map((file) => {
         const isImage = file.mediaType?.startsWith("image/");
         const isJson = file.filename?.toLowerCase().endsWith(".json");
+        const isAudio = file.mediaType?.startsWith("audio/");
+        const isVideo = file.mediaType?.startsWith("video/");
         return (
           <div
             key={file.id}
@@ -21,7 +23,15 @@ export function AttachmentsPreview() {
               <img src={file.url} alt="" className="size-9 rounded-lg object-cover" />
             ) : (
               <span className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                {isJson ? <FileJson className="size-4" /> : <FileText className="size-4" />}
+                {isAudio ? (
+                  <Music className="size-4" />
+                ) : isVideo ? (
+                  <Film className="size-4" />
+                ) : isJson ? (
+                  <FileJson className="size-4" />
+                ) : (
+                  <FileText className="size-4" />
+                )}
               </span>
             )}
             <span className="truncate text-xs text-foreground">{file.filename ?? "file"}</span>

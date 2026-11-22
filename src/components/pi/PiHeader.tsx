@@ -1,6 +1,7 @@
-import { Menu, Settings2, SquarePen } from "lucide-react";
+import { Menu, Moon, Settings2, SquarePen, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import type { Theme } from "@/lib/pi/storage";
 import type { PiMode } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
@@ -9,6 +10,8 @@ import { PiEmblem } from "./PiEmblem";
 type Props = {
   mode: PiMode;
   onModeChange: (mode: PiMode) => void;
+  theme: Theme;
+  onThemeChange: (theme: Theme) => void;
   onOpenChats: () => void;
   onOpenSettings: () => void;
   onNewChat: () => void;
@@ -19,7 +22,7 @@ const MODES: { value: PiMode; label: string }[] = [
   { value: "thinking", label: "🧠 Thinking" },
 ];
 
-export function PiHeader({ mode, onModeChange, onOpenChats, onOpenSettings, onNewChat }: Props) {
+export function PiHeader({ mode, onModeChange, theme, onThemeChange, onOpenChats, onOpenSettings, onNewChat }: Props) {
   return (
     <header className="safe-top sticky top-0 z-20 border-b border-border/70 bg-background/85 px-3 pb-2.5 backdrop-blur-md">
       <div className="flex items-center gap-2">
@@ -40,7 +43,9 @@ export function PiHeader({ mode, onModeChange, onOpenChats, onOpenSettings, onNe
           <Settings2 />
         </Button>
       </div>
-      <div className="mt-2 flex justify-center">
+      <div className="mt-2 grid grid-cols-[2.25rem_1fr_2.25rem] items-center">
+        <span aria-hidden />
+        <div className="flex justify-center">
         <div
           role="radiogroup"
           aria-label="Conversation mode"
@@ -64,6 +69,15 @@ export function PiHeader({ mode, onModeChange, onOpenChats, onOpenSettings, onNe
             </button>
           ))}
         </div>
+        </div>
+        <Button
+          variant="quiet"
+          size="icon"
+          onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}
+          aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        >
+          {theme === "dark" ? <Sun /> : <Moon />}
+        </Button>
       </div>
     </header>
   );

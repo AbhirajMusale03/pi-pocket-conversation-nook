@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
-import { FREE_MODELS, modelOrder, OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
+import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
+import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
+import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
+import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
 
 function sse(chunks: string[]): Response {
@@ -31,7 +34,7 @@ describe("Pi model fallback", () => {
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
     ]);
-    expect(modelOrder(false)).toEqual([...FREE_MODELS]);
+    expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
   });
 
   it("falls back to the next model when the first one is rate limited", async () => {
@@ -74,7 +77,26 @@ describe("Pi model fallback", () => {
   });
 
   it("sends photos to a model that can see them first", () => {
-    expect(modelOrder(true)[2]).toBe("meta-llama/llama-3.3-70b-instruct:free");
+    const order = modelOrder(["image"]);
+    expect(canHandle(order[0] ?? "", "image")).toBe(true);
+    expect(order.at(-1)).toBe("meta-llama/llama-3.3-70b-instruct:free");
+  });
+
+  it("sends audio to the free model that can listen first", () => {
+    expect(modelOrder(["audio"])[0]).toBe("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
+  });
+
+  it("sends video to a model that can watch it first", () => {
+    expect(canHandle(modelOrder(["video"])[0] ?? "", "video")).toBe(true);
+  });
+
+  it("tells text-only models honestly that an audio clip couldn't be heard", () => {
+    const adapted = adaptForModel(
+      [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "AAA", format: "wav" } }] }],
+      "meta-llama/llama-3.3-70b-instruct:free",
+    );
+    expect(typeof adapted[0]?.content).toBe("string");
+    expect(String(adapted[0]?.content)).toContain("can't listen");
   });
 });
 
@@ -105,5 +127,49 @@ describe("Pi prompt and history", () => {
     const trimmed = trimForRequest(msgs);
     expect(trimmed[0]?.parts[0]?.type).toBe("text");
     expect(trimmed[2]?.parts[0]?.type).toBe("file");
+  });
+});
+
+describe("Pi media links", () => {
+  it("finds shared music and video links", () => {
+    expect(extractUrls("listen https://youtu.be/abc123 and https://open.spotify.com/track/xyz!")).toEqual([
+      "https://youtu.be/abc123",
+      "https://open.spotify.com/track/xyz",
+    ]);
+    expect(platformOf("https://youtu.be/abc123").name).toBe("YouTube");
+    expect(platformOf("https://open.spotify.com/track/xyz").kind).toBe("music");
+  });
+
+  it("never opens private network addresses", () => {
+    expect(extractUrls("http://localhost:3000 http://192.168.1.1/x http://10.0.0.2")).toEqual([]);
+  });
+
+  it("reads a page's title and description", () => {
+    const meta = readMeta('<title>Song</title><meta property="og:title" content="Kesariya &amp; more"><meta name="description" content="Love song">');
+    expect(meta["og:title"]).toBe("Kesariya & more");
+    expect(meta["description"]).toBe("Love song");
+  });
+});
+
+describe("Pi on-device storage", () => {
+  it("opens in dark mode by default", () => {
+    expect(DEFAULT_SETTINGS.theme).toBe("dark");
+  });
+
+  it("doesn't keep heavy audio/video data on the phone, but keeps photos", () => {
+    const msgs = [
+      {
+        id: "1",
+        role: "user",
+        parts: [
+          { type: "file", mediaType: "audio/wav", url: "data:audio/wav;base64,AAA", filename: "voice.ogg" },
+          { type: "file", mediaType: "image/jpeg", url: "data:image/jpeg;base64,BBB" },
+        ],
+      },
+    ] as PiUIMessage[];
+    const [m] = stripHeavyMedia(msgs);
+    const [audio, image] = m?.parts ?? [];
+    expect(audio && audio.type === "file" ? audio.url : "x").toBe("");
+    expect(image && image.type === "file" ? image.url : "").toBe("data:image/jpeg;base64,BBB");
   });
 });

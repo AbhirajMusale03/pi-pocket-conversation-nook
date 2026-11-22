@@ -2,7 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
 
-import { toChatMessages, type WireMessage } from "@/lib/pi/convert";
+import { latestUserText, toChatMessages, type WireMessage } from "@/lib/pi/convert";
+import { readLinks } from "@/lib/pi/links";
 import { OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 
@@ -50,9 +51,11 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         const messages = parsed.messages as unknown as WireMessage[];
+        const links = await readLinks(latestUserText(messages));
         const chatMessages = toChatMessages(
           messages,
           buildSystemPrompt(parsed.mode, parsed.memories),
+          links,
         );
         const origin = request.headers.get("origin") ?? undefined;
 

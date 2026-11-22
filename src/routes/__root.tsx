@@ -15,6 +15,12 @@ import { Toaster } from "@/components/ui/sonner";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { registerPiServiceWorker } from "../lib/pwa-register";
+import { startInstallCapture } from "../lib/pi/install";
+import { useSettings } from "../lib/pi/storage";
+
+// Runs before first paint so the saved theme shows without a flash. Night mode is the default.
+const THEME_BOOT = `try{var s=JSON.parse(localStorage.getItem('pi.settings.v1')||'{}');if(s.theme==='light'){document.documentElement.classList.remove('dark');}}catch(e){}`;
+const THEME_COLORS = { dark: "#121B17", light: "#163329" } as const;
 
 function NotFoundComponent() {
   return (
@@ -93,7 +99,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:description", content: "Abhiraj's private, deeply caring AI companion." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "theme-color", content: "#163329" },
+      { name: "theme-color", content: THEME_COLORS.dark },
       { name: "application-name", content: "Personal Pi" },
       { name: "apple-mobile-web-app-title", content: "Personal Pi" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
@@ -125,8 +131,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
         <HeadContent />
       </head>
       <body>
@@ -140,15 +147,29 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
+  const { theme } = useSettings();
+
   useEffect(() => {
+    startInstallCapture();
     registerPiServiceWorker();
   }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("theme-transition");
+    root.classList.toggle("dark", theme === "dark");
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((m) => m.setAttribute("content", THEME_COLORS[theme]));
+    const t = window.setTimeout(() => root.classList.remove("theme-transition"), 400);
+    return () => window.clearTimeout(t);
+  }, [theme]);
 
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
-      <Toaster position="top-center" />
+      <Toaster position="top-center" theme={theme} />
     </QueryClientProvider>
   );
 }

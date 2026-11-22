@@ -45,7 +45,7 @@ function AddAttachmentButton() {
     <PromptInputButton
       size="icon-sm"
       onClick={openFileDialog}
-      aria-label="Attach photos, PDFs, notes or memory files"
+      aria-label="Attach photos, audio, videos, PDFs or notes"
       className="rounded-full bg-surface text-foreground hover:bg-accent"
     >
       <Plus className="size-4" />
@@ -125,7 +125,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     if (!message && files.length === 0) return;
     setPreparing(true);
     try {
-      const { images, documents, errors } = await processFiles(files);
+      const { images, media, documents, errors } = await processFiles(files);
       errors.forEach((e) => toast.error(e));
       if (documents.length) {
         try {
@@ -134,13 +134,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           toast.error(e instanceof Error ? e.message : "Couldn't save that memory file.");
         }
       }
-      if (!message && images.length === 0 && documents.length === 0) return;
+      if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return;
       dirty.current = true;
       setText("");
       void sendMessage({
         role: "user",
         parts: [
           ...images,
+          ...media,
           ...documents.map((d) => ({ type: "data-attachment" as const, data: d })),
           ...(message ? [{ type: "text" as const, text: message }] : []),
         ],
@@ -154,12 +155,25 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const last = messages.at(-1);
   const waiting =
     preparing || status === "submitted" || (status === "streaming" && last?.role === "user");
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  const sharedMedia = lastUser?.parts.find((p) => p.type === "file" && !p.mediaType.startsWith("image/"));
+  const waitingLabel = preparing
+    ? "Pi is getting it ready…"
+    : sharedMedia && sharedMedia.type === "file"
+      ? sharedMedia.mediaType.startsWith("video/")
+        ? "Pi is watching…"
+        : "Pi is listening…"
+      : settings.mode === "thinking"
+        ? "Pi is reflecting deeply…"
+        : "Pi is typing…";
 
   return (
     <div className="parchment-wash flex h-dvh flex-col">
       <PiHeader
         mode={settings.mode}
         onModeChange={(mode) => updateSettings({ mode })}
+        theme={settings.theme}
+        onThemeChange={(theme) => updateSettings({ theme })}
         onOpenChats={() => setChatsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onNewChat={newChat}
@@ -183,7 +197,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <div className="flex items-center gap-2 pl-1 animate-rise">
               <span className="online-glow size-2 rounded-full bg-online" />
               <Shimmer className="font-serif text-[0.95rem] italic">
-                {settings.mode === "thinking" ? "Pi is reflecting deeply…" : "Pi is typing…"}
+                {waitingLabel}
               </Shimmer>
             </div>
           )}
@@ -221,7 +235,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <AttachmentsPreview />
             <PromptInputTextarea
               ref={textareaRef}
-              placeholder="Talk to Pi…"
+              placeholder="Talk to Pi, or share a song or video link…"
               value={text}
               onChange={(e) => setText(e.currentTarget.value)}
               className="min-h-12 px-4 text-[0.95rem]"

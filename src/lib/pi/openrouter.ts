@@ -5,46 +5,106 @@
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
+/** Abhiraj's chosen conversation models, in fallback order. */
 export const FREE_MODELS = [
   "openrouter/free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
 ] as const;
 
-const VISION_MODELS = new Set<string>(["openrouter/free", "google/gemma-3-27b-it:free"]);
+/** Newer free models added as extra safety nets (two of the chosen ones were retired by OpenRouter). */
+export const BACKUP_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"] as const;
+
+/** Free models that can hear audio and/or watch video. */
+export const MEDIA_MODELS = [
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+  "google/gemma-4-31b-it:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+] as const;
+
+export type Modality = "image" | "audio" | "video";
+
+const CAPABILITIES: Record<string, Modality[]> = {
+  "openrouter/free": ["image"],
+  "google/gemma-3-27b-it:free": ["image"],
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": ["image", "audio", "video"],
+  "google/gemma-4-31b-it:free": ["image", "video"],
+  "google/gemma-4-26b-a4b-it:free": ["image", "video"],
+  "nvidia/nemotron-3.5-super-vl:free": ["image", "video"],
+};
+
+export function canHandle(model: string, modality: Modality): boolean {
+  return CAPABILITIES[model]?.includes(modality) ?? false;
+}
 
 export type ContentPart =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } };
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "input_audio"; input_audio: { data: string; format: string } }
+  | { type: "video_url"; video_url: { url: string } };
 
 export type ChatMessage = {
   role: "system" | "user" | "assistant";
   content: string | ContentPart[];
 };
 
-/** Photos go first to models that can see them; otherwise the listed order. */
-export function modelOrder(hasImages: boolean): string[] {
-  if (!hasImages) return [...FREE_MODELS];
-  return [...FREE_MODELS].sort(
-    (a, b) => Number(VISION_MODELS.has(b)) - Number(VISION_MODELS.has(a)),
-  );
+const PART_MODALITY: Partial<Record<ContentPart["type"], Modality>> = {
+  image_url: "image",
+  input_audio: "audio",
+  video_url: "video",
+};
+
+export function neededModalities(messages: ChatMessage[]): Modality[] {
+  const found = new Set<Modality>();
+  for (const m of messages) {
+    if (!Array.isArray(m.content)) continue;
+    for (const p of m.content) {
+      const mod = PART_MODALITY[p.type];
+      if (mod) found.add(mod);
+    }
+  }
+  return [...found];
+}
+
+/**
+ * Models that can take in everything shared come first (best match first),
+ * then the chosen conversation models, then backups. Never repeats a model.
+ */
+export function modelOrder(needs: Modality[] | boolean): string[] {
+  const list: Modality[] = typeof needs === "boolean" ? (needs ? ["image"] : []) : needs;
+  const conversation = [...new Set<string>([...FREE_MODELS, ...BACKUP_MODELS])];
+  if (list.length === 0) return conversation;
+  const pool = [...new Set<string>([...MEDIA_MODELS, ...conversation])];
+  const score = (model: string) => list.filter((n) => canHandle(model, n)).length;
+  return pool
+    .map((model, index) => ({ model, index, score: score(model) }))
+    .sort((x, y) => y.score - x.score || x.index - y.index)
+    .map((x) => x.model);
 }
 
 export function messagesHaveImages(messages: ChatMessage[]): boolean {
-  return messages.some(
-    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"),
-  );
+  return neededModalities(messages).includes("image");
 }
 
-/** Text-only models get a gentle note instead of the photo. */
+const MISSING_NOTE: Record<Modality, string> = {
+  image: "[Abhiraj shared a photo with you, but you can't see it right now]",
+  audio: "[Abhiraj shared an audio clip, but you can't listen to it right now — tell him gently]",
+  video: "[Abhiraj shared a video, but you can't watch it right now — tell him gently]",
+};
+
+/** Swaps anything a model can't take in for an honest note. */
 export function adaptForModel(messages: ChatMessage[], model: string): ChatMessage[] {
-  if (VISION_MODELS.has(model)) return messages;
   return messages.map((m) => {
     if (!Array.isArray(m.content)) return m;
-    const text = m.content
-      .map((p) => (p.type === "text" ? p.text : "[Abhiraj shared a photo with you]"))
-      .join("\n");
-    return { ...m, content: text };
+    const parts: ContentPart[] = m.content.map((p) => {
+      const mod = PART_MODALITY[p.type];
+      return mod && !canHandle(model, mod) ? { type: "text", text: MISSING_NOTE[mod] } : p;
+    });
+    if (parts.every((p) => p.type === "text")) {
+      return { ...m, content: parts.map((p) => (p as { text: string }).text).join("\n") };
+    }
+    return { ...m, content: parts };
   });
 }
 
@@ -152,7 +212,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
  * A rejected key (401/403) stops immediately because every model would fail the same way.
  */
 export async function streamWithFallback(opts: StreamOptions): Promise<{ model: string }> {
-  const models = modelOrder(messagesHaveImages(opts.messages));
+  const models = modelOrder(neededModalities(opts.messages));
   let last: Attempt | undefined;
 
   for (let pass = 0; pass < 2; pass++) {

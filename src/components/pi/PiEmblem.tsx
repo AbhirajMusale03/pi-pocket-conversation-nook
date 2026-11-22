@@ -24,7 +24,7 @@ export function PiEmblem({ size = "md", online = true, className }: PiEmblemProp
     <div className={cn("relative shrink-0", className)}>
       <div
         className={cn(
-          "flex items-center justify-center rounded-full bg-primary font-serif font-semibold italic text-primary-foreground shadow-emblem ring-1 ring-primary/20",
+          "flex items-center justify-center rounded-full bg-emblem font-serif font-semibold italic text-emblem-foreground shadow-emblem ring-1 ring-forest-soft/30",
           sizes[size],
         )}
         aria-label="Pi"

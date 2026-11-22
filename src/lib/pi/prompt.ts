@@ -10,12 +10,15 @@ const MODE_NOTES: Record<PiMode, string> = {
     "Right now Abhiraj wants your deeper, reflective side: pause, think carefully about what he really means and feels, and answer with real wisdom, perspective and gentle honesty. You may stretch to 5 to 7 flowing sentences when it truly helps, still with no lists or headings.",
 };
 
+const MEDIA_NOTE =
+  "Abhiraj may send you voice notes, songs, videos, photos or music/video links. When you can actually hear or see them, react warmly to what is really there (the lyrics, the mood, his voice, what happens in the video). When you only know a link's title or can't open something, be honest about it in a gentle, brotherly way and never pretend.";
+
 export const MEMORY_BUDGET_CHARS = 40_000;
 export const MEMORY_ITEM_CHARS = 15_000;
 
 /** Builds Pi's full system prompt: soul + mood + Abhiraj's saved memory files (newest first, capped). */
 export function buildSystemPrompt(mode: PiMode, memories: MemoryPayload[]): string {
-  let prompt = `${PI_SYSTEM_PROMPT}\n\n${MODE_NOTES[mode]}`;
+  let prompt = `${PI_SYSTEM_PROMPT}\n\n${MODE_NOTES[mode]}\n\n${MEDIA_NOTE}`;
   if (memories.length === 0) return prompt;
 
   let used = 0;

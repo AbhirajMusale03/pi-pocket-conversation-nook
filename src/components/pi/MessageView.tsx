@@ -1,4 +1,4 @@
-import { Check, Copy, FileJson, FileText } from "lucide-react";
+import { Check, Copy, FileJson, FileText, Film, Music } from "lucide-react";
 import { useState } from "react";
 
 import { Message, MessageAction, MessageActions, MessageContent, MessageResponse } from "@/components/ai-elements/message";
@@ -14,6 +14,9 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
   if (message.role === "user") {
     const images = message.parts.filter((p) => p.type === "file" && p.mediaType.startsWith("image/"));
     const docs = message.parts.filter((p) => p.type === "data-attachment");
+    const media = message.parts.filter(
+      (p) => p.type === "file" && (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")),
+    );
     const text = textOf(message);
     return (
       <Message from="user" className="max-w-[85%] animate-rise">
@@ -32,6 +35,22 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
               )}
             </div>
           )}
+          {media.map((m, i) => {
+            if (m.type !== "file") return null;
+            const isVideo = m.mediaType.startsWith("video/");
+            if (m.url && isVideo) {
+              return <video key={i} src={m.url} controls playsInline className="max-h-72 w-full rounded-2xl" />;
+            }
+            return (
+              <div key={i} className="flex flex-col gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs">
+                <span className="flex items-center gap-2">
+                  {isVideo ? <Film className="size-4 shrink-0" /> : <Music className="size-4 shrink-0" />}
+                  <span className="truncate">{m.filename ?? (isVideo ? "Video" : "Audio")}</span>
+                </span>
+                {m.url && !isVideo && <audio src={m.url} controls className="h-9 w-full min-w-52" />}
+              </div>
+            );
+          })}
           {docs.map((d, i) =>
             d.type === "data-attachment" ? (
               <div key={i} className="flex items-center gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs">
@@ -40,7 +59,7 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
               </div>
             ) : null,
           )}
-          {text && <p className="whitespace-pre-wrap break-words">{text}</p>}
+          {text && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</p>}
         </MessageContent>
       </Message>
     );

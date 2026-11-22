@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 
+import { InstallChip } from "./InstallCard";
 import { PiEmblem } from "./PiEmblem";
 
 export const STARTERS = [
@@ -38,6 +39,7 @@ export function Welcome({ onPick }: { onPick: (text: string) => void }) {
           </Button>
         ))}
       </div>
+      <InstallChip />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { Brain, Download, FileText, KeyRound, Trash2, Upload } from "lucide-react";
+import { Brain, Download, FileText, KeyRound, Moon, Smartphone, Sun, Trash2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -17,6 +17,9 @@ import {
   useMemories,
   useSettings,
 } from "@/lib/pi/storage";
+import { cn } from "@/lib/utils";
+
+import { InstallCard } from "./InstallCard";
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
@@ -110,9 +113,36 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
         </SheetHeader>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          <Section title="Appearance" icon={<Moon className="size-4" />}>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Theme">
+              {(
+                [
+                  { value: "dark", label: "Dark", icon: <Moon /> },
+                  { value: "light", label: "Light", icon: <Sun /> },
+                ] as const
+              ).map((t) => (
+                <Button
+                  key={t.value}
+                  role="radio"
+                  aria-checked={settings.theme === t.value}
+                  variant={settings.theme === t.value ? "default" : "outline"}
+                  className={cn("rounded-xl")}
+                  onClick={() => updateSettings({ theme: t.value })}
+                >
+                  {t.icon} {t.label}
+                </Button>
+              ))}
+            </div>
+          </Section>
+
+          <Section title="Install Pi on your phone" icon={<Smartphone className="size-4" />}>
+            <InstallCard />
+          </Section>
+
           <Section title="Pi's memories" icon={<Brain className="size-4" />}>
             <p className="mb-3 text-sm text-muted-foreground">
-              Files you share (JSON, notes, PDFs) are remembered across every chat.
+              Documents you share (JSON, notes, PDFs) are remembered across every chat. Pi can also listen to
+              audio, watch videos and open song or video links you send in chat.
             </p>
             {memories.length === 0 ? (
               <p className="mb-3 font-serif text-sm italic text-muted-foreground">No memory files yet.</p>
