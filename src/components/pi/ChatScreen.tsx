@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Plus, RotateCcw } from "lucide-react";
+import { Globe, Plus, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -21,6 +21,7 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles } from "@/lib/pi/attachments";
 import { trimForRequest } from "@/lib/pi/convert";
+import { wantsSearch } from "@/lib/pi/search";
 import {
   addMemories,
   getMemories,
@@ -74,6 +75,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [text, setText] = useState("");
   const [preparing, setPreparing] = useState(false);
+  const [searchOn, setSearchOn] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const searchNext = useRef(false);
   const dirty = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -90,6 +94,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               mode: current.mode,
               memories: getMemories().map((m) => ({ name: m.name, text: m.text })),
               ...(current.apiKey ? { apiKey: current.apiKey } : {}),
+              search: searchNext.current,
             },
           };
         },
@@ -136,6 +141,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       }
       if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return;
       dirty.current = true;
+      searchNext.current = searchOn;
+      setSearching(searchOn || wantsSearch(message));
+      setSearchOn(false);
       setText("");
       void sendMessage({
         role: "user",
@@ -159,7 +167,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const sharedMedia = lastUser?.parts.find((p) => p.type === "file" && !p.mediaType.startsWith("image/"));
   const waitingLabel = preparing
     ? "Pi is getting it ready…"
-    : sharedMedia && sharedMedia.type === "file"
+    : searching
+      ? "Pi is searching the web for you…"
+      : sharedMedia && sharedMedia.type === "file"
       ? sharedMedia.mediaType.startsWith("video/")
         ? "Pi is watching…"
         : "Pi is listening…"
@@ -243,6 +253,19 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <PromptInputFooter className="px-2 pb-2">
               <PromptInputTools>
                 <AddAttachmentButton />
+                <PromptInputButton
+                  size="sm"
+                  onClick={() => setSearchOn((v) => !v)}
+                  aria-pressed={searchOn}
+                  aria-label="Let Pi search the web for this message"
+                  className={
+                    searchOn
+                      ? "rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                      : "rounded-full bg-surface px-3 text-foreground hover:bg-accent"
+                  }
+                >
+                  <Globe className="size-4" /> Search
+                </PromptInputButton>
               </PromptInputTools>
               <SubmitButton text={text} status={busy && status === "ready" ? "submitted" : status} onStop={stop} />
             </PromptInputFooter>

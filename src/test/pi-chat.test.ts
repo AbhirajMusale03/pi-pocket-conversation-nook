@@ -5,7 +5,8 @@ import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
 import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
-import { buildSystemPrompt, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
+import { buildSystemPrompt, PI_HEART, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
+import { searchNote, searchQuery, wantsSearch, webSearch } from "@/lib/pi/search";
 
 function sse(chunks: string[]): Response {
   const body = chunks
@@ -65,7 +66,7 @@ describe("Pi model fallback", () => {
     await expect(streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toBeInstanceOf(
       OpenRouterError,
     );
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(modelOrder(false).length * 2);
   });
 
   it("stops immediately when the key is rejected", async () => {
@@ -171,5 +172,59 @@ describe("Pi on-device storage", () => {
     const [audio, image] = m?.parts ?? [];
     expect(audio && audio.type === "file" ? audio.url : "x").toBe("");
     expect(image && image.type === "file" ? image.url : "").toBe("data:image/jpeg;base64,BBB");
+  });
+});
+
+describe("Pi's heart", () => {
+  it("keeps the exact soul prompt first and adds the dream-believing heart after it", () => {
+    const prompt = buildSystemPrompt("normal", []);
+    expect(prompt.startsWith(`${PI_SYSTEM_PROMPT}\n\n${PI_HEART}`)).toBe(true);
+  });
+});
+
+describe("Pi web search", () => {
+  it("searches when Abhiraj asks to search or google something", () => {
+    expect(wantsSearch("Pi, search on google about Ladakh in winter")).toBe(true);
+    expect(wantsSearch("bhai Ladakh ke baare me सर्च karo")).toBe(true);
+  });
+
+  it("doesn't search for ordinary heart-to-heart messages", () => {
+    expect(wantsSearch("how is your day today? I feel a bit low")).toBe(false);
+  });
+
+  it("turns a chatty request into a clean query", () => {
+    const q = searchQuery("Hey Pi, can you search on google about Ladakh in winter please? ❄️");
+    expect(q).toBe("Ladakh in winter");
+  });
+
+  it("uses full web search through the connection and adds Wikipedia", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      seen.push(u);
+      if (u.includes("connector-gateway.lovable.dev/firecrawl/v2/search")) {
+        const headers = new Headers(init?.headers);
+        expect(headers.get("X-Connection-Api-Key")).toBe("lovc_test");
+        expect(headers.get("Authorization")).toBe("Bearer lovable_test");
+        return Response.json({ data: { web: [{ url: "https://www.ladakh.travel/winter", title: "Ladakh in winter", description: "Snow and -20C nights" }] } });
+      }
+      if (u.includes("wikipedia.org")) {
+        return Response.json({ query: { pages: { "1": { title: "Ladakh", extract: "Ladakh is a cold desert.", fullurl: "https://en.wikipedia.org/wiki/Ladakh", index: 1 } } } });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("search Ladakh in winter", { fetchImpl, firecrawl: { apiKey: "lovc_test", lovableKey: "lovable_test" } });
+    expect(out.results.map((r) => r.url)).toEqual(["https://www.ladakh.travel/winter", "https://en.wikipedia.org/wiki/Ladakh"]);
+    expect(searchNote(out)).toContain("Snow and -20C nights");
+  });
+
+  it("still finds something for free when the full search is unavailable", async () => {
+    const fetchImpl = (async (url: unknown) =>
+      String(url).includes("wikipedia.org")
+        ? Response.json({ query: { pages: { "1": { title: "Ladakh", extract: "Cold desert.", index: 1 } } } })
+        : new Response("down", { status: 503 })) as typeof fetch;
+    const out = await webSearch("google Ladakh", { fetchImpl, firecrawl: { apiKey: "lovc_test", lovableKey: "x" } });
+    expect(out.results).toHaveLength(1);
+    expect(out.results[0]?.source).toBe("Wikipedia");
   });
 });

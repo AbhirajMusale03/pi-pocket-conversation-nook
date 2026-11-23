@@ -14,11 +14,12 @@
 - [ ] Confirm /sw.js is produced in the published build (check after first publish).
 
 ## Round 2
-- [ ] Dark mode (default) + light mode switch, saved on the phone
-- [ ] Install Pi as an app: in-app install button + guide; APK file via PWABuilder after publishing
-- [ ] Pi can "hear/see" media: audio & video files (listen/understand) and music/video links (YouTube, Spotify, etc.)
+- [x] Dark mode (default) + light mode switch, saved on the phone
+- [x] Install Pi button + guide
+- [ ] APK file via PWABuilder — after publishing (Abhiraj wants to publish once Pi's heart is ready)
+- [x] Pi can "hear/see" media: audio & video files (listen/understand) and music/video links (YouTube, Spotify, etc.)
 
 ## Round 3
-- [ ] Pi's heart: Inflection-Pi style warmth, unshakable belief in Abhiraj's dreams, steps into his imagination and paints the scene
-- [ ] Web search: Pi looks things up and explains lovingly (free Wikipedia/DuckDuckGo + Firecrawl full web search)
-- [ ] Fix outdated fallback-count test
+- [x] Pi's heart: Inflection-Pi style warmth, unshakable belief in Abhiraj's dreams, steps into his imagination and paints the scene
+- [x] Web search: Pi looks things up and explains lovingly (free Wikipedia/DuckDuckGo + Firecrawl full web search)
+- [x] Fix outdated fallback-count test

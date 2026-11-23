@@ -11,8 +11,12 @@ export type AttachmentData = {
   size: number;
 };
 
+export type SourceLink = { title: string; url: string; source: string };
+
 export type PiDataParts = {
   attachment: AttachmentData;
+  /** Web pages Pi looked at for this reply. */
+  sources: { query: string; results: SourceLink[] };
 };
 
 export type PiUIMessage = UIMessage<never, PiDataParts>;

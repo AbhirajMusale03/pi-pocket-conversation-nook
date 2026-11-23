@@ -6,6 +6,8 @@ import { latestUserText, toChatMessages, type WireMessage } from "@/lib/pi/conve
 import { readLinks } from "@/lib/pi/links";
 import { OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
+import { searchNote, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
+import type { PiUIMessage } from "@/lib/pi/types";
 
 const partSchema = z.object({ type: z.string().max(64) }).passthrough();
 
@@ -29,6 +31,7 @@ const bodySchema = z.object({
     .max(100)
     .default([]),
   apiKey: z.string().max(300).optional(),
+  search: z.boolean().default(false),
 });
 
 export const Route = createFileRoute("/api/chat")({
@@ -51,7 +54,21 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         const messages = parsed.messages as unknown as WireMessage[];
-        const links = await readLinks(latestUserText(messages));
+        const userText = latestUserText(messages);
+        const doSearch = userText.trim().length > 0 && (parsed.search || wantsSearch(userText));
+        const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
+        const [links, found] = await Promise.all([
+          readLinks(userText),
+          doSearch
+            ? webSearch(userText, {
+                firecrawl: firecrawlKey ? { apiKey: firecrawlKey, lovableKey: process.env["LOVABLE_API_KEY"] } : undefined,
+              }).catch((e: unknown): SearchOutcome | null => {
+                console.error("[pi] search failed", e);
+                return null;
+              })
+            : Promise.resolve(null),
+        ]);
+        if (found) links.notes.push(searchNote(found));
         const chatMessages = toChatMessages(
           messages,
           buildSystemPrompt(parsed.mode, parsed.memories),
@@ -59,11 +76,20 @@ export const Route = createFileRoute("/api/chat")({
         );
         const origin = request.headers.get("origin") ?? undefined;
 
-        const stream = createUIMessageStream({
+        const stream = createUIMessageStream<PiUIMessage>({
           execute: async ({ writer }) => {
             const textId = crypto.randomUUID();
             let started = false;
             writer.write({ type: "start" });
+            if (found && found.results.length > 0) {
+              writer.write({
+                type: "data-sources",
+                data: {
+                  query: found.query,
+                  results: found.results.map(({ title, url, source }) => ({ title, url, source })),
+                },
+              });
+            }
             await streamWithFallback({
               apiKey,
               messages: chatMessages,

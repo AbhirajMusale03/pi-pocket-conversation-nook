@@ -1,4 +1,4 @@
-import { Check, Copy, FileJson, FileText, Film, Music } from "lucide-react";
+import { Check, Copy, FileJson, FileText, Film, Globe, Music } from "lucide-react";
 import { useState } from "react";
 
 import { Message, MessageAction, MessageActions, MessageContent, MessageResponse } from "@/components/ai-elements/message";
@@ -67,11 +67,33 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
 
   const text = textOf(message);
   if (!text) return null;
+  const sources = message.parts.find((p) => p.type === "data-sources");
 
   return (
     <Message from="assistant" className="max-w-[92%] animate-rise">
       <MessageContent className="pi-voice rounded-3xl rounded-tl-lg border border-border/80 bg-pi-card px-5 py-3.5 text-pi-card-foreground shadow-card">
         <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
+        {sources && sources.type === "data-sources" && sources.data.results.length > 0 && (
+          <div className="mt-1 flex flex-col gap-1.5 border-t border-border/60 pt-2.5 font-sans">
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Globe className="size-3.5" /> Pi looked this up for you
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {sources.data.results.map((r) => (
+                <a
+                  key={r.url}
+                  href={r.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={r.title}
+                  className="max-w-[14rem] truncate rounded-full bg-accent px-2.5 py-1 text-xs text-accent-foreground hover:bg-accent/70"
+                >
+                  {r.source}
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
       </MessageContent>
       {!streaming && (
         <MessageActions className="pl-2 opacity-70">
