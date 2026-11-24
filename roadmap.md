@@ -10,7 +10,7 @@
 - [x] Head metadata, tests, verify in browser
 
 ## Open
-- [ ] Live replies: the OpenRouter key from chat is rejected by OpenRouter ("User not found") — waiting on a new key from Abhiraj.
+- [x] Live replies work with the new key from Abhiraj (passed in Settings); the built-in key on the server is still the old rejected one.
 - [ ] Confirm /sw.js is produced in the published build (check after first publish).
 
 ## Round 2
@@ -23,3 +23,7 @@
 - [x] Pi's heart: Inflection-Pi style warmth, unshakable belief in Abhiraj's dreams, steps into his imagination and paints the scene
 - [x] Web search: Pi looks things up and explains lovingly (free Wikipedia/DuckDuckGo + Firecrawl full web search)
 - [x] Fix outdated fallback-count test
+
+## Round 4
+- [x] Deep-softness emojis + long, well-spaced DeepSeek-style paragraphs (max 2048 tokens)
+- [x] DeepSeek/ChatGPT layout: left sidebar (new chat, chats, install, dark mode, JSON export, API key, settings), full-width replies with copy + read aloud, floating composer with 🧠 DeepThink / 🌿 Normal pill

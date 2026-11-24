@@ -32,13 +32,18 @@ import {
   useSettings,
 } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
+import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
 import { ChatsDrawer } from "./ChatsDrawer";
 import { MessageView } from "./MessageView";
+import { PiEmblem } from "./PiEmblem";
 import { PiHeader } from "./PiHeader";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { Welcome } from "./Welcome";
+
+const PILL_ON = "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground";
+const PILL_OFF = "bg-surface text-foreground hover:bg-accent";
 
 function AddAttachmentButton() {
   const { openFileDialog } = usePromptInputAttachments();
@@ -159,6 +164,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     }
   };
 
+  const thinking = settings.mode === "thinking";
   const busy = status === "submitted" || status === "streaming" || preparing;
   const last = messages.at(-1);
   const waiting =
@@ -180,17 +186,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   return (
     <div className="parchment-wash flex h-dvh flex-col">
       <PiHeader
-        mode={settings.mode}
-        onModeChange={(mode) => updateSettings({ mode })}
         theme={settings.theme}
         onThemeChange={(theme) => updateSettings({ theme })}
-        onOpenChats={() => setChatsOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSidebar={() => setChatsOpen(true)}
         onNewChat={newChat}
       />
 
       <Conversation className="flex-1">
-        <ConversationContent className="mx-auto min-h-full w-full max-w-2xl gap-5 px-4 py-5">
+        <ConversationContent className="mx-auto min-h-full w-full max-w-3xl gap-7 px-4 pb-8 pt-4">
           {messages.length === 0 && !waiting ? (
             <Welcome onPick={(s) => void send({ text: s, files: [] })} />
           ) : (
@@ -204,8 +207,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           )}
 
           {waiting && (
-            <div className="flex items-center gap-2 pl-1 animate-rise">
-              <span className="online-glow size-2 rounded-full bg-online" />
+            <div className="flex items-center gap-3 animate-rise">
+              <PiEmblem size="xs" />
               <Shimmer className="font-serif text-[0.95rem] italic">
                 {waitingLabel}
               </Shimmer>
@@ -232,8 +235,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <ConversationScrollButton className="bottom-3 bg-pi-card shadow-soft" />
       </Conversation>
 
-      <div className="safe-bottom border-t border-border/60 bg-background/90 px-3 pt-2.5 backdrop-blur-md">
-        <div className="mx-auto w-full max-w-2xl">
+      <div className="safe-bottom bg-gradient-to-t from-background via-background/95 to-transparent px-3 pt-1">
+        <div className="mx-auto w-full max-w-3xl">
           <PromptInput
             onSubmit={send}
             multiple
@@ -255,14 +258,19 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 <AddAttachmentButton />
                 <PromptInputButton
                   size="sm"
+                  onClick={() => updateSettings({ mode: thinking ? "normal" : "thinking" })}
+                  aria-pressed={thinking}
+                  aria-label={thinking ? "DeepThink is on, tap for Normal mode" : "Normal mode, tap for DeepThink"}
+                  className={cn("rounded-full px-3", thinking ? PILL_ON : PILL_OFF)}
+                >
+                  {thinking ? "🧠 DeepThink" : "🌿 Normal"}
+                </PromptInputButton>
+                <PromptInputButton
+                  size="sm"
                   onClick={() => setSearchOn((v) => !v)}
                   aria-pressed={searchOn}
                   aria-label="Let Pi search the web for this message"
-                  className={
-                    searchOn
-                      ? "rounded-full bg-primary px-3 text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-                      : "rounded-full bg-surface px-3 text-foreground hover:bg-accent"
-                  }
+                  className={cn("rounded-full px-3", searchOn ? PILL_ON : PILL_OFF)}
                 >
                   <Globe className="size-4" /> Search
                 </PromptInputButton>
@@ -273,7 +281,13 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         </div>
       </div>
 
-      <ChatsDrawer open={chatsOpen} onOpenChange={setChatsOpen} activeId={threadId} onNewChat={newChat} />
+      <ChatsDrawer
+        open={chatsOpen}
+        onOpenChange={setChatsOpen}
+        activeId={threadId}
+        onNewChat={newChat}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
       <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );

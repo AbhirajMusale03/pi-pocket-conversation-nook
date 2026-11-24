@@ -206,7 +206,7 @@
 @utility pi-voice {
   font-family: var(--font-serif);
   font-size: 1.0625rem;
-  line-height: 1.7;
+  line-height: 1.75;
   letter-spacing: 0.002em;
 }
 

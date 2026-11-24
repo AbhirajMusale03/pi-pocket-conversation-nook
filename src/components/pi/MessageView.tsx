@@ -1,8 +1,11 @@
-import { Check, Copy, FileJson, FileText, Film, Globe, Music } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, FileJson, FileText, Film, Globe, Music, Square, Volume2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { Message, MessageAction, MessageActions, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { canSpeak, speak } from "@/lib/pi/speech";
 import type { PiUIMessage } from "@/lib/pi/types";
+
+import { PiEmblem } from "./PiEmblem";
 
 function textOf(message: PiUIMessage) {
   return message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
@@ -10,6 +13,11 @@ function textOf(message: PiUIMessage) {
 
 export function MessageView({ message, streaming }: { message: PiUIMessage; streaming: boolean }) {
   const [copied, setCopied] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const stopRef = useRef<(() => void) | null>(null);
+
+  // Stop reading aloud if this reply leaves the screen.
+  useEffect(() => () => stopRef.current?.(), []);
 
   if (message.role === "user") {
     const images = message.parts.filter((p) => p.type === "file" && p.mediaType.startsWith("image/"));
@@ -70,11 +78,14 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
   const sources = message.parts.find((p) => p.type === "data-sources");
 
   return (
-    <Message from="assistant" className="max-w-[92%] animate-rise">
-      <MessageContent className="pi-voice rounded-3xl rounded-tl-lg border border-border/80 bg-pi-card px-5 py-3.5 text-pi-card-foreground shadow-card">
-        <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
+    <div className="flex w-full gap-3 animate-rise">
+      <PiEmblem size="xs" online={false} className="mt-0.5" />
+      <div className="min-w-0 flex-1">
+        <div className="pi-voice text-foreground [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
+          <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
+        </div>
         {sources && sources.type === "data-sources" && sources.data.results.length > 0 && (
-          <div className="mt-1 flex flex-col gap-1.5 border-t border-border/60 pt-2.5 font-sans">
+          <div className="mt-3 flex flex-col gap-1.5 border-t border-border/60 pt-2.5">
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Globe className="size-3.5" /> Pi looked this up for you
             </span>
@@ -94,22 +105,43 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
             </div>
           </div>
         )}
-      </MessageContent>
-      {!streaming && (
-        <MessageActions className="pl-2 opacity-70">
-          <MessageAction
-            tooltip="Copy"
-            label="Copy"
-            onClick={() => {
-              void navigator.clipboard.writeText(text);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-          >
-            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-          </MessageAction>
-        </MessageActions>
-      )}
-    </Message>
+        {!streaming && (
+          <MessageActions className="-ml-1.5 mt-2 text-muted-foreground">
+            <MessageAction
+              tooltip={copied ? "Copied" : "Copy"}
+              label="Copy"
+              onClick={() => {
+                void navigator.clipboard.writeText(text);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+            </MessageAction>
+            {canSpeak() && (
+              <MessageAction
+                tooltip={speaking ? "Stop reading" : "Read aloud"}
+                label={speaking ? "Stop reading" : "Read aloud"}
+                aria-pressed={speaking}
+                onClick={() => {
+                  if (speaking) {
+                    stopRef.current?.();
+                    setSpeaking(false);
+                    return;
+                  }
+                  setSpeaking(true);
+                  stopRef.current = speak(text, () => {
+                    stopRef.current = null;
+                    setSpeaking(false);
+                  });
+                }}
+              >
+                {speaking ? <Square className="size-3.5 fill-current" /> : <Volume2 className="size-4" />}
+              </MessageAction>
+            )}
+          </MessageActions>
+        )}
+      </div>
+    </div>
   );
 }

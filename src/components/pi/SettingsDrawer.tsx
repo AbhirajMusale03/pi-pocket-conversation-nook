@@ -7,10 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { documentsToMemories, processFiles } from "@/lib/pi/attachments";
+import { downloadBackup } from "@/lib/pi/download";
 import {
   addMemories,
   clearAllData,
-  exportBackup,
   importBackup,
   removeMemory,
   updateSettings,
@@ -63,13 +63,7 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
   };
 
   const doExport = () => {
-    const blob = new Blob([JSON.stringify(exportBackup(), null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `pi-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBackup();
     toast.success("Backup downloaded 🤍");
   };
 

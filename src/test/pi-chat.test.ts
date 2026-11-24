@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
 import { searchNote, searchQuery, wantsSearch, webSearch } from "@/lib/pi/search";
+import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
   const body = chunks
@@ -226,5 +227,26 @@ describe("Pi web search", () => {
     const out = await webSearch("google Ladakh", { fetchImpl, firecrawl: { apiKey: "lovc_test", lovableKey: "x" } });
     expect(out.results).toHaveLength(1);
     expect(out.results[0]?.source).toBe("Wikipedia");
+  });
+});
+
+describe("Pi's long, soft replies", () => {
+  it("asks OpenRouter for up to 2048 tokens so long replies never get cut off", async () => {
+    let sent: { max_tokens?: number } = {};
+    const impl = (async (_url: unknown, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return sse(["Hey Abhiraj 💖"]);
+    }) as typeof fetch;
+    await streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} });
+    expect(sent.max_tokens).toBe(2048);
+  });
+
+  it("reads replies aloud without the emojis or markdown symbols", () => {
+    expect(speakableText("**Yes**, it's coming 💖✨🫶🏽\n\nI'm proud of you 🧸")).toBe("Yes, it's coming\nI'm proud of you");
+  });
+
+  it("uses a Hindi/Marathi voice for Devanagari replies", () => {
+    expect(speechLang("तू खूप छान आहेस 🤍")).toBe("hi-IN");
+    expect(speechLang("You are doing great")).toBe("en-IN");
   });
 });

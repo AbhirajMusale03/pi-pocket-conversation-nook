@@ -5,6 +5,9 @@
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
+/** Room for Pi's long, heartfelt replies so they never get cut off. */
+export const MAX_TOKENS = 2048;
+
 /** Abhiraj's chosen conversation models, in fallback order. */
 export const FREE_MODELS = [
   "openrouter/free",
@@ -147,6 +150,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
       body: JSON.stringify({
         model,
         stream: true,
+        max_tokens: MAX_TOKENS,
         messages: adaptForModel(opts.messages, model),
       }),
     });

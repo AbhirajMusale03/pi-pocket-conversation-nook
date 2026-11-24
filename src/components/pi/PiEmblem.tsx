@@ -1,18 +1,20 @@
 import { cn } from "@/lib/utils";
 
 type PiEmblemProps = {
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg";
   online?: boolean;
   className?: string;
 };
 
 const sizes = {
+  xs: "size-8 text-sm",
   sm: "size-10 text-base",
   md: "size-12 text-lg",
   lg: "size-20 text-3xl",
 };
 
 const dotSizes = {
+  xs: "size-2 border-2",
   sm: "size-2.5 border-2",
   md: "size-3 border-2",
   lg: "size-4 border-[3px]",
