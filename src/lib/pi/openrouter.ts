@@ -6,14 +6,20 @@
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
-export const MAX_TOKENS = 2048;
+export const MAX_TOKENS = 3000;
 
 /** Abhiraj's chosen conversation models, in fallback order. */
 export const FREE_MODELS = [
-  "openrouter/free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "deepseek/deepseek-chat-v3-0324:free",
+  "openai/gpt-oss-120b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
+  "openrouter/free",
 ] as const;
+
+/** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
+export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
 
 /** Newer free models added as extra safety nets (two of the chosen ones were retired by OpenRouter). */
 export const BACKUP_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"] as const;

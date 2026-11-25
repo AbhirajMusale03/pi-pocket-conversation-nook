@@ -9,6 +9,9 @@ export type AttachmentData = {
   kind: AttachmentKind;
   text: string;
   size: number;
+  /** True when `text` is only a preview; the whole file lives in Pi's memory. */
+  preview?: boolean;
+  characters?: string[];
 };
 
 export type SourceLink = { title: string; url: string; source: string };
@@ -26,6 +29,7 @@ export type Thread = {
   title: string;
   createdAt: number;
   updatedAt: number;
+  pinned?: boolean;
 };
 
 export type Memory = {
@@ -34,6 +38,8 @@ export type Memory = {
   kind: AttachmentKind;
   text: string;
   addedAt: number;
+  /** Story characters / names detected across the whole file. */
+  characters?: string[];
 };
 
 export type MemoryPayload = { name: string; text: string };

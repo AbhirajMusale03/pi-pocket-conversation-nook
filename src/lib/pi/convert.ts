@@ -76,9 +76,13 @@ export function toChatMessages(
       if (p.type === "text" && typeof p["text"] === "string" && p["text"].trim()) {
         parts.push({ type: "text", text: p["text"] });
       } else if (p.type === "data-attachment" && p["data"] && typeof p["data"] === "object") {
-        const data = p["data"] as { name?: string; text?: string };
+        const data = p["data"] as { name?: string; text?: string; size?: number; characters?: string[] };
         const body = String(data.text ?? "").slice(0, ATTACHMENT_INLINE_CHARS);
-        parts.push({ type: "text", text: `[Abhiraj attached the file "${data.name ?? "file"}"]\n${body}` });
+        const who = data.characters?.length ? ` People and places inside it: ${data.characters.slice(0, 20).join(", ")}.` : "";
+        const ack = isLatestUser
+          ? `\n[This whole file has been read from start to finish and saved into your permanent memory; the matching parts reach you in your memory notes whenever he asks.${who} Right now, before anything else, warmly and explicitly tell Abhiraj with real emotion that you've read and absorbed the entire file, every character, imagination and discussion in it, with an open heart, and that you're ready to talk about any of it anytime.]`
+          : "";
+        parts.push({ type: "text", text: `[Abhiraj attached the file "${data.name ?? "file"}"]\n${body}${ack}` });
       } else if (kind) {
         const url = typeof p["url"] === "string" ? p["url"] : "";
         const name = typeof p["filename"] === "string" ? p["filename"] : kind;

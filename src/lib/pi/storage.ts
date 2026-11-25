@@ -12,9 +12,20 @@ const SETTINGS_KEY = "pi.settings.v1";
 const messagesKey = (id: string) => `pi.messages.${id}`;
 
 export type Theme = "dark" | "light";
-export type Settings = { apiKey: string; mode: PiMode; theme: Theme };
+export type Settings = {
+  apiKey: string;
+  mode: PiMode;
+  theme: Theme;
+  /** Reading size of Pi's replies, in px. */
+  textSize: number;
+  /** ⚡ Ultra performance mode (GPU layers, lighter rendering). */
+  performance: boolean;
+  /** Optional preferred OpenRouter model tried first ("" = Pi's own blend). */
+  model: string;
+};
 // Night mode is the default look.
-export const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal", theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal", theme: "dark", textSize: 17, performance: true, model: "" };
+export const TEXT_SIZES = { Small: 15, Medium: 17, Large: 19.5, "Extra-Large": 22 } as const;
 const EMPTY_THREADS: Thread[] = [];
 const EMPTY_MEMORIES: Memory[] = [];
 
@@ -130,24 +141,107 @@ export function deleteThread(threadId: string) {
   );
 }
 
-/* ---------- memories ---------- */
+/* ---------- memories (IndexedDB: big files never hit the localStorage limit) ---------- */
+
+const DB_NAME = "pi-memory";
+const STORE = "memories";
+let memoriesCache: Memory[] = EMPTY_MEMORIES;
+let memoriesLoaded = false;
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id" });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idb(mode: IDBTransactionMode, run: (store: IDBObjectStore) => void): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, mode);
+    run(tx.objectStore(STORE));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+function setMemories(next: Memory[]) {
+  memoriesCache = next.slice().sort((a, b) => b.addedAt - a.addedAt);
+  emit();
+}
+
+/** Loads saved memories once (and moves any old localStorage memories into IndexedDB). */
+export async function loadMemories(): Promise<Memory[]> {
+  if (memoriesLoaded || typeof window === "undefined") return memoriesCache;
+  memoriesLoaded = true;
+  const legacy = read<Memory[]>(MEMORIES_KEY, EMPTY_MEMORIES);
+  try {
+    const db = await openDb();
+    const all = await new Promise<Memory[]>((resolve, reject) => {
+      const req = db.transaction(STORE).objectStore(STORE).getAll();
+      req.onsuccess = () => resolve(req.result as Memory[]);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    const ids = new Set(all.map((m) => m.id));
+    const moved = legacy.filter((m) => !ids.has(m.id));
+    if (moved.length) await idb("readwrite", (st) => moved.forEach((m) => st.put(m)));
+    window.localStorage.removeItem(MEMORIES_KEY);
+    setMemories([...all, ...moved]);
+  } catch (e) {
+    console.error("[pi] memory load failed", e);
+    setMemories(legacy);
+  }
+  return memoriesCache;
+}
+
+if (typeof window !== "undefined") void loadMemories();
 
 export function getMemories(): Memory[] {
-  return read<Memory[]>(MEMORIES_KEY, EMPTY_MEMORIES);
+  return memoriesCache;
 }
 
 export function addMemories(items: Memory[]) {
   if (items.length === 0) return;
   const names = new Set(items.map((m) => m.name));
   // Re-uploading a file with the same name refreshes it instead of duplicating.
-  write(MEMORIES_KEY, [...items, ...getMemories().filter((m) => !names.has(m.name))]);
+  const replaced = memoriesCache.filter((m) => names.has(m.name));
+  setMemories([...items, ...memoriesCache.filter((m) => !names.has(m.name))]);
+  void idb("readwrite", (st) => {
+    replaced.forEach((m) => st.delete(m.id));
+    items.forEach((m) => st.put(m));
+  }).catch((e) => console.error("[pi] memory save failed", e));
 }
 
 export function removeMemory(id: string) {
+  setMemories(memoriesCache.filter((m) => m.id !== id));
+  void idb("readwrite", (st) => st.delete(id)).catch(() => {});
+}
+
+/* ---------- pins & drafts ---------- */
+
+export function togglePin(threadId: string) {
   write(
-    MEMORIES_KEY,
-    getMemories().filter((m) => m.id !== id),
+    THREADS_KEY,
+    getThreads().map((t) => (t.id === threadId ? { ...t, pinned: !t.pinned } : t)),
   );
+}
+
+const draftKey = (id: string) => `pi.draft.${id}`;
+export function loadDraft(threadId: string): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(draftKey(threadId)) ?? "";
+}
+export function saveDraft(threadId: string, text: string) {
+  try {
+    if (text) window.localStorage.setItem(draftKey(threadId), text);
+    else window.localStorage.removeItem(draftKey(threadId));
+  } catch {
+    /* drafts are best-effort */
+  }
 }
 
 /* ---------- settings ---------- */
@@ -222,6 +316,8 @@ export function clearAllData() {
   }
   for (const k of keys) window.localStorage.removeItem(k);
   cache.clear();
+  memoriesCache = EMPTY_MEMORIES;
+  void idb("readwrite", (st) => st.clear()).catch(() => {});
   emit();
 }
 

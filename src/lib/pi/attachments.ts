@@ -1,6 +1,7 @@
 /** Turns picked files into message parts: photos are shrunk, documents become readable text. */
 import type { FileUIPart } from "ai";
 
+import { extractCharacters, jsonToText } from "./memory-index";
 import type { AttachmentData, AttachmentKind, Memory } from "./types";
 
 export const MAX_FILE_BYTES = 60 * 1024 * 1024;
@@ -8,7 +9,8 @@ export const MAX_FILE_BYTES = 60 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 /** Pi listens to the first five minutes of any audio. */
 export const MAX_AUDIO_SECONDS = 300;
-const MAX_TEXT_CHARS = 120_000;
+/** Only this much of a file is kept inside the chat bubble; the WHOLE file goes to memory. */
+const PREVIEW_CHARS = 4_000;
 
 export type ProcessedParts = {
   images: FileUIPart[];
@@ -127,17 +129,8 @@ async function pdfToText(bytes: Uint8Array): Promise<string> {
     pages.push(
       content.items.map((item) => ("str" in item ? item.str : "")).join(" "),
     );
-    if (pages.join("\n").length > MAX_TEXT_CHARS) break;
   }
   return pages.join("\n\n").trim();
-}
-
-function prettyJson(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text;
-  }
 }
 
 export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts> {
@@ -176,13 +169,12 @@ export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts>
       const bytes = await dataUrlToBytes(file.url);
       let text =
         kind === "pdf" ? await pdfToText(bytes) : new TextDecoder().decode(bytes);
-      if (kind === "json") text = prettyJson(text);
-      text = text.slice(0, MAX_TEXT_CHARS);
+      if (kind === "json") text = jsonToText(text);
       if (!text.trim()) {
         result.errors.push(`${name}: no readable text found.`);
         continue;
       }
-      result.documents.push({ name, kind, text, size: bytes.byteLength });
+      result.documents.push({ name, kind, text, size: bytes.byteLength, characters: extractCharacters(text) });
     } catch (error) {
       console.error("[pi] attachment failed", name, error);
       result.errors.push(`${name}: couldn't be read.`);
@@ -193,5 +185,18 @@ export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts>
 
 export function documentsToMemories(docs: AttachmentData[], makeId: () => string): Memory[] {
   const now = Date.now();
-  return docs.map((d) => ({ id: makeId(), name: d.name, kind: d.kind, text: d.text, addedAt: now }));
+  return docs.map((d) => ({
+    id: makeId(),
+    name: d.name,
+    kind: d.kind,
+    text: d.text,
+    addedAt: now,
+    characters: d.characters ?? extractCharacters(d.text),
+  }));
+}
+
+/** The light version kept in the chat bubble (the whole text is in memory). */
+export function toPreview(d: AttachmentData): AttachmentData {
+  if (d.text.length <= PREVIEW_CHARS) return d;
+  return { ...d, text: d.text.slice(0, PREVIEW_CHARS), preview: true };
 }
