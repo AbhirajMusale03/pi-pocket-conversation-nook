@@ -1,7 +1,7 @@
 /** Turns picked files into message parts: photos are shrunk, documents become readable text. */
 import type { FileUIPart } from "ai";
 
-import { extractCharacters, jsonToText } from "./memory-index";
+import { indexDocument } from "./memory-client";
 import type { AttachmentData, AttachmentKind, Memory } from "./types";
 
 export const MAX_FILE_BYTES = 60 * 1024 * 1024;
@@ -115,7 +115,7 @@ export async function toListenableWav(bytes: Uint8Array): Promise<{ url: string;
   }
 }
 
-async function pdfToText(bytes: Uint8Array): Promise<string> {
+export async function pdfToText(bytes: Uint8Array): Promise<{ text: string; pages: number; unreadable: number }> {
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
     "pdfjs-dist/build/pdf.worker.min.mjs",
@@ -123,14 +123,19 @@ async function pdfToText(bytes: Uint8Array): Promise<string> {
   ).toString();
   const doc = await pdfjs.getDocument({ data: bytes }).promise;
   const pages: string[] = [];
+  let unreadable = 0;
+  try {
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
     const content = await page.getTextContent();
-    pages.push(
-      content.items.map((item) => ("str" in item ? item.str : "")).join(" "),
-    );
+    const text = content.items.map(item => "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : "").join("");
+    if (!text.trim()) unreadable++;
+    pages.push(text);
+    page.cleanup();
+    if (i % 10 === 0) await new Promise(resolve => setTimeout(resolve, 0));
   }
-  return pages.join("\n\n").trim();
+  return { text: pages.join("\n\n"), pages: doc.numPages, unreadable };
+  } finally { await doc.destroy(); }
 }
 
 export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts> {
@@ -167,14 +172,16 @@ export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts>
         continue;
       }
       const bytes = await dataUrlToBytes(file.url);
-      let text =
-        kind === "pdf" ? await pdfToText(bytes) : new TextDecoder().decode(bytes);
-      if (kind === "json") text = jsonToText(text);
-      if (!text.trim()) {
-        result.errors.push(`${name}: no readable text found.`);
+      const pdf = kind === "pdf" ? await pdfToText(bytes) : null;
+      const raw = pdf?.text ?? new TextDecoder().decode(bytes);
+      const indexed = await indexDocument(raw, kind === "json");
+      if (!indexed.text.trim()) {
+        result.errors.push(`${name}: no readable text found. Scanned pages need OCR.`);
         continue;
       }
-      result.documents.push({ name, kind, text, size: bytes.byteLength, characters: extractCharacters(text) });
+      if (pdf?.unreadable) result.errors.push(`${name}: ${pdf.unreadable} pages have no readable text; scanned pages need OCR.`);
+      result.documents.push({ name, kind, ...indexed, size: bytes.byteLength,
+        ...(pdf ? { pages: pdf.pages } : {}), sourceUrl: file.url, sourceType: file.mediaType || (kind === "pdf" ? "application/pdf" : "application/json") });
     } catch (error) {
       console.error("[pi] attachment failed", name, error);
       result.errors.push(`${name}: couldn't be read.`);
@@ -191,12 +198,16 @@ export function documentsToMemories(docs: AttachmentData[], makeId: () => string
     kind: d.kind,
     text: d.text,
     addedAt: now,
-    characters: d.characters ?? extractCharacters(d.text),
+    characters: d.characters ?? [],
+    chunks: d.chunks ?? [],
+    ...(d.pages ? { pages: d.pages } : {}),
+    ...(d.sourceUrl ? { sourceUrl: d.sourceUrl, sourceType: d.sourceType } : {}),
+    purpose: d.purpose ?? "memory",
   }));
 }
 
 /** The light version kept in the chat bubble (the whole text is in memory). */
 export function toPreview(d: AttachmentData): AttachmentData {
-  if (d.text.length <= PREVIEW_CHARS) return d;
-  return { ...d, text: d.text.slice(0, PREVIEW_CHARS), preview: true };
+  const { chunks: _chunks, sourceUrl: _url, sourceType: _type, ...preview } = d;
+  return { ...preview, text: d.text.slice(0, PREVIEW_CHARS), preview: d.text.length > PREVIEW_CHARS };
 }

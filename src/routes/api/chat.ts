@@ -32,6 +32,8 @@ const bodySchema = z.object({
     .default([]),
   apiKey: z.string().max(300).optional(),
   search: z.boolean().default(false),
+  instructions: z.string().max(20_000).default(""),
+  model: z.string().max(150).default(""),
 });
 
 export const Route = createFileRoute("/api/chat")({
@@ -71,9 +73,10 @@ export const Route = createFileRoute("/api/chat")({
         if (found) links.notes.push(searchNote(found));
         const chatMessages = toChatMessages(
           messages,
-          buildSystemPrompt(parsed.mode, parsed.memories),
+          buildSystemPrompt(parsed.mode, parsed.memories, parsed.instructions),
           links,
         );
+        const catalog = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(4000) }).then(r => r.json() as Promise<{ data?: { id: string }[] }>).then(r => r.data?.map(m => m.id)).catch(() => undefined);
         const origin = request.headers.get("origin") ?? undefined;
 
         const stream = createUIMessageStream<PiUIMessage>({
@@ -92,6 +95,8 @@ export const Route = createFileRoute("/api/chat")({
             }
             await streamWithFallback({
               apiKey,
+              preferredModel: parsed.model,
+              availableModels: catalog,
               messages: chatMessages,
               signal: request.signal,
               referer: origin,

@@ -12,6 +12,11 @@ export type AttachmentData = {
   /** True when `text` is only a preview; the whole file lives in Pi's memory. */
   preview?: boolean;
   characters?: string[];
+  pages?: number;
+  chunks?: string[];
+  purpose?: "memory" | "style";
+  sourceUrl?: string;
+  sourceType?: string;
 };
 
 export type SourceLink = { title: string; url: string; source: string };
@@ -40,6 +45,11 @@ export type Memory = {
   addedAt: number;
   /** Story characters / names detected across the whole file. */
   characters?: string[];
+  pages?: number;
+  chunks?: string[];
+  purpose?: "memory" | "style";
+  sourceUrl?: string;
+  sourceType?: string;
 };
 
 export type MemoryPayload = { name: string; text: string };

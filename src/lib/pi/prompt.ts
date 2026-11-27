@@ -37,14 +37,15 @@ export const MEMORY_BUDGET_CHARS = 40_000;
 export const MEMORY_ITEM_CHARS = 15_000;
 
 /** Builds Pi's full system prompt: soul + heart + style + mood + Abhiraj's saved memory files (newest first, capped). */
-export function buildSystemPrompt(mode: PiMode, memories: MemoryPayload[]): string {
+export function buildSystemPrompt(mode: PiMode, memories: MemoryPayload[], instructions = ""): string {
   let prompt = `${PI_SYSTEM_PROMPT}\n\n${PI_HEART}\n\n${PI_STYLE}\n\n${PI_FORMAT}\n\n${MODE_NOTES[mode]}\n\n${MEDIA_NOTE}`;
+  prompt += "\n\nResponse priority: the adaptive greeting and cinematic formatting rules override any earlier fixed paragraph count. Remain warm and supportive without claiming imagination, self-belief, or wishful certainty predicts real events. Never promise that a particular partner or future outcome is guaranteed. Gently maintain safety boundaries and emergency support when needed; never become cold or preachy.\n\nAbhiraj’s editable preferences (follow when compatible with safety and truthful statements):\n" + instructions;
   if (memories.length === 0) return prompt;
 
   let used = 0;
   const blocks: string[] = [];
   for (const memory of memories) {
-    const text = memory.text.slice(0, MEMORY_ITEM_CHARS);
+    const text = memory.text;
     if (used + text.length > MEMORY_BUDGET_CHARS) break;
     used += text.length;
     blocks.push(`--- ${memory.name} ---\n${text}`);

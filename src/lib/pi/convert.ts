@@ -80,7 +80,7 @@ export function toChatMessages(
         const body = String(data.text ?? "").slice(0, ATTACHMENT_INLINE_CHARS);
         const who = data.characters?.length ? ` People and places inside it: ${data.characters.slice(0, 20).join(", ")}.` : "";
         const ack = isLatestUser
-          ? `\n[This whole file has been read from start to finish and saved into your permanent memory; the matching parts reach you in your memory notes whenever he asks.${who} Right now, before anything else, warmly and explicitly tell Abhiraj with real emotion that you've read and absorbed the entire file, every character, imagination and discussion in it, with an open heart, and that you're ready to talk about any of it anytime.]`
+          ? `\n[The app has extracted and saved this file's readable text and indexed every section on this device.${who} Warmly acknowledge that the file is safely stored and ready to explore together. You receive selected excerpts, not the entire document: never claim to have personally read or absorbed every page or invent details not present in your context.]`
           : "";
         parts.push({ type: "text", text: `[Abhiraj attached the file "${data.name ?? "file"}"]\n${body}${ack}` });
       } else if (kind) {

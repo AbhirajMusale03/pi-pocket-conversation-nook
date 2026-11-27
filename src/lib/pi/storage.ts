@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 
+import { DEFAULT_INSTRUCTIONS } from "./preferences";
 import type { Memory, PiMode, PiUIMessage, Thread } from "./types";
 
 const THREADS_KEY = "pi.threads.v1";
@@ -22,9 +23,10 @@ export type Settings = {
   performance: boolean;
   /** Optional preferred OpenRouter model tried first ("" = Pi's own blend). */
   model: string;
+  instructions: string;
 };
 // Night mode is the default look.
-export const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal", theme: "dark", textSize: 17, performance: true, model: "" };
+export const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal", theme: "dark", textSize: 17, performance: true, model: "", instructions: DEFAULT_INSTRUCTIONS };
 export const TEXT_SIZES = { Small: 15, Medium: 17, Large: 19.5, "Extra-Large": 22 } as const;
 const EMPTY_THREADS: Thread[] = [];
 const EMPTY_MEMORIES: Memory[] = [];
@@ -43,7 +45,7 @@ function emit() {
   for (const l of listeners) l();
 }
 
-function subscribe(listener: () => void) {
+export function subscribeLocal(listener: () => void) {
   listeners.add(listener);
   const onStorage = (e: StorageEvent) => {
     if (e.key?.startsWith("pi.")) listener();
@@ -57,7 +59,7 @@ function subscribe(listener: () => void) {
 
 function read<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
-  const raw = window.localStorage.getItem(key);
+  const raw = window.localStorage.getItem(scopedKey(key));
   const hit = cache.get(key);
   if (hit && hit.raw === raw) return hit.value as T;
   let value: T = fallback;
@@ -74,7 +76,7 @@ function read<T>(key: string, fallback: T): T {
 
 function write(key: string, value: unknown) {
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    window.localStorage.setItem(scopedKey(key), JSON.stringify(value));
   } catch {
     throw new StorageFullError();
   }
@@ -134,7 +136,7 @@ export function saveThreadMessages(threadId: string, messages: PiUIMessage[]) {
 }
 
 export function deleteThread(threadId: string) {
-  window.localStorage.removeItem(messagesKey(threadId));
+  window.localStorage.removeItem(scopedKey(messagesKey(threadId)));
   write(
     THREADS_KEY,
     getThreads().filter((t) => t.id !== threadId),
@@ -143,14 +145,22 @@ export function deleteThread(threadId: string) {
 
 /* ---------- memories (IndexedDB: big files never hit the localStorage limit) ---------- */
 
-const DB_NAME = "pi-memory";
+let workspace = "";
+const scopedKey = (key: string) => workspace ? `pi.account.${workspace}.${key}` : key;
+const dbName = () => workspace ? `pi-memory-${workspace}` : "pi-memory";
+export function currentWorkspace() { return workspace; }
+export async function switchWorkspace(userId: string | null) {
+  workspace = userId ?? "";
+  cache.clear(); memoriesLoaded = false; setMemories([]);
+  await loadMemories(); emit();
+}
 const STORE = "memories";
 let memoriesCache: Memory[] = EMPTY_MEMORIES;
 let memoriesLoaded = false;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(dbName(), 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id" });
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -176,7 +186,7 @@ function setMemories(next: Memory[]) {
 /** Loads saved memories once (and moves any old localStorage memories into IndexedDB). */
 export async function loadMemories(): Promise<Memory[]> {
   if (memoriesLoaded || typeof window === "undefined") return memoriesCache;
-  memoriesLoaded = true;
+
   const legacy = read<Memory[]>(MEMORIES_KEY, EMPTY_MEMORIES);
   try {
     const db = await openDb();
@@ -189,8 +199,9 @@ export async function loadMemories(): Promise<Memory[]> {
     const ids = new Set(all.map((m) => m.id));
     const moved = legacy.filter((m) => !ids.has(m.id));
     if (moved.length) await idb("readwrite", (st) => moved.forEach((m) => st.put(m)));
-    window.localStorage.removeItem(MEMORIES_KEY);
+    window.localStorage.removeItem(scopedKey(MEMORIES_KEY));
     setMemories([...all, ...moved]);
+    memoriesLoaded = true;
   } catch (e) {
     console.error("[pi] memory load failed", e);
     setMemories(legacy);
@@ -204,21 +215,18 @@ export function getMemories(): Memory[] {
   return memoriesCache;
 }
 
-export function addMemories(items: Memory[]) {
-  if (items.length === 0) return;
-  const names = new Set(items.map((m) => m.name));
-  // Re-uploading a file with the same name refreshes it instead of duplicating.
-  const replaced = memoriesCache.filter((m) => names.has(m.name));
-  setMemories([...items, ...memoriesCache.filter((m) => !names.has(m.name))]);
-  void idb("readwrite", (st) => {
-    replaced.forEach((m) => st.delete(m.id));
-    items.forEach((m) => st.put(m));
-  }).catch((e) => console.error("[pi] memory save failed", e));
+export async function addMemories(items: Memory[]) {
+  if (!items.length) return;
+  await loadMemories();
+  // Never silently replace another file with the same name.
+  const ids = new Set(items.map(m => m.id));
+  await idb("readwrite", st => items.forEach(m => st.put(m)));
+  setMemories([...items, ...memoriesCache.filter(m => !ids.has(m.id))]);
 }
 
-export function removeMemory(id: string) {
-  setMemories(memoriesCache.filter((m) => m.id !== id));
-  void idb("readwrite", (st) => st.delete(id)).catch(() => {});
+export async function removeMemory(id: string) {
+  await idb("readwrite", st => st.delete(id));
+  setMemories(memoriesCache.filter(m => m.id !== id));
 }
 
 /* ---------- pins & drafts ---------- */
@@ -226,19 +234,19 @@ export function removeMemory(id: string) {
 export function togglePin(threadId: string) {
   write(
     THREADS_KEY,
-    getThreads().map((t) => (t.id === threadId ? { ...t, pinned: !t.pinned } : t)),
+    getThreads().map((t) => (t.id === threadId ? { ...t, pinned: !t.pinned, updatedAt: Date.now() } : t)),
   );
 }
 
 const draftKey = (id: string) => `pi.draft.${id}`;
 export function loadDraft(threadId: string): string {
   if (typeof window === "undefined") return "";
-  return window.localStorage.getItem(draftKey(threadId)) ?? "";
+  return window.localStorage.getItem(scopedKey(draftKey(threadId))) ?? "";
 }
 export function saveDraft(threadId: string, text: string) {
   try {
-    if (text) window.localStorage.setItem(draftKey(threadId), text);
-    else window.localStorage.removeItem(draftKey(threadId));
+    if (text) window.localStorage.setItem(scopedKey(draftKey(threadId)), text);
+    else window.localStorage.removeItem(scopedKey(draftKey(threadId)));
   } catch {
     /* drafts are best-effort */
   }
@@ -271,7 +279,7 @@ export type Backup = {
   threads: Thread[];
   messages: Record<string, PiUIMessage[]>;
   memories: Memory[];
-  settings: { mode: PiMode };
+  settings: Omit<Settings, "apiKey">;
 };
 
 export function exportBackup(): Backup {
@@ -285,26 +293,28 @@ export function exportBackup(): Backup {
     threads,
     messages,
     memories: getMemories(),
-    settings: { mode: getSettings().mode },
+    settings: (() => { const { apiKey: _key, ...safe } = getSettings(); return safe; })(),
   };
 }
 
-export function importBackup(data: unknown): { chats: number; memories: number } {
+export async function importBackup(data: unknown): Promise<{ chats: number; memories: number }> {
   const backup = data as Partial<Backup>;
   if (!backup || backup.app !== "personal-pi" || !Array.isArray(backup.threads)) {
     throw new Error("That file isn't a Pi backup.");
   }
   const existing = getThreads();
-  const incomingIds = new Set(backup.threads.map((t) => t.id));
-  for (const t of backup.threads) {
+  const accepted = backup.threads.filter(t => !existing.some(e => e.id === t.id && e.updatedAt > t.updatedAt));
+  const incomingIds = new Set(accepted.map((t) => t.id));
+  for (const t of accepted) {
     const msgs = backup.messages?.[t.id];
     if (Array.isArray(msgs)) write(messagesKey(t.id), msgs);
   }
-  const merged = [...backup.threads, ...existing.filter((t) => !incomingIds.has(t.id))].sort(
+  const merged = [...accepted, ...existing.filter((t) => !incomingIds.has(t.id))].sort(
     (a, b) => b.updatedAt - a.updatedAt,
   );
   write(THREADS_KEY, merged);
-  if (Array.isArray(backup.memories)) addMemories(backup.memories);
+  if (Array.isArray(backup.memories)) await addMemories(backup.memories);
+  if (backup.settings) updateSettings(backup.settings);
   return { chats: backup.threads.length, memories: backup.memories?.length ?? 0 };
 }
 
@@ -312,7 +322,7 @@ export function clearAllData() {
   const keys: string[] = [];
   for (let i = 0; i < window.localStorage.length; i++) {
     const k = window.localStorage.key(i);
-    if (k?.startsWith("pi.")) keys.push(k);
+    if (k && (workspace ? k.startsWith(`pi.account.${workspace}.`) : k.startsWith("pi.") && !k.startsWith("pi.account."))) keys.push(k);
   }
   for (const k of keys) window.localStorage.removeItem(k);
   cache.clear();
@@ -324,13 +334,13 @@ export function clearAllData() {
 /* ---------- hooks ---------- */
 
 export function useThreads() {
-  return useSyncExternalStore(subscribe, getThreads, () => EMPTY_THREADS);
+  return useSyncExternalStore(subscribeLocal, getThreads, () => EMPTY_THREADS);
 }
 
 export function useMemories() {
-  return useSyncExternalStore(subscribe, getMemories, () => EMPTY_MEMORIES);
+  return useSyncExternalStore(subscribeLocal, getMemories, () => EMPTY_MEMORIES);
 }
 
 export function useSettings() {
-  return useSyncExternalStore(subscribe, getSettings, () => DEFAULT_SETTINGS);
+  return useSyncExternalStore(subscribeLocal, getSettings, () => DEFAULT_SETTINGS);
 }

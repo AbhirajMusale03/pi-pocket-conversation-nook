@@ -17,7 +17,7 @@ function roleName(role: unknown): string {
   const r = String(role ?? "").toLowerCase();
   if (r === "user" || r === "human" || r === "request") return "Abhiraj";
   if (r === "assistant" || r === "ai" || r === "bot" || r === "response") return "AI";
-  return r ? r[0]!.toUpperCase() + r.slice(1) : "";
+  return r ? (r[0] ?? "").toUpperCase() + r.slice(1) : "";
 }
 
 function contentText(content: unknown): string {
@@ -83,7 +83,7 @@ function conversationText(conv: Node): string {
 
 function genericStrings(value: unknown, out: string[]) {
   if (typeof value === "string") {
-    if (value.trim().length > 1) out.push(value.trim());
+    if (value.length) out.push(value);
   } else if (Array.isArray(value)) value.forEach((v) => genericStrings(v, out));
   else if (isObj(value)) Object.values(value).forEach((v) => genericStrings(v, out));
 }
@@ -98,13 +98,17 @@ export function jsonToText(raw: string): string {
   }
   const list = Array.isArray(data) ? data : isObj(data) && Array.isArray(data["conversations"]) ? data["conversations"] : [data];
   const convs = (list as unknown[]).filter(isObj).filter((c) => isObj(c["mapping"]) || Array.isArray(c["messages"]));
-  if (convs.length > 0) return convs.map(conversationText).filter(Boolean).join("\n\n\n");
+  if (convs.length > 0) return list.map(c => {
+    if (isObj(c) && (isObj(c["mapping"]) || Array.isArray(c["messages"]))) return conversationText(c);
+    const strings: string[] = []; genericStrings(c, strings); return strings.join("\n");
+  }).filter(Boolean).join("\n\n\n");
   const out: string[] = [];
   genericStrings(data, out);
   return out.join("\n");
 }
 
 export function chunkText(text: string, size = CHUNK_CHARS, overlap = CHUNK_OVERLAP): string[] {
+  if (size <= 0 || overlap < 0 || overlap >= size) throw new Error("Invalid chunk dimensions");
   const chunks: string[] = [];
   let start = 0;
   while (start < text.length) {
@@ -113,11 +117,11 @@ export function chunkText(text: string, size = CHUNK_CHARS, overlap = CHUNK_OVER
       const brk = text.lastIndexOf("\n", end);
       if (brk > start + size / 2) end = brk;
     }
-    chunks.push(text.slice(start, end).trim());
+    chunks.push(text.slice(start, end));
     if (end >= text.length) break;
     start = Math.max(end - overlap, start + 1);
   }
-  return chunks.filter(Boolean);
+  return chunks;
 }
 
 const STOP = new Set(
@@ -130,8 +134,9 @@ export function extractCharacters(text: string, limit = 40): string[] {
   const re = /\b([A-Z][a-z]{2,}(?:\s[A-Z][a-z]{2,})?)\b/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
-    const name = m[1]!;
-    if (STOP.has(name.toLowerCase()) || STOP.has(name.split(" ")[0]!.toLowerCase())) continue;
+    const name = m[1];
+    if (!name) continue;
+    if (STOP.has(name.toLowerCase()) || STOP.has((name.split(" ")[0] ?? "").toLowerCase())) continue;
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   return [...counts.entries()]
@@ -145,13 +150,13 @@ export function queryTerms(query: string): string[] {
   return [...new Set(query.toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}]{3,}/gu) ?? [])].filter((w) => !STOP.has(w));
 }
 
-const chunkCache = new Map<string, { len: number; chunks: string[]; lower: string[] }>();
+const chunkCache = new Map<string, { text: string; chunks: string[]; lower: string[] }>();
 
 function chunksOf(memory: Memory) {
   const hit = chunkCache.get(memory.id);
-  if (hit && hit.len === memory.text.length) return hit;
-  const chunks = chunkText(memory.text);
-  const entry = { len: memory.text.length, chunks, lower: chunks.map((c) => c.toLowerCase()) };
+  if (hit && hit.text === memory.text) return hit;
+  const chunks = memory.chunks ?? chunkText(memory.text);
+  const entry = { text: memory.text, chunks, lower: chunks.map((c) => c.toLowerCase()) };
   chunkCache.set(memory.id, entry);
   return entry;
 }
@@ -181,7 +186,7 @@ export function selectMemoryContext(memories: Memory[], query: string, budget = 
         .join("\n"),
     },
   ];
-  let used = out[0]!.text.length;
+  let used = (out[0]?.text.length ?? 0);
   const total = memories.reduce((s, m) => s + m.text.length, 0);
   if (total + used <= budget) {
     for (const m of memories) out.push({ name: m.name, text: m.text });
@@ -197,7 +202,7 @@ export function selectMemoryContext(memories: Memory[], query: string, budget = 
         const n = countOf(hay, t);
         if (n) score += (1 + Math.log(1 + n)) * (t.length > 5 ? 1.5 : 1);
       }
-      if (score > 0) scored.push({ name: `${m.name} (part ${idx + 1} of ${chunks.length})`, text: chunks[idx]!, score, idx });
+      if (score > 0) scored.push({ name: `${m.name} (part ${idx + 1} of ${chunks.length})`, text: chunks[idx] ?? "", score, idx });
     });
   }
   scored.sort((a, b) => b.score - a.score);
@@ -208,7 +213,8 @@ export function selectMemoryContext(memories: Memory[], query: string, budget = 
   }
   // Nothing matched: give Pi the opening of the newest file so he still feels its world.
   if (out.length === 1) {
-    const first = memories[0]!;
+    const first = memories[0];
+    if (!first) return out;
     out.push({ name: `${first.name} (opening)`, text: first.text.slice(0, Math.min(6000, budget - used)) });
   }
   return out;

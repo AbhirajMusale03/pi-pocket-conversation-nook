@@ -25,5 +25,10 @@
 - [x] Fix outdated fallback-count test
 
 ## Round 4
+- [ ] Round 5: whole-file parsing, indexed retrieval, durable storage and honest upload acknowledgment
+- [ ] Round 5: reading size, performance controls, microphone, regeneration, drafts, pins, search and Memory Vault
+- [ ] Round 5: custom instructions with separate PDF style references and JSON/PDF exports
+- [ ] Round 5: optional email/Google login and private cross-device sync (no profile data)
+- [ ] Round 5: tests, browser verification and Android installation readiness
 - [x] Deep-softness emojis + long, well-spaced DeepSeek-style paragraphs (max 2048 tokens)
 - [x] DeepSeek/ChatGPT layout: left sidebar (new chat, chats, install, dark mode, JSON export, API key, settings), full-width replies with copy + read aloud, floating composer with 🧠 DeepThink / 🌿 Normal pill

@@ -136,6 +136,8 @@ type StreamOptions = {
   referer?: string | undefined;
   /** Wait before the single second pass over all models (ms). */
   retryDelayMs?: number | undefined;
+  preferredModel?: string | undefined;
+  availableModels?: string[] | undefined;
 };
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
@@ -222,7 +224,11 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
  * A rejected key (401/403) stops immediately because every model would fail the same way.
  */
 export async function streamWithFallback(opts: StreamOptions): Promise<{ model: string }> {
-  const models = modelOrder(neededModalities(opts.messages));
+  const ordered = modelOrder(neededModalities(opts.messages));
+  const available = opts.availableModels ? new Set(opts.availableModels) : null;
+  const filtered = available ? ordered.filter(m => available.has(m)) : ordered;
+  const preferred = opts.preferredModel && [...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS].includes(opts.preferredModel) ? opts.preferredModel : "";
+  const models = [...new Set([...(preferred ? [preferred] : []), ...filtered])];
   let last: Attempt | undefined;
 
   for (let pass = 0; pass < 2; pass++) {
