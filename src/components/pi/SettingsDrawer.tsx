@@ -69,7 +69,7 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
 
   const doImport = async (file: File) => {
     try {
-      const result = importBackup(JSON.parse(await file.text()));
+      const result = await importBackup(JSON.parse(await file.text()));
       toast.success(`Restored ${result.chats} chats and ${result.memories} memories.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't read that backup.");

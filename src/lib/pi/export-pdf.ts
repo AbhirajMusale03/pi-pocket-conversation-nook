@@ -6,7 +6,8 @@ export async function downloadMemoriesPdf() {
   const backup = exportBackup();
   const pdf = new jsPDF({ unit: "pt", format: "a4", compress: true });
   const canvas = document.createElement("canvas"); canvas.width = 1240; canvas.height = 1754;
-  const ctx = canvas.getContext("2d"); if (!ctx) throw new Error("PDF export is unavailable on this device.");
+  const context = canvas.getContext("2d"); if (!context) throw new Error("PDF export is unavailable on this device.");
+  const ctx: CanvasRenderingContext2D = context;
   const styles = getComputedStyle(document.documentElement);
   const paper = styles.getPropertyValue("--pdf-paper").trim();
   const ink = styles.getPropertyValue("--pdf-ink").trim();

@@ -121,7 +121,8 @@ export async function pdfToText(bytes: Uint8Array): Promise<{ text: string; page
     "pdfjs-dist/build/pdf.worker.min.mjs",
     import.meta.url,
   ).toString();
-  const doc = await pdfjs.getDocument({ data: bytes }).promise;
+  const loadingTask = pdfjs.getDocument({ data: bytes });
+  const doc = await loadingTask.promise;
   const pages: string[] = [];
   let unreadable = 0;
   try {
@@ -135,7 +136,7 @@ export async function pdfToText(bytes: Uint8Array): Promise<{ text: string; page
     if (i % 10 === 0) await new Promise(resolve => setTimeout(resolve, 0));
   }
   return { text: pages.join("\n\n"), pages: doc.numPages, unreadable };
-  } finally { await doc.destroy(); }
+  } finally { await loadingTask.destroy(); }
 }
 
 export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts> {
