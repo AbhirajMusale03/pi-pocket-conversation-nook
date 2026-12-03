@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
 
-import { latestUserText, toChatMessages, type WireMessage } from "@/lib/pi/convert";
+import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
 import { OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
@@ -34,6 +34,7 @@ const bodySchema = z.object({
   search: z.boolean().default(false),
   instructions: z.string().max(20_000).default(""),
   model: z.string().max(150).default(""),
+  styleImages: z.array(z.string().max(3_000_000)).max(2).default([]),
 });
 
 export const Route = createFileRoute("/api/chat")({
@@ -71,10 +72,13 @@ export const Route = createFileRoute("/api/chat")({
             : Promise.resolve(null),
         ]);
         if (found) links.notes.push(searchNote(found));
-        const chatMessages = toChatMessages(
-          messages,
-          buildSystemPrompt(parsed.mode, parsed.memories, parsed.instructions),
-          links,
+        const chatMessages = withStyleReferences(
+          toChatMessages(
+            messages,
+            buildSystemPrompt(parsed.mode, parsed.memories, parsed.instructions),
+            links,
+          ),
+          parsed.styleImages,
         );
         const catalog = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(4000) }).then(r => r.json() as Promise<{ data?: { id: string }[] }>).then(r => r.data?.map(m => m.id)).catch(() => undefined);
         const origin = request.headers.get("origin") ?? undefined;

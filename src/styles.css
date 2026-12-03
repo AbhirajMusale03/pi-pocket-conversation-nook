@@ -115,6 +115,9 @@
   --shadow-soft-value: 0 1px 2px oklch(0.295 0.04 168.9 / 0.05), 0 6px 20px -10px oklch(0.295 0.04 168.9 / 0.18);
   --shadow-card-value: 0 1px 1px oklch(0.4 0.03 80 / 0.06), 0 10px 28px -16px oklch(0.4 0.03 80 / 0.28);
   --shadow-emblem-value: 0 6px 18px -6px oklch(0.295 0.04 168.9 / 0.55);
+  --pdf-paper: #faf7f2;
+  --pdf-ink: #1a2923;
+  --pdf-accent: #163329;
 
   --chart-1: oklch(0.295 0.04 168.9);
   --chart-2: oklch(0.6 0.08 162);
@@ -205,9 +208,26 @@
 /* Pi's literary voice */
 @utility pi-voice {
   font-family: var(--font-serif);
-  font-size: 1.0625rem;
-  line-height: 1.75;
+  font-size: var(--pi-text-size, 1.0625rem);
+  line-height: 1.8;
   letter-spacing: 0.002em;
+}
+
+/* Off-screen replies skip layout/paint; only the scrolling surface gets a GPU layer. */
+.pi-performance [data-slot="stick-to-bottom"] {
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+
+.pi-performance .pi-message {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 240px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-performance .pi-message {
+    content-visibility: visible;
+  }
 }
 
 /* Soft parchment page wash */

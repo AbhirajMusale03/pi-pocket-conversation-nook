@@ -118,6 +118,22 @@ export function toChatMessages(
   return out;
 }
 
+/** Adds Abhiraj's private visual style screenshots to the newest request only. */
+export function withStyleReferences(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
+  if (imageUrls.length === 0) return messages;
+  const index = messages.findLastIndex((message) => message.role === "user");
+  if (index < 0) return messages;
+  const message = messages[index];
+  if (!message) return messages;
+  const current = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+  const parts: ContentPart[] = [
+    ...current,
+    { type: "text", text: "Use these attached private screenshots only as visual references for spacing, formatting rhythm and emotional cadence. Do not copy their words unless asked." },
+    ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
+  ];
+  return messages.map((item, itemIndex) => itemIndex === index ? { ...item, content: parts } : item);
+}
+
 /** Last user message's typed text (used to find shared links). */
 export function latestUserText(messages: WireMessage[]): string {
   const last = messages.at(-1);

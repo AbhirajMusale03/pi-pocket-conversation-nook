@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
 import { Globe, Plus, RotateCcw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 
 import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
@@ -19,14 +19,17 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Button } from "@/components/ui/button";
-import { documentsToMemories, MAX_FILE_BYTES, processFiles } from "@/lib/pi/attachments";
-import { trimForRequest } from "@/lib/pi/convert";
+import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
+import { latestUserText, trimForRequest } from "@/lib/pi/convert";
+import { memoryContext } from "@/lib/pi/memory-client";
 import { wantsSearch } from "@/lib/pi/search";
 import {
   addMemories,
   getMemories,
   getSettings,
+  loadDraft,
   loadMessages,
+  saveDraft,
   saveThreadMessages,
   updateSettings,
   useSettings,
@@ -40,6 +43,7 @@ import { MessageView } from "./MessageView";
 import { PiEmblem } from "./PiEmblem";
 import { PiHeader } from "./PiHeader";
 import { SettingsDrawer } from "./SettingsDrawer";
+import { VoiceInput } from "./VoiceInput";
 import { Welcome } from "./Welcome";
 
 const PILL_ON = "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground";
@@ -72,13 +76,27 @@ function SubmitButton({ text, status, onStop }: { text: string; status: ReturnTy
   );
 }
 
+async function imageDataUrl(url: string): Promise<string> {
+  if (url.startsWith("data:")) return url;
+  const blob = await fetch(url).then((response) => {
+    if (!response.ok) throw new Error("Style image unavailable");
+    return response.blob();
+  });
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
 export default function ChatScreen({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
   const settings = useSettings();
   const [initialMessages] = useState(() => loadMessages(threadId));
   const [chatsOpen, setChatsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => loadDraft(threadId));
   const [preparing, setPreparing] = useState(false);
   const [searchOn, setSearchOn] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -90,14 +108,29 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     () =>
       new DefaultChatTransport<PiUIMessage>({
         api: "/api/chat",
-        prepareSendMessagesRequest: ({ id, messages }) => {
+        prepareSendMessagesRequest: async ({ id, messages }) => {
           const current = getSettings();
+          const wireMessages = trimForRequest(messages);
+          const query = latestUserText(wireMessages);
+          const saved = getMemories();
+          const [relevantMemories, styleImages] = await Promise.all([
+            memoryContext(saved, query),
+            Promise.all(
+              saved
+                .filter((memory) => memory.purpose === "style" && memory.sourceType?.startsWith("image/") && memory.sourceUrl)
+                .slice(0, 2)
+                .map((memory) => imageDataUrl(memory.sourceUrl ?? "").catch(() => "")),
+            ).then((urls) => urls.filter(Boolean)),
+          ]);
           return {
             body: {
               id,
-              messages: trimForRequest(messages),
+              messages: wireMessages,
               mode: current.mode,
-              memories: getMemories().map((m) => ({ name: m.name, text: m.text })),
+              memories: relevantMemories,
+              instructions: current.instructions,
+              model: current.model,
+              styleImages,
               ...(current.apiKey ? { apiKey: current.apiKey } : {}),
               search: searchNext.current,
             },
@@ -113,22 +146,32 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     transport,
   });
 
-  // Save this chat whenever a turn settles (or a message is sent).
   useEffect(() => {
     if (!dirty.current || status === "streaming" || messages.length === 0) return;
     try {
       saveThreadMessages(threadId, messages);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't save this chat.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't save this chat.");
     }
   }, [messages, status, threadId]);
 
-  // Keep the message box ready for typing.
   useEffect(() => {
-    if (status === "ready" || status === "error") textareaRef.current?.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => saveDraft(threadId, text), 250);
+    return () => window.clearTimeout(timer);
+  }, [text, threadId]);
+
+  useEffect(() => {
+    if (status === "ready" || status === "error") {
+      setSearching(false);
+      textareaRef.current?.focus({ preventScroll: true });
+    }
   }, [status, threadId]);
 
   const newChat = () => navigate({ to: "/chat/$threadId", params: { threadId: nanoid(10) } });
+  const handleRegenerate = useCallback(() => {
+    dirty.current = true;
+    void regenerate();
+  }, [regenerate]);
 
   const send = async ({ text: raw, files }: PromptInputMessage) => {
     const message = raw.trim();
@@ -136,13 +179,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     setPreparing(true);
     try {
       const { images, media, documents, errors } = await processFiles(files);
-      errors.forEach((e) => toast.error(e));
+      errors.forEach((error) => toast.error(error));
       if (documents.length) {
-        try {
-          addMemories(documentsToMemories(documents, () => nanoid(10)));
-        } catch (e) {
-          toast.error(e instanceof Error ? e.message : "Couldn't save that memory file.");
-        }
+        await addMemories(documentsToMemories(documents, () => nanoid(10)));
+        toast.success("Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿");
       }
       if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return;
       dirty.current = true;
@@ -150,15 +190,18 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       setSearching(searchOn || wantsSearch(message));
       setSearchOn(false);
       setText("");
+      saveDraft(threadId, "");
       void sendMessage({
         role: "user",
         parts: [
           ...images,
           ...media,
-          ...documents.map((d) => ({ type: "data-attachment" as const, data: d })),
+          ...documents.map((document) => ({ type: "data-attachment" as const, data: toPreview(document) })),
           ...(message ? [{ type: "text" as const, text: message }] : []),
         ],
       });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't prepare that message.");
     } finally {
       setPreparing(false);
     }
@@ -167,24 +210,26 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const thinking = settings.mode === "thinking";
   const busy = status === "submitted" || status === "streaming" || preparing;
   const last = messages.at(-1);
-  const waiting =
-    preparing || status === "submitted" || (status === "streaming" && last?.role === "user");
-  const lastUser = [...messages].reverse().find((m) => m.role === "user");
-  const sharedMedia = lastUser?.parts.find((p) => p.type === "file" && !p.mediaType.startsWith("image/"));
+  const waiting = preparing || status === "submitted" || (status === "streaming" && last?.role === "user");
+  const lastUser = [...messages].reverse().find((message) => message.role === "user");
+  const sharedMedia = lastUser?.parts.find((part) => part.type === "file" && !part.mediaType.startsWith("image/"));
   const waitingLabel = preparing
     ? "Pi is getting it ready…"
     : searching
       ? "Pi is searching the web for you…"
       : sharedMedia && sharedMedia.type === "file"
-      ? sharedMedia.mediaType.startsWith("video/")
-        ? "Pi is watching…"
-        : "Pi is listening…"
-      : settings.mode === "thinking"
-        ? "Pi is reflecting deeply…"
-        : "Pi is typing…";
+        ? sharedMedia.mediaType.startsWith("video/")
+          ? "Pi is watching…"
+          : "Pi is listening…"
+        : settings.mode === "thinking"
+          ? "Pi is reflecting deeply…"
+          : "Pi is typing…";
 
   return (
-    <div className="parchment-wash flex h-dvh flex-col">
+    <div
+      className={cn("parchment-wash flex h-dvh flex-col", settings.performance && "pi-performance")}
+      style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
+    >
       <PiHeader
         theme={settings.theme}
         onThemeChange={(theme) => updateSettings({ theme })}
@@ -195,13 +240,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       <Conversation className="flex-1">
         <ConversationContent className="mx-auto min-h-full w-full max-w-3xl gap-7 px-4 pb-8 pt-4">
           {messages.length === 0 && !waiting ? (
-            <Welcome onPick={(s) => void send({ text: s, files: [] })} />
+            <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
           ) : (
-            messages.map((m, i) => (
+            messages.map((message, index) => (
               <MessageView
-                key={m.id}
-                message={m}
-                streaming={status === "streaming" && i === messages.length - 1}
+                key={message.id}
+                message={message}
+                streaming={status === "streaming" && index === messages.length - 1}
+                canRegenerate={index === messages.length - 1 && message.role === "assistant"}
+                onRegenerate={handleRegenerate}
               />
             ))
           )}
@@ -209,24 +256,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           {waiting && (
             <div className="flex items-center gap-3 animate-rise">
               <PiEmblem size="xs" />
-              <Shimmer className="font-serif text-[0.95rem] italic">
-                {waitingLabel}
-              </Shimmer>
+              <Shimmer className="font-serif text-[0.95rem] italic">{waitingLabel}</Shimmer>
             </div>
           )}
 
           {status === "error" && error && (
             <div className="flex flex-col items-start gap-2 rounded-2xl border border-destructive/30 bg-pi-card px-4 py-3 text-sm text-foreground shadow-soft animate-rise">
               <p>{error.message || "Pi couldn't reply just now."}</p>
-              <Button
-                size="sm"
-                variant="soft"
-                className="rounded-full"
-                onClick={() => {
-                  dirty.current = true;
-                  void regenerate();
-                }}
-              >
+              <Button size="sm" variant="soft" className="rounded-full" onClick={handleRegenerate}>
                 <RotateCcw /> Try again
               </Button>
             </div>
@@ -242,7 +279,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             multiple
             globalDrop
             maxFileSize={MAX_FILE_BYTES}
-            onError={(e) => toast.error(e.message)}
+            onError={(error) => toast.error(error.message)}
             className="[&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border [&_[data-slot=input-group]]:bg-pi-card [&_[data-slot=input-group]]:shadow-card"
           >
             <AttachmentsPreview />
@@ -250,7 +287,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               ref={textareaRef}
               placeholder="Talk to Pi, or share a song or video link…"
               value={text}
-              onChange={(e) => setText(e.currentTarget.value)}
+              onChange={(event) => setText(event.currentTarget.value)}
               className="min-h-12 px-4 text-[0.95rem]"
             />
             <PromptInputFooter className="px-2 pb-2">
@@ -267,13 +304,17 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 </PromptInputButton>
                 <PromptInputButton
                   size="sm"
-                  onClick={() => setSearchOn((v) => !v)}
+                  onClick={() => setSearchOn((value) => !value)}
                   aria-pressed={searchOn}
                   aria-label="Let Pi search the web for this message"
                   className={cn("rounded-full px-3", searchOn ? PILL_ON : PILL_OFF)}
                 >
                   <Globe className="size-4" /> Search
                 </PromptInputButton>
+                <VoiceInput
+                  disabled={busy}
+                  onText={(spoken) => setText((current) => `${current}${current.trim() ? " " : ""}${spoken}`)}
+                />
               </PromptInputTools>
               <SubmitButton text={text} status={busy && status === "ready" ? "submitted" : status} onStop={stop} />
             </PromptInputFooter>

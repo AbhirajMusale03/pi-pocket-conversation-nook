@@ -44,9 +44,7 @@ export default defineConfig({
                 !url.pathname.startsWith("/api/"),
               handler: "NetworkFirst",
               options: {
-                cacheName: "pi-pages",
                 networkTimeoutSeconds: 4,
-                expiration: { maxEntries: 20 },
               },
             },
             {

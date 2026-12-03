@@ -1,5 +1,5 @@
-import { Check, Copy, FileJson, FileText, Film, Globe, Music, Square, Volume2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Check, Copy, FileJson, FileText, Film, Globe, Music, RotateCcw, Square, Volume2 } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { Message, MessageAction, MessageActions, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { canSpeak, speak } from "@/lib/pi/speech";
@@ -11,7 +11,17 @@ function textOf(message: PiUIMessage) {
   return message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
 }
 
-export function MessageView({ message, streaming }: { message: PiUIMessage; streaming: boolean }) {
+export const MessageView = memo(function MessageView({
+  message,
+  streaming,
+  canRegenerate,
+  onRegenerate,
+}: {
+  message: PiUIMessage;
+  streaming: boolean;
+  canRegenerate: boolean;
+  onRegenerate: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
@@ -27,7 +37,7 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
     );
     const text = textOf(message);
     return (
-      <Message from="user" className="max-w-[85%] animate-rise">
+      <Message from="user" className="pi-message max-w-[85%] animate-rise">
         <MessageContent className="gap-2 text-[0.95rem] leading-relaxed group-[.is-user]:rounded-3xl group-[.is-user]:rounded-br-lg group-[.is-user]:bg-user-bubble group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-user-bubble-foreground group-[.is-user]:shadow-soft">
           {images.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5">
@@ -78,7 +88,7 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
   const sources = message.parts.find((p) => p.type === "data-sources");
 
   return (
-    <div className="flex w-full gap-3 animate-rise">
+    <div className="pi-message flex w-full gap-3 animate-rise">
       <PiEmblem size="xs" online={false} className="mt-0.5" />
       <div className="min-w-0 flex-1">
         <div className="pi-voice text-foreground [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
@@ -118,6 +128,11 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
             >
               {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
             </MessageAction>
+            {canRegenerate && (
+              <MessageAction tooltip="Regenerate" label="Regenerate response" onClick={onRegenerate}>
+                <RotateCcw className="size-4" />
+              </MessageAction>
+            )}
             {canSpeak() && (
               <MessageAction
                 tooltip={speaking ? "Stop reading" : "Read aloud"}
@@ -144,4 +159,4 @@ export function MessageView({ message, streaming }: { message: PiUIMessage; stre
       </div>
     </div>
   );
-}
+});

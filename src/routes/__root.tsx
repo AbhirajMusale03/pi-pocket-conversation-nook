@@ -16,6 +16,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { registerPiServiceWorker } from "../lib/pwa-register";
 import { startInstallCapture } from "../lib/pi/install";
+import { startAccountSync } from "../lib/pi/cloud-sync";
 import { useSettings } from "../lib/pi/storage";
 
 // Runs before first paint so the saved theme shows without a flash. Night mode is the default.
@@ -151,6 +152,7 @@ function RootComponent() {
 
   useEffect(() => {
     startInstallCapture();
+    startAccountSync();
     registerPiServiceWorker();
   }, []);
 
