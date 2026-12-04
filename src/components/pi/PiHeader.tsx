@@ -15,8 +15,8 @@ type Props = {
 /** Slim top bar: menu (opens the sidebar), Pi's name, theme switch and new chat. */
 export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat }: Props) {
   return (
-    <header className="safe-top sticky top-0 z-20 bg-background/80 px-2 pb-2 backdrop-blur-md">
-      <div className="mx-auto flex w-full max-w-3xl items-center gap-1.5">
+    <header className="safe-top sticky top-0 z-20 bg-background px-2 pb-2 sm:px-4">
+      <div className="mx-auto flex w-full max-w-[720px] items-center gap-1.5">
         <Button variant="quiet" size="icon" onClick={onOpenSidebar} aria-label="Open menu">
           <Menu />
         </Button>

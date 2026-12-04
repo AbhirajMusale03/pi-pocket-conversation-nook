@@ -1,5 +1,9 @@
 # Pi, Your Personal Ai — roadmap
 
+## Visual upgrade
+- [x] Apply the reference’s flat paper canvas, soft user bubbles and borderless literary replies without changing settings or model behavior.
+- [x] Verify the updated chat layout on mobile, tablet and desktop in both themes; theme switching and draft retention checked. Existing model-order/token-limit tests remain mismatched with earlier engine changes.
+
 - [x] Design system (parchment / forest green, Lora + Inter) and Pi emblem
 - [x] Chat page with saved chats list (separate chats, stored on device), each chat at its own URL
 - [x] Welcome screen + starter chips, Normal/Thinking mode toggle

@@ -238,7 +238,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       />
 
       <Conversation className="flex-1">
-        <ConversationContent className="mx-auto min-h-full w-full max-w-3xl gap-7 px-4 pb-8 pt-4">
+        <ConversationContent className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8">
           {messages.length === 0 && !waiting ? (
             <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
           ) : (
@@ -272,15 +272,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <ConversationScrollButton className="bottom-3 bg-pi-card shadow-soft" />
       </Conversation>
 
-      <div className="safe-bottom bg-gradient-to-t from-background via-background/95 to-transparent px-3 pt-1">
-        <div className="mx-auto w-full max-w-3xl">
+      <div className="safe-bottom bg-background px-3 pt-2 sm:px-6">
+        <div className="mx-auto w-full max-w-[720px]">
           <PromptInput
             onSubmit={send}
             multiple
             globalDrop
             maxFileSize={MAX_FILE_BYTES}
             onError={(error) => toast.error(error.message)}
-            className="[&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border [&_[data-slot=input-group]]:bg-pi-card [&_[data-slot=input-group]]:shadow-card"
+            className="[&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border/60 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none"
           >
             <AttachmentsPreview />
             <PromptInputTextarea
@@ -291,7 +291,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               className="min-h-12 px-4 text-[0.95rem]"
             />
             <PromptInputFooter className="px-2 pb-2">
-              <PromptInputTools>
+              <PromptInputTools className="gap-1 sm:gap-2">
                 <AddAttachmentButton />
                 <PromptInputButton
                   size="sm"
@@ -303,13 +303,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   {thinking ? "🧠 DeepThink" : "🌿 Normal"}
                 </PromptInputButton>
                 <PromptInputButton
-                  size="sm"
+                  size="icon-sm"
                   onClick={() => setSearchOn((value) => !value)}
                   aria-pressed={searchOn}
                   aria-label="Let Pi search the web for this message"
-                  className={cn("rounded-full px-3", searchOn ? PILL_ON : PILL_OFF)}
+                  tooltip="Search the web"
+                  className={cn("rounded-full", searchOn ? PILL_ON : PILL_OFF)}
                 >
-                  <Globe className="size-4" /> Search
+                  <Globe className="size-4" />
                 </PromptInputButton>
                 <VoiceInput
                   disabled={busy}

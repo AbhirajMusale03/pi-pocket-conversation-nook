@@ -5,8 +5,6 @@ import { Message, MessageAction, MessageActions, MessageContent, MessageResponse
 import { canSpeak, speak } from "@/lib/pi/speech";
 import type { PiUIMessage } from "@/lib/pi/types";
 
-import { PiEmblem } from "./PiEmblem";
-
 function textOf(message: PiUIMessage) {
   return message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
 }
@@ -37,8 +35,8 @@ export const MessageView = memo(function MessageView({
     );
     const text = textOf(message);
     return (
-      <Message from="user" className="pi-message max-w-[85%] animate-rise">
-        <MessageContent className="gap-2 text-[0.95rem] leading-relaxed group-[.is-user]:rounded-3xl group-[.is-user]:rounded-br-lg group-[.is-user]:bg-user-bubble group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-user-bubble-foreground group-[.is-user]:shadow-soft">
+      <Message from="user" className="pi-message max-w-[90%] animate-rise sm:max-w-[85%]">
+        <MessageContent className="gap-2 text-[0.95rem] leading-[1.7] group-[.is-user]:rounded-3xl group-[.is-user]:bg-user-bubble group-[.is-user]:px-5 group-[.is-user]:py-3.5 group-[.is-user]:text-user-bubble-foreground">
           {images.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5">
               {images.map((img, i) =>
@@ -88,10 +86,9 @@ export const MessageView = memo(function MessageView({
   const sources = message.parts.find((p) => p.type === "data-sources");
 
   return (
-    <div className="pi-message flex w-full gap-3 animate-rise">
-      <PiEmblem size="xs" online={false} className="mt-0.5" />
-      <div className="min-w-0 flex-1">
-        <div className="pi-voice text-foreground [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
+    <Message from="assistant" className="pi-message w-full max-w-full animate-rise">
+      <MessageContent className="w-full overflow-visible">
+        <div className="pi-prose pi-voice text-foreground [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
           <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
         </div>
         {sources && sources.type === "data-sources" && sources.data.results.length > 0 && (
@@ -156,7 +153,7 @@ export const MessageView = memo(function MessageView({
             )}
           </MessageActions>
         )}
-      </div>
-    </div>
+      </MessageContent>
+    </Message>
   );
 });

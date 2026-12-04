@@ -79,7 +79,7 @@
 :root {
   --radius: 1rem;
 
-  --background: oklch(0.977 0.007 80.7); /* parchment #FAF7F2 */
+  --background: oklch(0.97706044 0.0073664 80.7212); /* paper #FAF7F2 */
   --foreground: oklch(0.265 0.023 167.8); /* warm charcoal #1A2923 */
   --card: oklch(0.994 0.006 84.6);
   --card-foreground: oklch(0.265 0.023 167.8);
@@ -103,8 +103,8 @@
   --surface-deep: oklch(0.913 0.024 82.1);
   --pi-card: oklch(0.994 0.006 84.6);
   --pi-card-foreground: oklch(0.265 0.023 167.8);
-  --user-bubble: oklch(0.295 0.04 168.9);
-  --user-bubble-foreground: oklch(0.977 0.007 80.7);
+  --user-bubble: oklch(0.93596835 0.01485445 80.7064); /* sand #EFE9DF */
+  --user-bubble-foreground: var(--foreground);
   --online: oklch(0.728 0.161 155.6);
   --forest-soft: oklch(0.372 0.051 167.9);
   --emblem: oklch(0.295 0.04 168.9);
@@ -136,8 +136,8 @@
 
 /* Night mode — Pi by lamplight: deep forest-charcoal, soft sage accents, cream text. */
 .dark {
-  --background: oklch(0.185 0.014 165);
-  --foreground: oklch(0.93 0.012 85);
+  --background: oklch(0.19000696 0.01472656 172.0768); /* paper #0D1613 */
+  --foreground: oklch(0.93919462 0.00583725 153.7714); /* soft cream #E8ECE9 */
   --card: oklch(0.225 0.016 165);
   --card-foreground: oklch(0.93 0.012 85);
   --popover: oklch(0.225 0.016 165);
@@ -160,8 +160,8 @@
   --surface-deep: oklch(0.29 0.018 165);
   --pi-card: oklch(0.235 0.017 165);
   --pi-card-foreground: oklch(0.93 0.012 85);
-  --user-bubble: oklch(0.42 0.065 164);
-  --user-bubble-foreground: oklch(0.97 0.01 85);
+  --user-bubble: oklch(0.27489899 0.02097536 164.8936);
+  --user-bubble-foreground: var(--foreground);
   --online: oklch(0.76 0.16 155);
   --forest-soft: oklch(0.78 0.07 160);
   --emblem: oklch(0.36 0.055 166);
@@ -173,7 +173,7 @@
   --shadow-card-value: 0 1px 1px oklch(0 0 0 / 0.2), 0 12px 30px -16px oklch(0 0 0 / 0.6);
   --shadow-emblem-value: 0 6px 18px -6px oklch(0 0 0 / 0.7);
 
-  --sidebar: oklch(0.185 0.014 165);
+  --sidebar: var(--background);
   --sidebar-foreground: oklch(0.93 0.012 85);
   --sidebar-primary: oklch(0.82 0.06 160);
   --sidebar-primary-foreground: oklch(0.2 0.025 168);
@@ -210,7 +210,29 @@
   font-family: var(--font-serif);
   font-size: var(--pi-text-size, 1.0625rem);
   line-height: 1.8;
-  letter-spacing: 0.002em;
+  letter-spacing: 0;
+}
+
+/* A single paper reading surface, with no avatar gutter or message frame. */
+.pi-prose {
+  overflow-wrap: anywhere;
+}
+
+.pi-prose p + p {
+  margin-top: 1.25em;
+}
+
+.pi-prose strong {
+  font-weight: 600;
+}
+
+.pi-prose em {
+  font-style: italic;
+}
+
+.pi-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 /* Off-screen replies skip layout/paint; only the scrolling surface gets a GPU layer. */
@@ -233,9 +255,6 @@
 /* Soft parchment page wash */
 @utility parchment-wash {
   background-color: var(--color-background);
-  background-image:
-    radial-gradient(120% 60% at 50% -10%, var(--wash-1), transparent 60%),
-    radial-gradient(90% 50% at 100% 110%, var(--wash-2), transparent 60%);
 }
 
 @utility safe-bottom {
@@ -273,4 +292,16 @@ html.dark {
 html.theme-transition,
 html.theme-transition * {
   transition: background-color 0.35s ease, color 0.35s ease, border-color 0.35s ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise,
+  .online-glow {
+    animation: none;
+  }
+
+  html.theme-transition,
+  html.theme-transition * {
+    transition: none !important;
+  }
 }
