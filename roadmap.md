@@ -1,5 +1,9 @@
 # Pi, Your Personal Ai — roadmap
 
+## Explicit instruction save
+- [x] Add highlighted Save Custom Instructions control, draft handling, local persistence, awaited private cloud preference save, and truthful confirmation/retry states without changing prompt text or attachments; five tests and local browser save/reload checks passed.
+- [ ] Verify the explicit save in a real signed-in Cloud Account; test-account provisioning is blocked by the platform being unable to read its service-role key.
+
 ## Visual upgrade
 - [x] Match the latest photo with muted, unboxed right-aligned user messages and ink-on-paper replies; verified both themes on phone/tablet/desktop, long-chat anchoring, scrolling and draft typing using sample replies, without touching AI or account features. Actual frame rate remains device-dependent.
 - [x] Apply the reference’s flat paper canvas, soft user bubbles and borderless literary replies without changing settings or model behavior.
