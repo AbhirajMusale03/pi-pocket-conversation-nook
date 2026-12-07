@@ -67,6 +67,8 @@
   --color-pi-card-foreground: var(--pi-card-foreground);
   --color-user-bubble: var(--user-bubble);
   --color-user-bubble-foreground: var(--user-bubble-foreground);
+  --color-chat-ink: var(--chat-ink);
+  --color-chat-user: var(--chat-user);
   --color-online: var(--online);
   --color-forest-soft: var(--forest-soft);
   --color-emblem: var(--emblem);
@@ -105,6 +107,8 @@
   --pi-card-foreground: oklch(0.265 0.023 167.8);
   --user-bubble: oklch(0.93596835 0.01485445 80.7064); /* sand #EFE9DF */
   --user-bubble-foreground: var(--foreground);
+  --chat-ink: #1F2421;
+  --chat-user: #6E655A;
   --online: oklch(0.728 0.161 155.6);
   --forest-soft: oklch(0.372 0.051 167.9);
   --emblem: oklch(0.295 0.04 168.9);
@@ -162,6 +166,8 @@
   --pi-card-foreground: oklch(0.93 0.012 85);
   --user-bubble: oklch(0.27489899 0.02097536 164.8936);
   --user-bubble-foreground: var(--foreground);
+  --chat-ink: #F2EFE9;
+  --chat-user: #A8B5AF;
   --online: oklch(0.76 0.16 155);
   --forest-soft: oklch(0.78 0.07 160);
   --emblem: oklch(0.36 0.055 166);
@@ -209,7 +215,7 @@
 @utility pi-voice {
   font-family: var(--font-serif);
   font-size: var(--pi-text-size, 1.0625rem);
-  line-height: 1.8;
+  line-height: 1.75;
   letter-spacing: 0;
 }
 
@@ -236,9 +242,11 @@
 }
 
 /* Off-screen replies skip layout/paint; only the scrolling surface gets a GPU layer. */
-.pi-performance [data-slot="stick-to-bottom"] {
+.pi-performance .pi-scroll-surface {
   transform: translate3d(0, 0, 0);
   will-change: transform;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
 }
 
 .pi-performance .pi-message {
@@ -247,6 +255,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pi-performance .pi-scroll-surface {
+    transform: none;
+    will-change: auto;
+  }
+
   .pi-performance .pi-message {
     content-visibility: visible;
   }

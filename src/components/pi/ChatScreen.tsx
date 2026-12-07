@@ -6,7 +6,11 @@ import { Globe, Plus, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 
-import { Conversation, ConversationContent, ConversationScrollButton } from "@/components/ai-elements/conversation";
+import {
+  Conversation,
+  ConversationContent,
+  ConversationScrollButton,
+} from "@/components/ai-elements/conversation";
 import {
   PromptInput,
   PromptInputButton,
@@ -46,7 +50,8 @@ import { SettingsDrawer } from "./SettingsDrawer";
 import { VoiceInput } from "./VoiceInput";
 import { Welcome } from "./Welcome";
 
-const PILL_ON = "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground";
+const PILL_ON =
+  "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground";
 const PILL_OFF = "bg-surface text-foreground hover:bg-accent";
 
 function AddAttachmentButton() {
@@ -63,7 +68,15 @@ function AddAttachmentButton() {
   );
 }
 
-function SubmitButton({ text, status, onStop }: { text: string; status: ReturnType<typeof useChat>["status"]; onStop: () => void }) {
+function SubmitButton({
+  text,
+  status,
+  onStop,
+}: {
+  text: string;
+  status: ReturnType<typeof useChat>["status"];
+  onStop: () => void;
+}) {
   const { files } = usePromptInputAttachments();
   const busy = status === "submitted" || status === "streaming";
   return (
@@ -117,7 +130,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             memoryContext(saved, query),
             Promise.all(
               saved
-                .filter((memory) => memory.purpose === "style" && memory.sourceType?.startsWith("image/") && memory.sourceUrl)
+                .filter(
+                  (memory) =>
+                    memory.purpose === "style" &&
+                    memory.sourceType?.startsWith("image/") &&
+                    memory.sourceUrl,
+                )
                 .slice(0, 2)
                 .map((memory) => imageDataUrl(memory.sourceUrl ?? "").catch(() => "")),
             ).then((urls) => urls.filter(Boolean)),
@@ -182,7 +200,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       errors.forEach((error) => toast.error(error));
       if (documents.length) {
         await addMemories(documentsToMemories(documents, () => nanoid(10)));
-        toast.success("Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿");
+        toast.success(
+          "Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿",
+        );
       }
       if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return;
       dirty.current = true;
@@ -196,7 +216,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         parts: [
           ...images,
           ...media,
-          ...documents.map((document) => ({ type: "data-attachment" as const, data: toPreview(document) })),
+          ...documents.map((document) => ({
+            type: "data-attachment" as const,
+            data: toPreview(document),
+          })),
           ...(message ? [{ type: "text" as const, text: message }] : []),
         ],
       });
@@ -210,9 +233,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const thinking = settings.mode === "thinking";
   const busy = status === "submitted" || status === "streaming" || preparing;
   const last = messages.at(-1);
-  const waiting = preparing || status === "submitted" || (status === "streaming" && last?.role === "user");
+  const waiting =
+    preparing || status === "submitted" || (status === "streaming" && last?.role === "user");
   const lastUser = [...messages].reverse().find((message) => message.role === "user");
-  const sharedMedia = lastUser?.parts.find((part) => part.type === "file" && !part.mediaType.startsWith("image/"));
+  const sharedMedia = lastUser?.parts.find(
+    (part) => part.type === "file" && !part.mediaType.startsWith("image/"),
+  );
   const waitingLabel = preparing
     ? "Pi is getting it ready…"
     : searching
@@ -237,8 +263,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onNewChat={newChat}
       />
 
-      <Conversation className="flex-1">
-        <ConversationContent className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8">
+      <Conversation className="min-h-0 flex-1">
+        <ConversationContent
+          scrollClassName="pi-scroll-surface"
+          className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8"
+        >
           {messages.length === 0 && !waiting ? (
             <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
           ) : (
@@ -285,7 +314,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <AttachmentsPreview />
             <PromptInputTextarea
               ref={textareaRef}
-              placeholder="Talk to Pi, or share a song or video link…"
+              placeholder="Talk to Pi…"
               value={text}
               onChange={(event) => setText(event.currentTarget.value)}
               className="min-h-12 px-4 text-[0.95rem]"
@@ -297,7 +326,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   size="sm"
                   onClick={() => updateSettings({ mode: thinking ? "normal" : "thinking" })}
                   aria-pressed={thinking}
-                  aria-label={thinking ? "DeepThink is on, tap for Normal mode" : "Normal mode, tap for DeepThink"}
+                  aria-label={
+                    thinking
+                      ? "DeepThink is on, tap for Normal mode"
+                      : "Normal mode, tap for DeepThink"
+                  }
                   className={cn("rounded-full px-3", thinking ? PILL_ON : PILL_OFF)}
                 >
                   {thinking ? "🧠 DeepThink" : "🌿 Normal"}
@@ -314,10 +347,16 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 </PromptInputButton>
                 <VoiceInput
                   disabled={busy}
-                  onText={(spoken) => setText((current) => `${current}${current.trim() ? " " : ""}${spoken}`)}
+                  onText={(spoken) =>
+                    setText((current) => `${current}${current.trim() ? " " : ""}${spoken}`)
+                  }
                 />
               </PromptInputTools>
-              <SubmitButton text={text} status={busy && status === "ready" ? "submitted" : status} onStop={stop} />
+              <SubmitButton
+                text={text}
+                status={busy && status === "ready" ? "submitted" : status}
+                onStop={stop}
+              />
             </PromptInputFooter>
           </PromptInput>
         </div>

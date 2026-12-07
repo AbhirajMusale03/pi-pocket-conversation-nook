@@ -1,6 +1,7 @@
 # Pi, Your Personal Ai — roadmap
 
 ## Visual upgrade
+- [x] Match the latest photo with muted, unboxed right-aligned user messages and ink-on-paper replies; verified both themes on phone/tablet/desktop, long-chat anchoring, scrolling and draft typing using sample replies, without touching AI or account features. Actual frame rate remains device-dependent.
 - [x] Apply the reference’s flat paper canvas, soft user bubbles and borderless literary replies without changing settings or model behavior.
 - [x] Verify the updated chat layout on mobile, tablet and desktop in both themes; theme switching and draft retention checked. Existing model-order/token-limit tests remain mismatched with earlier engine changes.
 

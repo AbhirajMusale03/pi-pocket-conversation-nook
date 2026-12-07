@@ -32,6 +32,7 @@ use the editor.
 ## Project rules
 
 - Keep chat presentation on a single flat paper surface using semantic theme tokens and the existing AI Elements primitives; share a 720px reading-column limit across header, transcript and composer to preserve the reference layout without changing chat behavior.
+- Apply scrolling acceleration to the explicit `pi-scroll-surface` on ConversationContent; retain use-stick-to-bottom's requestAnimationFrame anchoring and memoized message rendering to avoid competing scroll loops.
 
 - Chat history, memory files and settings live only in browser localStorage via `src/lib/pi/storage.ts` (no backend database); every read/write goes through that module so the `useSyncExternalStore` hooks stay in sync.
 - Model calls go through the `/api/chat` server route, which streams the AI SDK UI-message protocol; OpenRouter fallback logic lives in the pure `src/lib/pi/openrouter.ts` so it stays unit-testable (`src/test/pi-chat.test.ts`).

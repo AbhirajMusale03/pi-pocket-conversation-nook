@@ -1,7 +1,24 @@
-import { Check, Copy, FileJson, FileText, Film, Globe, Music, RotateCcw, Square, Volume2 } from "lucide-react";
+import {
+  Check,
+  Copy,
+  FileJson,
+  FileText,
+  Film,
+  Globe,
+  Music,
+  RotateCcw,
+  Square,
+  Volume2,
+} from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
-import { Message, MessageAction, MessageActions, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import {
+  Message,
+  MessageAction,
+  MessageActions,
+  MessageContent,
+  MessageResponse,
+} from "@/components/ai-elements/message";
 import { canSpeak, speak } from "@/lib/pi/speech";
 import type { PiUIMessage } from "@/lib/pi/types";
 
@@ -28,15 +45,18 @@ export const MessageView = memo(function MessageView({
   useEffect(() => () => stopRef.current?.(), []);
 
   if (message.role === "user") {
-    const images = message.parts.filter((p) => p.type === "file" && p.mediaType.startsWith("image/"));
+    const images = message.parts.filter(
+      (p) => p.type === "file" && p.mediaType.startsWith("image/"),
+    );
     const docs = message.parts.filter((p) => p.type === "data-attachment");
     const media = message.parts.filter(
-      (p) => p.type === "file" && (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")),
+      (p) =>
+        p.type === "file" && (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")),
     );
     const text = textOf(message);
     return (
-      <Message from="user" className="pi-message max-w-[90%] animate-rise sm:max-w-[85%]">
-        <MessageContent className="gap-2 text-[0.95rem] leading-[1.7] group-[.is-user]:rounded-3xl group-[.is-user]:bg-user-bubble group-[.is-user]:px-5 group-[.is-user]:py-3.5 group-[.is-user]:text-user-bubble-foreground">
+      <Message from="user" className="pi-message ml-auto max-w-[78%]">
+        <MessageContent className="gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
           {images.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5">
               {images.map((img, i) =>
@@ -45,7 +65,11 @@ export const MessageView = memo(function MessageView({
                     key={i}
                     src={img.url}
                     alt={img.filename ?? "Shared photo"}
-                    className={images.length === 1 ? "col-span-2 max-h-72 rounded-2xl object-cover" : "aspect-square rounded-xl object-cover"}
+                    className={
+                      images.length === 1
+                        ? "col-span-2 max-h-72 rounded-2xl object-cover"
+                        : "aspect-square rounded-xl object-cover"
+                    }
                   />
                 ) : null,
               )}
@@ -55,27 +79,53 @@ export const MessageView = memo(function MessageView({
             if (m.type !== "file") return null;
             const isVideo = m.mediaType.startsWith("video/");
             if (m.url && isVideo) {
-              return <video key={i} src={m.url} controls playsInline className="max-h-72 w-full rounded-2xl" />;
+              return (
+                <video
+                  key={i}
+                  src={m.url}
+                  controls
+                  playsInline
+                  className="max-h-72 w-full rounded-2xl"
+                />
+              );
             }
             return (
-              <div key={i} className="flex flex-col gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs">
+              <div
+                key={i}
+                className="flex flex-col gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs"
+              >
                 <span className="flex items-center gap-2">
-                  {isVideo ? <Film className="size-4 shrink-0" /> : <Music className="size-4 shrink-0" />}
+                  {isVideo ? (
+                    <Film className="size-4 shrink-0" />
+                  ) : (
+                    <Music className="size-4 shrink-0" />
+                  )}
                   <span className="truncate">{m.filename ?? (isVideo ? "Video" : "Audio")}</span>
                 </span>
-                {m.url && !isVideo && <audio src={m.url} controls className="h-9 w-full min-w-52" />}
+                {m.url && !isVideo && (
+                  <audio src={m.url} controls className="h-9 w-full min-w-52" />
+                )}
               </div>
             );
           })}
           {docs.map((d, i) =>
             d.type === "data-attachment" ? (
-              <div key={i} className="flex items-center gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs">
-                {d.data.kind === "json" ? <FileJson className="size-4 shrink-0" /> : <FileText className="size-4 shrink-0" />}
+              <div
+                key={i}
+                className="flex items-center gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs"
+              >
+                {d.data.kind === "json" ? (
+                  <FileJson className="size-4 shrink-0" />
+                ) : (
+                  <FileText className="size-4 shrink-0" />
+                )}
                 <span className="truncate">{d.data.name}</span>
               </div>
             ) : null,
           )}
-          {text && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</p>}
+          {text && (
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</p>
+          )}
         </MessageContent>
       </Message>
     );
@@ -86,9 +136,9 @@ export const MessageView = memo(function MessageView({
   const sources = message.parts.find((p) => p.type === "data-sources");
 
   return (
-    <Message from="assistant" className="pi-message w-full max-w-full animate-rise">
+    <Message from="assistant" className="pi-message w-full max-w-full">
       <MessageContent className="w-full overflow-visible">
-        <div className="pi-prose pi-voice text-foreground [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
+        <div className="pi-prose pi-voice text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
           <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
         </div>
         {sources && sources.type === "data-sources" && sources.data.results.length > 0 && (
@@ -126,7 +176,11 @@ export const MessageView = memo(function MessageView({
               {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
             </MessageAction>
             {canRegenerate && (
-              <MessageAction tooltip="Regenerate" label="Regenerate response" onClick={onRegenerate}>
+              <MessageAction
+                tooltip="Regenerate"
+                label="Regenerate response"
+                onClick={onRegenerate}
+              >
                 <RotateCcw className="size-4" />
               </MessageAction>
             )}
@@ -148,7 +202,11 @@ export const MessageView = memo(function MessageView({
                   });
                 }}
               >
-                {speaking ? <Square className="size-3.5 fill-current" /> : <Volume2 className="size-4" />}
+                {speaking ? (
+                  <Square className="size-3.5 fill-current" />
+                ) : (
+                  <Volume2 className="size-4" />
+                )}
               </MessageAction>
             )}
           </MessageActions>
