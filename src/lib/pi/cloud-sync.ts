@@ -17,9 +17,44 @@ let again = false;
 let threadSignatures = new Map<string, number>();
 let memorySignatures = new Map<string, number>();
 let settingsSignature = "";
+let preferencesWrite: Promise<void> = Promise.resolve();
 let guestBackup: ReturnType<typeof exportBackup> | null = null;
 const asJson = (value: unknown) => value as Json;
 function safeSettings() { const { apiKey: _key, ...settings } = getSettings(); return settings; }
+function persistPreferences(userId: string) {
+  const write = preferencesWrite.catch(() => {}).then(async () => {
+    if (state.userId !== userId || currentWorkspace() !== userId || switching) {
+      throw new Error("Your account changed. Please save again after signing in.");
+    }
+    const settings = safeSettings();
+    const signature = JSON.stringify(settings);
+    if (signature === settingsSignature) return;
+    const { error } = await supabase.from("pi_preferences").upsert({ user_id: userId, settings: asJson(settings), updated_at: Date.now() });
+    if (error) throw error;
+    if (state.userId === userId && currentWorkspace() === userId) {
+      settingsSignature = signature;
+      if (JSON.stringify(safeSettings()) === signature) localStorage.removeItem(`pi.preferences-dirty.${userId}`);
+    }
+  });
+  preferencesWrite = write;
+  return write;
+}
+
+/** Explicit saves wait for the preference write, not unrelated chat/file backups. */
+export async function saveCustomInstructions(instructions: string): Promise<"local" | "cloud"> {
+  if (switching || !state.ready) throw new Error("Your account is still loading. Please try saving in a moment.");
+  updateSettings({ instructions });
+  const userId = state.userId;
+  if (!userId) return "local";
+  try {
+    await persistPreferences(userId);
+    publish({ error: "" });
+    return "cloud";
+  } catch (error) {
+    publish({ error: "Your instructions are saved on this device, but the cloud save needs another try." });
+    throw new Error("Saved on this device. Cloud save couldn't finish—please try Save again.", { cause: error });
+  }
+}
 async function allRows(table: "chat_sessions" | "memories", userId: string) {
   const rows: unknown[] = [];
   for (let start = 0; ; start += 100) {
@@ -85,13 +120,7 @@ export async function syncNow() {
       if (error) throw error;
       memorySignatures.set(memory.id, memory.addedAt);
     }
-    const signature = JSON.stringify(safeSettings());
-    if (signature !== settingsSignature) {
-      const { error } = await supabase.from("pi_preferences").upsert({ user_id: userId, settings: asJson(safeSettings()), updated_at: Date.now() });
-      if (error) throw error;
-      settingsSignature = signature;
-      localStorage.removeItem(`pi.preferences-dirty.${userId}`);
-    }
+    await persistPreferences(userId);
     publish({ lastSync: Date.now() });
   } catch (error) { publish({ error: error instanceof Error ? error.message : "Sync failed. Your local copy is still here." }); }
   finally { syncing = false; publish({ syncing: false }); if (again) { again = false; void syncNow(); } }

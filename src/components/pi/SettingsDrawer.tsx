@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Textarea } from "@/components/ui/textarea";
 import { documentsToMemories, processFiles } from "@/lib/pi/attachments";
 import { deleteCloudItem, useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
@@ -42,6 +41,7 @@ import { checkForAppUpdates } from "@/lib/pwa-register";
 import { cn } from "@/lib/utils";
 
 import { AccountCard } from "./AccountCard";
+import { CustomInstructionsEditor } from "./CustomInstructionsEditor";
 import { InstallCard } from "./InstallCard";
 import { ReadingControls } from "./ReadingControls";
 
@@ -202,18 +202,7 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
             <p className="mb-3 text-sm text-muted-foreground">
               Shape Pi's warmth, scene pacing and formatting. These instructions stay editable and follow truthful, safe replies.
             </p>
-            <Textarea
-              aria-label="Custom instructions"
-              value={settings.instructions}
-              onChange={(event) => updateSettings({ instructions: event.target.value.slice(0, 20_000) })}
-              className="min-h-48 rounded-xl bg-background leading-relaxed"
-            />
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">{settings.instructions.length.toLocaleString()} / 20,000</span>
-              <Button variant="link" className="h-auto px-0 text-xs" onClick={() => updateSettings({ instructions: DEFAULT_INSTRUCTIONS })}>
-                Restore warm default
-              </Button>
-            </div>
+            <CustomInstructionsEditor key={account.userId ?? "local"} instructions={settings.instructions} defaultInstructions={DEFAULT_INSTRUCTIONS} />
             <input
               ref={styleRef}
               type="file"
