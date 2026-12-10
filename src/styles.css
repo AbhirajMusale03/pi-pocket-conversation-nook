@@ -69,6 +69,7 @@
   --color-user-bubble-foreground: var(--user-bubble-foreground);
   --color-chat-ink: var(--chat-ink);
   --color-chat-user: var(--chat-user);
+  --color-sanctuary-gold: var(--sanctuary-gold);
   --color-online: var(--online);
   --color-forest-soft: var(--forest-soft);
   --color-emblem: var(--emblem);
@@ -81,7 +82,9 @@
 :root {
   --radius: 1rem;
 
-  --background: oklch(0.97706044 0.0073664 80.7212); /* paper #FAF7F2 */
+  --background: #FBF8F1;
+  --sanctuary-gold: oklch(0.58 0.095 85);
+  --sanctuary-glow: #F3E5C0;
   --foreground: oklch(0.265 0.023 167.8); /* warm charcoal #1A2923 */
   --card: oklch(0.994 0.006 84.6);
   --card-foreground: oklch(0.265 0.023 167.8);
@@ -140,7 +143,8 @@
 
 /* Night mode — Pi by lamplight: deep forest-charcoal, soft sage accents, cream text. */
 .dark {
-  --background: oklch(0.19000696 0.01472656 172.0768); /* paper #0D1613 */
+  --background: #0E1311;
+  --sanctuary-gold: oklch(0.82 0.07 85);
   --foreground: oklch(0.93919462 0.00583725 153.7714); /* soft cream #E8ECE9 */
   --card: oklch(0.225 0.016 165);
   --card-foreground: oklch(0.93 0.012 85);
@@ -222,6 +226,8 @@
 /* A single paper reading surface, with no avatar gutter or message frame. */
 .pi-prose {
   overflow-wrap: anywhere;
+  border-inline-start: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent);
+  padding-inline-start: 0.9rem;
 }
 
 .pi-prose p + p {
@@ -282,6 +288,13 @@
   0%, 100% { box-shadow: 0 0 0 0 oklch(0.728 0.161 155.6 / 0.55); }
   50% { box-shadow: 0 0 0 5px oklch(0.728 0.161 155.6 / 0); }
 }
+
+.pi-call-circle { background: color-mix(in oklab, var(--sanctuary-glow) 8%, var(--background)); }
+.pi-call-active { animation: sanctuary-breathe 4s ease-in-out infinite; }
+@keyframes sanctuary-breathe {
+  50% { transform: scale(1.04); box-shadow: 0 0 40px color-mix(in oklab, var(--sanctuary-gold) 24%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .pi-call-active { animation: none; } }
 
 @utility online-glow {
   animation: pi-breathe 2.4s ease-in-out infinite;

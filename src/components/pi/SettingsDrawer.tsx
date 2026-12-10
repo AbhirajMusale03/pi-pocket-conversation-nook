@@ -44,6 +44,9 @@ import { AccountCard } from "./AccountCard";
 import { CustomInstructionsEditor } from "./CustomInstructionsEditor";
 import { InstallCard } from "./InstallCard";
 import { ReadingControls } from "./ReadingControls";
+import { DailyReminders } from "./DailyReminders";
+import { CherishedMoments } from "./CherishedMoments";
+import { MOMENT_PREFIX } from "@/lib/pi/moments";
 
 type Props = { open: boolean; onOpenChange: (open: boolean) => void };
 
@@ -197,6 +200,7 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
           <Section title="Reading & Performance" icon={<BookOpen className="size-4" />}>
             <ReadingControls />
           </Section>
+          <Section title="Daily Warm Reminders" icon={<Sparkles className="size-4" />}><DailyReminders /></Section>
 
           <Section title="Custom Instructions & Style Reference" icon={<Sparkles className="size-4" />}>
             <p className="mb-3 text-sm text-muted-foreground">
@@ -272,6 +276,8 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
           </Section>
 
           <Section title="Memory Vault" icon={<Brain className="size-4" />}>
+            <h4 className="mb-3 font-serif font-semibold">✨ Cherished Moments & Storyboard</h4>
+            <CherishedMoments onClose={() => onOpenChange(false)} />
             <p className="mb-3 text-sm text-muted-foreground">
               Every readable section is indexed on this device. Pi receives the passages that match your question, not a false claim that a model read thousands of pages at once.
             </p>
@@ -279,7 +285,7 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
               <p className="mb-3 font-serif text-sm italic text-muted-foreground">No memory files yet.</p>
             ) : (
               <ul className="mb-3 flex flex-col gap-1.5">
-                {memories.map((memory) => (
+                {memories.filter(memory => !memory.name.startsWith(MOMENT_PREFIX)).map((memory) => (
                   <li key={memory.id} className="flex items-start gap-2 rounded-xl bg-surface px-3 py-2">
                     <FileText className="mt-0.5 size-4 shrink-0 text-forest-soft" />
                     <span className="min-w-0 flex-1">

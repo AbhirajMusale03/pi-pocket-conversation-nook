@@ -24,9 +24,12 @@ export type Settings = {
   /** Optional preferred OpenRouter model tried first ("" = Pi's own blend). */
   model: string;
   instructions: string;
+  reminders: boolean;
+  reminderTime: string;
+  reminderDay: string;
 };
 // Night mode is the default look.
-export const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal", theme: "dark", textSize: 17, performance: true, model: "", instructions: DEFAULT_INSTRUCTIONS };
+export const DEFAULT_SETTINGS: Settings = { apiKey: "", mode: "normal", theme: "dark", textSize: 17, performance: true, model: "", instructions: DEFAULT_INSTRUCTIONS, reminders: false, reminderTime: "09:00", reminderDay: "" };
 export const TEXT_SIZES = { Small: 15, Medium: 17, Large: 19.5, "Extra-Large": 22 } as const;
 const EMPTY_THREADS: Thread[] = [];
 const EMPTY_MEMORIES: Memory[] = [];

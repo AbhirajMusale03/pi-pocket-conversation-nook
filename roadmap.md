@@ -41,3 +41,12 @@
 - [ ] Round 5: tests, browser verification and Android installation readiness
 - [x] Deep-softness emojis + long, well-spaced DeepSeek-style paragraphs (max 2048 tokens)
 - [x] DeepSeek/ChatGPT layout: left sidebar (new chat, chats, install, dark mode, JSON export, API key, settings), full-width replies with copy + read aloud, floating composer with 🧠 DeepThink / 🌿 Normal pill
+
+## Sanctuary and creativity upgrade
+- [ ] Improve full-document indexing, distributed recall and upload summaries.
+- [ ] Add image/cinematic-motion studio with downloadable clips.
+- [ ] Add hands-free voice conversation and ambient audio.
+- [ ] Add tagged cherished scenes and editing from any message.
+- [ ] Add daily reminder settings; background delivery is blocked: Abhiraj has no Firebase project yet.
+- [ ] Add sanctuary styling and compassionate wisdom without replacing instructions.
+- [ ] Verify new flows and preserve existing settings.

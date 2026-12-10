@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Globe, Plus, RotateCcw } from "lucide-react";
+import { Globe, Palette, Plus, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 
@@ -49,6 +49,12 @@ import { PiHeader } from "./PiHeader";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { VoiceInput } from "./VoiceInput";
 import { Welcome } from "./Welcome";
+import { CreativeStudio } from "./CreativeStudio";
+import { LiveCall } from "./LiveCall";
+import { MessageEditor } from "./MessageEditor";
+import { BookmarkMoment } from "./BookmarkMoment";
+import { ReminderClock } from "./DailyReminders";
+import { editedConversation, makeMoment, messageText } from "@/lib/pi/moments";
 
 const PILL_ON =
   "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground";
@@ -109,6 +115,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [initialMessages] = useState(() => loadMessages(threadId));
   const [chatsOpen, setChatsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [callOpen, setCallOpen] = useState(false);
+  const [editing, setEditing] = useState<PiUIMessage | null>(null);
+  const [bookmark, setBookmark] = useState<PiUIMessage | null>(null);
   const [text, setText] = useState(() => loadDraft(threadId));
   const [preparing, setPreparing] = useState(false);
   const [searchOn, setSearchOn] = useState(false);
@@ -158,7 +168,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     [],
   );
 
-  const { messages, sendMessage, status, stop, error, regenerate } = useChat<PiUIMessage>({
+  const { messages, sendMessage, status, stop, error, regenerate, setMessages } = useChat<PiUIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
@@ -220,7 +230,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             type: "data-attachment" as const,
             data: toPreview(document),
           })),
-          ...(message ? [{ type: "text" as const, text: message }] : []),
+          ...(message ? [{ type: "text" as const, text: message }] : documents.length ? [{ type: "text" as const, text: "Please warmly summarize these saved files point by point, with bold highlights for the characters, scenes, storylines, and emotional themes in the archive overview and excerpts." }] : []),
         ],
       });
     } catch (error) {
@@ -232,6 +242,17 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const thinking = settings.mode === "thinking";
   const busy = status === "submitted" || status === "streaming" || preparing;
+  const lastReply = messages.findLast(message => message.role === "assistant");
+  const saveEdit = async (value: string) => {
+    if (!editing || busy) throw new Error("Wait until Pi finishes replying.");
+    const next = editedConversation(messages, editing.id, value);
+    if (editing.role === "user" && messages.length > next.length && !window.confirm("Replace all replies after this message with a fresh response?")) return;
+    if (editing.role === "assistant") await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
+    saveThreadMessages(threadId, next);
+    dirty.current = true; setMessages(next);
+    if (editing.role === "user") { searchNext.current = false; void regenerate({ messageId: editing.id }); }
+    else toast.success("Reply and cherished scene saved on this device. Signed-in backup follows in the background.");
+  };
   const last = messages.at(-1);
   const waiting =
     preparing || status === "submitted" || (status === "streaming" && last?.role === "user");
@@ -261,6 +282,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onThemeChange={(theme) => updateSettings({ theme })}
         onOpenSidebar={() => setChatsOpen(true)}
         onNewChat={newChat}
+        onLiveCall={() => setCallOpen(true)}
       />
 
       <Conversation className="min-h-0 flex-1">
@@ -278,6 +300,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 streaming={status === "streaming" && index === messages.length - 1}
                 canRegenerate={index === messages.length - 1 && message.role === "assistant"}
                 onRegenerate={handleRegenerate}
+                onEdit={setEditing}
+                onBookmark={setBookmark}
+                busy={busy}
               />
             ))
           )}
@@ -322,6 +347,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <PromptInputFooter className="px-2 pb-2">
               <PromptInputTools className="gap-1 sm:gap-2">
                 <AddAttachmentButton />
+                <PromptInputButton size="icon-sm" tooltip="Image & Video Studio" aria-label="Image & Video Studio" onClick={() => setStudioOpen(true)}><Palette className="size-4" /></PromptInputButton>
                 <PromptInputButton
                   size="sm"
                   onClick={() => updateSettings({ mode: thinking ? "normal" : "thinking" })}
@@ -370,6 +396,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <CreativeStudio open={studioOpen} onOpenChange={setStudioOpen} />
+      <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} />
+      <MessageEditor message={editing} onClose={() => setEditing(null)} onSave={saveEdit} />
+      <BookmarkMoment message={bookmark} threadId={threadId} onClose={() => setBookmark(null)} />
+      <ReminderClock />
     </div>
   );
 }

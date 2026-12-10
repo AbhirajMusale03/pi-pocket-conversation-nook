@@ -1,0 +1,16 @@
+import type { Memory, PiUIMessage } from './types';
+export const MOMENT_PREFIX = '✨ Cherished: ';
+export function messageText(message: PiUIMessage) { return message.parts.map(p => p.type === 'text' ? p.text : '').join(''); }
+export function editedConversation(messages: PiUIMessage[], id: string, text: string): PiUIMessage[] {
+  const index = messages.findIndex(m => m.id === id);
+  const original = messages[index];
+  if (!original || !text.trim()) throw new Error('Write something before saving.');
+  const edited: PiUIMessage = { ...original, parts: [...original.parts.filter(p => p.type !== 'text'), { type: 'text', text: text.trim() }] };
+  const next = messages.map(m => m.id === id ? edited : m);
+  return original.role === 'user' ? next.slice(0, index + 1) : next;
+}
+export function makeMoment(id: string, title: string, text: string, tags: string[], threadId: string, now: number): Memory {
+  return { id, name: MOMENT_PREFIX + (title.trim() || 'A treasured scene'), kind: 'markdown', text: `Tags: ${[...new Set(tags.map(t => t.trim()).filter(Boolean))].join(', ')}\nChat: ${threadId}\n\n${text}`, addedAt: now, purpose: 'memory' };
+}
+export function momentBody(memory: Memory) { return memory.text.split('\n\n').slice(1).join('\n\n'); }
+export function momentTags(memory: Memory) { return (memory.text.match(/^Tags: (.*)/)?.[1] ?? '').split(',').map(t => t.trim()).filter(Boolean); }

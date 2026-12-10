@@ -1,22 +1,25 @@
-import { Menu, Moon, SquarePen, Sun } from "lucide-react";
+import { Menu, Moon, Phone, SquarePen, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Theme } from "@/lib/pi/storage";
 
 import { PiEmblem } from "./PiEmblem";
+import { CalmAudio } from "./CalmAudio";
+import { SanctuaryArt } from "./SanctuaryArt";
 
 type Props = {
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
   onOpenSidebar: () => void;
   onNewChat: () => void;
+  onLiveCall: () => void;
 };
 
 /** Slim top bar: menu (opens the sidebar), Pi's name, theme switch and new chat. */
-export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat }: Props) {
+export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat, onLiveCall }: Props) {
   return (
     <header className="safe-top sticky top-0 z-20 bg-background px-2 pb-2 sm:px-4">
-      <div className="mx-auto flex w-full max-w-[720px] items-center gap-1.5">
+      <div className="mx-auto flex w-full max-w-[720px] flex-wrap items-center gap-1.5">
         <Button variant="quiet" size="icon" onClick={onOpenSidebar} aria-label="Open menu">
           <Menu />
         </Button>
@@ -38,6 +41,13 @@ export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat }: Pro
         <Button variant="quiet" size="icon" onClick={onNewChat} aria-label="New chat">
           <SquarePen />
         </Button>
+      </div>
+      <div className="mx-auto flex w-full max-w-[720px] items-center justify-between border-b border-sanctuary-gold/25 px-2">
+        <SanctuaryArt />
+        <div className="flex items-center gap-1">
+          <CalmAudio />
+          <Button variant="quiet" size="sm" onClick={onLiveCall} aria-label="Live Voice Call"><Phone className="size-4" /><span className="text-xs">Talk Live</span></Button>
+        </div>
       </div>
     </header>
   );

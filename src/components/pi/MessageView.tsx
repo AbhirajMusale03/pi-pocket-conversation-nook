@@ -1,5 +1,7 @@
 import {
   Check,
+  Bookmark,
+  Pencil,
   Copy,
   FileJson,
   FileText,
@@ -31,11 +33,17 @@ export const MessageView = memo(function MessageView({
   streaming,
   canRegenerate,
   onRegenerate,
+  onEdit,
+  onBookmark,
+  busy,
 }: {
   message: PiUIMessage;
   streaming: boolean;
   canRegenerate: boolean;
   onRegenerate: () => void;
+  onEdit: (message: PiUIMessage) => void;
+  onBookmark: (message: PiUIMessage) => void;
+  busy: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -127,6 +135,10 @@ export const MessageView = memo(function MessageView({
             <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</p>
           )}
         </MessageContent>
+        <MessageActions className="ml-auto mt-1 text-muted-foreground">
+          <MessageAction tooltip="Edit message" label="Edit message" disabled={busy} onClick={() => onEdit(message)}><Pencil className="size-3.5" /></MessageAction>
+          <MessageAction tooltip="Cherish moment" label="Cherish moment" disabled={busy} onClick={() => onBookmark(message)}><Bookmark className="size-3.5" /></MessageAction>
+        </MessageActions>
       </Message>
     );
   }
@@ -164,6 +176,8 @@ export const MessageView = memo(function MessageView({
         )}
         {!streaming && (
           <MessageActions className="-ml-1.5 mt-2 text-muted-foreground">
+            <MessageAction tooltip="Edit reply" label="Edit reply" disabled={busy} onClick={() => onEdit(message)}><Pencil className="size-4" /></MessageAction>
+            <MessageAction tooltip="Cherish moment" label="Cherish moment" disabled={busy} onClick={() => onBookmark(message)}><Bookmark className="size-4" /></MessageAction>
             <MessageAction
               tooltip={copied ? "Copied" : "Copy"}
               label="Copy"
