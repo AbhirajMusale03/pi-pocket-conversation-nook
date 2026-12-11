@@ -273,6 +273,11 @@ export function updateSettings(patch: Partial<Settings>) {
   write(SETTINGS_KEY, { ...getSettings(), ...patch });
 }
 
+const SACRED_PHOTO_KEY = 'pi.sacred-photo.v1';
+export function getSacredPhoto(): string { return read<string>(SACRED_PHOTO_KEY, ''); }
+export function saveSacredPhoto(photo: string) { write(SACRED_PHOTO_KEY, photo); }
+export function useSacredPhoto() { return useSyncExternalStore(subscribeLocal, getSacredPhoto, () => ''); }
+
 /* ---------- backup ---------- */
 
 export type Backup = {

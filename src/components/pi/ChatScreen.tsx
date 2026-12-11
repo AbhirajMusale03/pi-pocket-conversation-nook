@@ -46,6 +46,7 @@ import { ChatsDrawer } from "./ChatsDrawer";
 import { MessageView } from "./MessageView";
 import { PiEmblem } from "./PiEmblem";
 import { PiHeader } from "./PiHeader";
+import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
 import { VoiceInput } from "./VoiceInput";
 import { Welcome } from "./Welcome";
@@ -274,9 +275,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   return (
     <div
-      className={cn("parchment-wash flex h-dvh flex-col", settings.performance && "pi-performance")}
+      className={cn("pi-sanctuary parchment-wash flex h-dvh flex-col", settings.performance && "pi-performance")}
       style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
+      <SanctuaryBackdrop />
       <PiHeader
         theme={settings.theme}
         onThemeChange={(theme) => updateSettings({ theme })}
@@ -326,7 +328,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <ConversationScrollButton className="bottom-3 bg-pi-card shadow-soft" />
       </Conversation>
 
-      <div className="safe-bottom bg-background px-3 pt-2 sm:px-6">
+      <div className="pi-sacred-composer safe-bottom px-3 pt-2 sm:px-6">
         <div className="mx-auto w-full max-w-[720px]">
           <PromptInput
             onSubmit={send}
@@ -397,7 +399,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       />
       <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} />
       <CreativeStudio open={studioOpen} onOpenChange={setStudioOpen} />
-      <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} />
+      <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
       <MessageEditor message={editing} onClose={() => setEditing(null)} onSave={saveEdit} />
       <BookmarkMoment message={bookmark} threadId={threadId} onClose={() => setBookmark(null)} />
       <ReminderClock />

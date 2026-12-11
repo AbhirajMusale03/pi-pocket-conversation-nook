@@ -5,7 +5,6 @@ import type { Theme } from "@/lib/pi/storage";
 
 import { PiEmblem } from "./PiEmblem";
 import { CalmAudio } from "./CalmAudio";
-import { SanctuaryArt } from "./SanctuaryArt";
 
 type Props = {
   theme: Theme;
@@ -18,7 +17,7 @@ type Props = {
 /** Slim top bar: menu (opens the sidebar), Pi's name, theme switch and new chat. */
 export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat, onLiveCall }: Props) {
   return (
-    <header className="safe-top sticky top-0 z-20 bg-background px-2 pb-2 sm:px-4">
+    <header className="pi-sacred-header safe-top sticky top-0 z-20 px-2 pb-2 sm:px-4">
       <div className="mx-auto flex w-full max-w-[720px] flex-wrap items-center gap-1.5">
         <Button variant="quiet" size="icon" onClick={onOpenSidebar} aria-label="Open menu">
           <Menu />
@@ -43,7 +42,7 @@ export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat, onLiv
         </Button>
       </div>
       <div className="mx-auto flex w-full max-w-[720px] items-center justify-between border-b border-sanctuary-gold/25 px-2">
-        <SanctuaryArt />
+        <span className="font-serif text-sm text-sanctuary-gold" aria-hidden="true">🪷</span>
         <div className="flex items-center gap-1">
           <CalmAudio />
           <Button variant="quiet" size="sm" onClick={onLiveCall} aria-label="Live Voice Call"><Phone className="size-4" /><span className="text-xs">Talk Live</span></Button>

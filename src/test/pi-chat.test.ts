@@ -30,11 +30,14 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses the three free models in the requested order", () => {
+  it("uses the requested fast models before the remaining free fallbacks", () => {
     expect(FREE_MODELS).toEqual([
-      "openrouter/free",
+      "deepseek/deepseek-chat-v3-0324:free",
       "meta-llama/llama-3.3-70b-instruct:free",
+      "nousresearch/hermes-3-llama-3.1-405b:free",
+      "openai/gpt-oss-120b:free",
       "google/gemma-3-27b-it:free",
+      "openrouter/free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
   });
@@ -46,7 +49,7 @@ describe("Pi model fallback", () => {
     let text = "";
     const result = await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
     expect(result.model).toBe("meta-llama/llama-3.3-70b-instruct:free");
-    expect(calls).toEqual(["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free"]);
+    expect(calls).toEqual(["deepseek/deepseek-chat-v3-0324:free", "meta-llama/llama-3.3-70b-instruct:free"]);
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
@@ -58,7 +61,7 @@ describe("Pi model fallback", () => {
     });
     let text = "";
     await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(5);
     expect(text).toBe("I'm here 🌿");
   });
 
@@ -71,17 +74,17 @@ describe("Pi model fallback", () => {
   });
 
   it("stops immediately when the key is rejected", async () => {
-    const { impl, calls } = mockFetch({ "openrouter/free": () => new Response("no", { status: 401 }) });
+    const { impl, calls } = mockFetch({ "deepseek/deepseek-chat-v3-0324:free": () => new Response("no", { status: 401 }) });
     await expect(streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toMatchObject({
       status: 401,
     });
-    expect(calls).toEqual(["openrouter/free"]);
+    expect(calls).toEqual(["deepseek/deepseek-chat-v3-0324:free"]);
   });
 
   it("sends photos to a model that can see them first", () => {
     const order = modelOrder(["image"]);
     expect(canHandle(order[0] ?? "", "image")).toBe(true);
-    expect(order.at(-1)).toBe("meta-llama/llama-3.3-70b-instruct:free");
+    expect(order.filter(model => !canHandle(model, 'image'))).toEqual(FREE_MODELS.filter(model => !canHandle(model, 'image')));
   });
 
   it("sends audio to the free model that can listen first", () => {
@@ -231,14 +234,14 @@ describe("Pi web search", () => {
 });
 
 describe("Pi's long, soft replies", () => {
-  it("asks OpenRouter for up to 2048 tokens so long replies never get cut off", async () => {
+  it("preserves the requested 3000-token output budget", async () => {
     let sent: { max_tokens?: number } = {};
     const impl = (async (_url: unknown, init?: RequestInit) => {
       sent = JSON.parse(String(init?.body));
       return sse(["Hey Abhiraj 💖"]);
     }) as typeof fetch;
     await streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} });
-    expect(sent.max_tokens).toBe(2048);
+    expect(sent.max_tokens).toBe(3000);
   });
 
   it("reads replies aloud without the emojis or markdown symbols", () => {

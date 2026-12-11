@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FIRST_TOKEN_MS, FREE_MODELS, streamWithFallback } from '@/lib/pi/openrouter';
+import { buildSystemPrompt, GOLDEN_BLESSING, PI_SANCTUARY, SERIOUS_EMBRACE } from '@/lib/pi/prompt';
+import { reminderDue } from '@/lib/pi/reminders';
+import { recordingMime } from '@/lib/pi/studio';
+import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
+import { getSacredPhoto, getSettings, saveSacredPhoto, updateSettings } from '@/lib/pi/storage';
+import type { PiUIMessage } from '@/lib/pi/types';
+
+afterEach(() => { vi.useRealTimers(); });
+const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 'Hello' }] };
+const response = () => new Response('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n');
+
+describe('Sanctuary streaming', () => {
+  it('fails over at exactly 2500ms without a first token', async () => {
+    vi.useFakeTimers();
+    expect(FIRST_TOKEN_MS).toBe(2500);
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)).model);
+      if (calls.length > 1) return response();
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+    };
+    let text = '';
+    const result = streamWithFallback({ ...base, fetchImpl, onDelta: delta => { text += delta; } });
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(calls).toEqual([FREE_MODELS[0]]);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toEqual({ model: FREE_MODELS[1] });
+    expect(text).toBe('Hello');
+  });
+
+  it('removes the deadline after the first token and never replays a flowing reply', async () => {
+    vi.useFakeTimers();
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let signal: AbortSignal | null | undefined;
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      signal = init?.signal;
+      return new Response(new ReadableStream({ start(controller) { stream = controller; controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n')); } }));
+    };
+    let text = '';
+    const result = streamWithFallback({ ...base, fetchImpl, onDelta: delta => { text += delta; } });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(text).toBe('Hello');
+    expect(signal?.aborted).toBe(false);
+    if (!stream) throw new Error('Stream did not start');
+    stream.close();
+    await expect(result).resolves.toEqual({ model: FREE_MODELS[0] });
+  });
+});
+
+describe('Preserved local choices', () => {
+  it('saves a gallery photo without changing existing instructions or reading controls', () => {
+    updateSettings({ instructions: 'My unchanged preferences', textSize: 22, performance: true });
+    saveSacredPhoto('data:image/jpeg;base64,photo');
+    expect(getSacredPhoto()).toBe('data:image/jpeg;base64,photo');
+    expect(getSettings()).toMatchObject({ instructions: 'My unchanged preferences', textSize: 22, performance: true });
+    saveSacredPhoto('');
+    expect(getSacredPhoto()).toBe('');
+  });
+  it('adds sanctuary guidance while preserving editable instructions verbatim', () => {
+    expect(buildSystemPrompt('thinking', [], 'KEEP THIS EXACT')).toContain('KEEP THIS EXACT');
+    expect(PI_SANCTUARY).toContain(SERIOUS_EMBRACE);
+    expect(PI_SANCTUARY).toContain(GOLDEN_BLESSING);
+    expect(PI_SANCTUARY).toContain('never invent a quote');
+  });
+});
+
+describe('Completed tool rules', () => {
+  it('delivers an overdue daily reminder once, but not before the selected time', () => {
+    expect(reminderDue(new Date(2026, 11, 11, 8, 59), '09:00', '')).toBe(false);
+    expect(reminderDue(new Date(2026, 11, 11, 10, 0), '09:00', '')).toBe(true);
+    expect(reminderDue(new Date(2026, 11, 11, 10, 0), '09:00', '2026-12-11')).toBe(false);
+  });
+  it('exports MP4 only when the browser supports MP4 instead of disguising WebM', () => {
+    expect(recordingMime(m => m.startsWith('video/webm'), 'mp4')).toBe('');
+    expect(recordingMime(m => m === 'video/mp4', 'mp4')).toBe('video/mp4');
+    expect(recordingMime(m => m === 'video/webm', 'webm')).toBe('video/webm');
+  });
+  it('keeps later messages when editing a reply and removes them when editing a user message', () => {
+    const messages: PiUIMessage[] = [
+      { id: 'user', role: 'user', parts: [{ type: 'text', text: 'Original' }] },
+      { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'Reply' }] },
+      { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Next' }] },
+    ];
+    expect(editedConversation(messages, 'reply', 'Edited reply')).toHaveLength(3);
+    expect(editedConversation(messages, 'user', 'Edited message')).toEqual([{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Edited message' }] }]);
+  });
+  it('preserves the full cherished scene and unique tags', () => {
+    const moment = makeMoment('moment', 'Snow valley', 'First paragraph\n\nSecond paragraph', ['Dream', 'Dream', 'Peace'], 'chat', 123);
+    expect(momentBody(moment)).toBe('First paragraph\n\nSecond paragraph');
+    expect(momentTags(moment)).toEqual(['Dream', 'Peace']);
+    expect(moment.text).toContain('Chat: chat');
+  });
+});

@@ -8,12 +8,22 @@ export function ReminderClock() {
   const settings = useSettings();
   useEffect(() => {
     if (!settings.reminders) return;
-    const check = () => { const s = getSettings(); const now = new Date(); if (!reminderDue(now, s.reminderTime, s.reminderDay)) return;
+    const check = async () => { const s = getSettings(); const now = new Date(); if (!reminderDue(now, s.reminderTime, s.reminderDay)) return;
       updateSettings({ reminderDay: localDay(now) });
-      if ('Notification' in window && Notification.permission === 'granted') new Notification('A warm moment with Pi', { body: REMINDER_TEXT, icon: '/icons/pi-192.png' });
-      else toast(REMINDER_TEXT, { duration: 15000 });
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try {
+          const registration = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
+          if (registration) await registration.showNotification('A warm moment with Pi', { body: REMINDER_TEXT, icon: '/icons/pi-icon.svg', tag: `pi-reminder-${localDay(now)}` });
+          else new Notification('A warm moment with Pi', { body: REMINDER_TEXT, icon: '/icons/pi-icon.svg' });
+          return;
+        } catch { /* Android requires a registered worker; preserve the open-app reminder. */ }
+      }
+      toast(REMINDER_TEXT, { duration: 15000 });
     };
-    check(); const timer = window.setInterval(check, 15000); return () => window.clearInterval(timer);
+    void check(); const timer = window.setInterval(() => void check(), 15000);
+    const visible = () => { if (document.visibilityState === 'visible') void check(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', visible); };
   }, [settings.reminders, settings.reminderTime]);
   return null;
 }

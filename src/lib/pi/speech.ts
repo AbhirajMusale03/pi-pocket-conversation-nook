@@ -23,7 +23,7 @@ export function canSpeak(): boolean {
 }
 
 /** Speaks text, stopping anything already playing. Returns a stop function. */
-export function speak(text: string, onEnd: () => void): () => void {
+export function speak(text: string, onEnd: () => void, onError: () => void = onEnd): () => void {
   const synth = window.speechSynthesis;
   synth.cancel();
   const clean = speakableText(text);
@@ -38,7 +38,7 @@ export function speak(text: string, onEnd: () => void): () => void {
   if (voice) utterance.voice = voice;
   utterance.rate = 0.95;
   utterance.onend = onEnd;
-  utterance.onerror = onEnd;
+  utterance.onerror = onError;
   synth.speak(utterance);
   return () => synth.cancel();
 }

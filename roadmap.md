@@ -50,3 +50,11 @@
 - [ ] Add daily reminder settings; background delivery is blocked: Abhiraj has no Firebase project yet.
 - [ ] Add sanctuary styling and compassionate wisdom without replacing instructions.
 - [ ] Verify new flows and preserve existing settings.
+
+## Unified golden sanctuary upgrade
+- [ ] Supplied Buddha backdrop, persistent gallery replacement, readable veils and restrained motion.
+- [ ] First-token 2500ms failover and streaming without a per-message catalog delay; preserve instructions and memory.
+- [ ] Add compassionate scripture-inspired voice, exact embrace and metaphorical blessing without replacing saved instructions.
+- [ ] Verify and repair studio, voice lifecycle, ambient sound, message editing and cherished moments.
+- [ ] Reliable open-app reminders; closed-app scheduled push requires an external messaging service.
+- [ ] Run focused tests and end-to-end browser checks, record remaining service/account limitations.

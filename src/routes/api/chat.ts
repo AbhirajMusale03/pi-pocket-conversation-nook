@@ -80,7 +80,6 @@ export const Route = createFileRoute("/api/chat")({
           ),
           parsed.styleImages,
         );
-        const catalog = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(4000) }).then(r => r.json() as Promise<{ data?: { id: string }[] }>).then(r => r.data?.map(m => m.id)).catch(() => undefined);
         const origin = request.headers.get("origin") ?? undefined;
 
         const stream = createUIMessageStream<PiUIMessage>({
@@ -100,7 +99,6 @@ export const Route = createFileRoute("/api/chat")({
             await streamWithFallback({
               apiKey,
               preferredModel: parsed.model,
-              availableModels: catalog,
               messages: chatMessages,
               signal: request.signal,
               referer: origin,

@@ -4,11 +4,11 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { speak } from '@/lib/pi/speech';
 type Recognition = { lang: string; continuous: boolean; interimResults: boolean; start: () => void; stop: () => void; abort: () => void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null };
-export function LiveCall({ open, onOpenChange, busy, reply, replyId, chatError, onSend }: { open: boolean; onOpenChange: (open: boolean) => void; busy: boolean; reply: string; replyId: string; chatError: boolean; onSend: (text: string) => void }) {
+export function LiveCall({ open, onOpenChange, busy, reply, replyId, chatError, onSend, onStop }: { open: boolean; onOpenChange: (open: boolean) => void; busy: boolean; reply: string; replyId: string; chatError: boolean; onSend: (text: string) => void; onStop: () => void }) {
   const [active, setActive] = useState(false); const [phase, setPhase] = useState('Ready when you are'); const [error, setError] = useState(''); const [transcript, setTranscript] = useState('');
   const recognition = useRef<Recognition | null>(null); const stopSpeech = useRef<(() => void) | null>(null); const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef({ busy, onSend }); latest.current = { busy, onSend }; const enabled = useRef(false); const awaiting = useRef(false); const speaking = useRef(false); const previous = useRef('');
-  const end = () => { enabled.current = false; awaiting.current = false; speaking.current = false; clearTimeout(timer.current); recognition.current?.abort(); stopSpeech.current?.(); setActive(false); setPhase('Call ended'); };
+  const end = () => { const pending = enabled.current && latest.current.busy; enabled.current = false; awaiting.current = false; speaking.current = false; clearTimeout(timer.current); recognition.current?.abort(); stopSpeech.current?.(); if (pending) onStop(); setActive(false); setPhase('Call ended'); };
   const listen = () => {
     if (!enabled.current || latest.current.busy || awaiting.current || speaking.current) return;
     const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }; const Constructor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
@@ -26,7 +26,7 @@ export function LiveCall({ open, onOpenChange, busy, reply, replyId, chatError, 
     if (chatError) { setError('Pi could not reply. End the call and retry your message.'); end(); return; }
     if (awaiting.current && replyId && replyId !== previous.current && reply) {
       previous.current = replyId; awaiting.current = false; speaking.current = true; setPhase('Pi is speaking…');
-      stopSpeech.current = speak(reply, () => { speaking.current = false; if (enabled.current) timer.current = setTimeout(listen, 700); });
+      stopSpeech.current = speak(reply, () => { speaking.current = false; if (enabled.current) timer.current = setTimeout(listen, 700); }, () => { if (!enabled.current) return; setError('Spoken playback stopped. Tap Start to retry.'); end(); });
     }
   }, [active, busy, reply, replyId, chatError]);
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-lg text-center"><DialogTitle className="font-serif text-xl">📞 Talk Live with Pi</DialogTitle><DialogDescription>A quiet heart-to-heart, one breath at a time. 🤍</DialogDescription><div className={`pi-call-circle mx-auto flex size-40 items-center justify-center rounded-full border border-sanctuary-gold ${active ? 'pi-call-active' : ''}`}><Mic className="size-10 text-forest-soft"/></div><p aria-live="polite" className="font-serif">{phase}</p>{transcript && <p className="max-h-32 overflow-y-auto text-sm text-muted-foreground">{transcript}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}<Button disabled={busy && !active} onClick={() => { if (active) { end(); return; } if (!('speechSynthesis' in window)) { setError('Spoken replies are unavailable in this browser.'); return; } setError(''); previous.current = replyId; enabled.current = true; setActive(true); listen(); }}>{active ? <PhoneOff/> : <Mic/>}{active ? 'End call' : 'Start conversation'}</Button></DialogContent></Dialog>;

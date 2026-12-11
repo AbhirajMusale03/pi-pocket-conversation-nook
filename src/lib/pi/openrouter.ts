@@ -10,10 +10,10 @@ export const MAX_TOKENS = 3000;
 
 /** Abhiraj's chosen conversation models, in fallback order. */
 export const FREE_MODELS = [
-  "nousresearch/hermes-3-llama-3.1-405b:free",
   "deepseek/deepseek-chat-v3-0324:free",
-  "openai/gpt-oss-120b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "openai/gpt-oss-120b:free",
   "google/gemma-3-27b-it:free",
   "openrouter/free",
 ] as const;
@@ -138,17 +138,27 @@ type StreamOptions = {
   retryDelayMs?: number | undefined;
   preferredModel?: string | undefined;
   availableModels?: string[] | undefined;
+  /** Deadline only until the first visible token; never interrupts a flowing reply. */
+  firstTokenMs?: number;
 };
+
+export const FIRST_TOKEN_MS = 2500;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
 async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
   const fetchImpl = opts.fetchImpl ?? fetch;
-  let res: Response;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(() => controller.abort(), opts.firstTokenMs ?? FIRST_TOKEN_MS);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let gotText = false;
   try {
-    res = await fetchImpl(OPENROUTER_URL, {
+    const res = await fetchImpl(OPENROUTER_URL, {
       method: "POST",
-      signal: opts.signal ?? null,
+      signal: controller.signal,
       headers: {
         Authorization: `Bearer ${opts.apiKey}`,
         "Content-Type": "application/json",
@@ -162,25 +172,21 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         messages: adaptForModel(opts.messages, model),
       }),
     });
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    return { ok: false, status: 0, reason: "network" };
-  }
-
   if (!res.ok || !res.body) {
     const body = await res.text().catch(() => "");
     return { ok: false, status: res.status, reason: body.slice(0, 300) };
   }
 
-  const reader = res.body.getReader();
+  reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let gotText = false;
+  const cancelReader = () => { void reader?.cancel().catch(() => {}); };
+  controller.signal.addEventListener('abort', cancelReader, { once: true });
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    if (controller.signal.aborted) throw new Error('Request stopped');
+    buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
     let newline: number;
     while ((newline = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, newline).trim();
@@ -198,7 +204,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         continue;
       }
       if (chunk.error) {
-        if (gotText) return { ok: true, model }; // keep the partial reply
+        if (gotText) throw new OpenRouterError('Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.', chunk.error.code ?? 502);
         await reader.cancel().catch(() => {});
         return {
           ok: false,
@@ -208,14 +214,25 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
       }
       const delta = chunk.choices?.[0]?.delta?.content;
       if (delta) {
+        clearTimeout(timer);
         gotText = true;
         opts.onDelta(delta);
       }
     }
+    if (done) break;
   }
 
   if (!gotText) return { ok: false, status: 204, reason: "empty reply" };
   return { ok: true, model };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError('Pi’s connection was interrupted. Your partial reply is kept.', 502);
+    return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? 'first-token deadline' : 'network' };
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', abort);
+    await reader?.cancel().catch(() => {});
+  }
 }
 
 /**

@@ -83,7 +83,8 @@
   --radius: 1rem;
 
   --background: #FBF8F1;
-  --sanctuary-gold: oklch(0.58 0.095 85);
+  --sanctuary-gold: #D4AF37;
+  --sanctuary-veil: rgba(251, 248, 241, 0.85);
   --sanctuary-glow: #F3E5C0;
   --foreground: oklch(0.265 0.023 167.8); /* warm charcoal #1A2923 */
   --card: oklch(0.994 0.006 84.6);
@@ -144,7 +145,8 @@
 /* Night mode — Pi by lamplight: deep forest-charcoal, soft sage accents, cream text. */
 .dark {
   --background: #0E1311;
-  --sanctuary-gold: oklch(0.82 0.07 85);
+  --sanctuary-gold: #D4AF37;
+  --sanctuary-veil: rgba(14, 18, 16, 0.82);
   --foreground: oklch(0.93919462 0.00583725 153.7714); /* soft cream #E8ECE9 */
   --card: oklch(0.225 0.016 165);
   --card-foreground: oklch(0.93 0.012 85);
@@ -216,6 +218,21 @@
 }
 
 /* Pi's literary voice */
+.pi-sanctuary { position: relative; isolation: isolate; overflow: hidden; }
+.pi-sanctuary-backdrop { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.pi-sacred-image { width: 100%; height: 100%; object-fit: cover; object-position: center 42%; }
+.pi-sacred-veil { position: absolute; inset: 0; background: var(--sanctuary-veil); }
+.pi-sacred-header, .pi-sacred-composer { background: var(--sanctuary-veil); border-color: var(--sanctuary-gold); }
+.pi-sacred-composer { border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); }
+.pi-sacred-motes { position: absolute; inset: 0; color: var(--sanctuary-gold); }
+.pi-sacred-motes span { position: absolute; bottom: -4%; left: 8%; font-size: 26px; opacity: 0; animation: sacred-drift 22s linear infinite; }
+.pi-sacred-motes span:nth-child(2n) { left: 24%; animation-delay: -5s; }
+.pi-sacred-motes span:nth-child(3n) { left: 78%; animation-delay: -11s; }
+.pi-sacred-motes span:nth-child(4n) { left: 92%; animation-delay: -17s; }
+.pi-sacred-motes span:nth-child(5n) { left: 47%; animation-delay: -8s; }
+@keyframes sacred-drift { 0% { transform: translate3d(0,0,0) rotate(0deg); opacity: 0; } 15%, 75% { opacity: 0.35; } 100% { transform: translate3d(25px,-105dvh,0) rotate(65deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pi-sacred-motes { display: none; } }
+
 @utility pi-voice {
   font-family: var(--font-serif);
   font-size: var(--pi-text-size, 1.0625rem);
