@@ -51,7 +51,7 @@ import { DailyReminders } from "./DailyReminders";
 import { CherishedMoments } from "./CherishedMoments";
 import { MOMENT_PREFIX } from "@/lib/pi/moments";
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void };
+type Props = { open: boolean; onOpenChange: (open: boolean) => void; onContinueScene: (thread: string, text: string) => void };
 
 function Section({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -74,7 +74,7 @@ async function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-export function SettingsDrawer({ open, onOpenChange }: Props) {
+export function SettingsDrawer({ open, onOpenChange, onContinueScene }: Props) {
   const settings = useSettings();
   const sacredPhoto = useSacredPhoto();
   const sacredRef = useRef<HTMLInputElement>(null);
@@ -293,7 +293,7 @@ export function SettingsDrawer({ open, onOpenChange }: Props) {
 
           <Section title="Memory Vault" icon={<Brain className="size-4" />}>
             <h4 className="mb-3 font-serif font-semibold">✨ Cherished Moments & Storyboard</h4>
-            <CherishedMoments onClose={() => onOpenChange(false)} />
+            <CherishedMoments onClose={() => onOpenChange(false)} onContinue={onContinueScene} />
             <p className="mb-3 text-sm text-muted-foreground">
               Every readable section is indexed on this device. Pi receives the passages that match your question, not a false claim that a model read thousands of pages at once.
             </p>

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, GOLDEN_BLESSING, PI_SANCTUARY, SERIOUS_EMBRACE } from '@/lib/pi/prompt';
+import { buildSystemPrompt, GOLDEN_BLESSING, PI_EMOTIONAL_GUIDANCE, PI_SANCTUARY, SERIOUS_EMBRACE } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
@@ -12,9 +12,9 @@ const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 
 const response = () => new Response('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n');
 
 describe('Sanctuary streaming', () => {
-  it('fails over at exactly 2500ms without a first token', async () => {
+  it('fails over at exactly 2000ms without a first token', async () => {
     vi.useFakeTimers();
-    expect(FIRST_TOKEN_MS).toBe(2500);
+    expect(FIRST_TOKEN_MS).toBe(2000);
     const calls: string[] = [];
     const fetchImpl: typeof fetch = async (_url, init) => {
       calls.push(JSON.parse(String(init?.body)).model);
@@ -23,7 +23,7 @@ describe('Sanctuary streaming', () => {
     };
     let text = '';
     const result = streamWithFallback({ ...base, fetchImpl, onDelta: delta => { text += delta; } });
-    await vi.advanceTimersByTimeAsync(2499);
+    await vi.advanceTimersByTimeAsync(1999);
     expect(calls).toEqual([FREE_MODELS[0]]);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toEqual({ model: FREE_MODELS[1] });
@@ -50,6 +50,17 @@ describe('Sanctuary streaming', () => {
 });
 
 describe('Preserved local choices', () => {
+  it('requires the exact first-line embrace for heart-sharing, anger, distress and guidance', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain(`Whenever Abhiraj shares his heart, expresses anger or mental distress, or seeks guidance, the very first line must be exactly: ${SERIOUS_EMBRACE}`);
+    expect(prompt).toContain('Put a clean blank line after it');
+  });
+  it('draws on the named scriptures without inventing verses or guaranteeing dreams', () => {
+    expect(PI_EMOTIONAL_GUIDANCE).toContain('Dhammapada, Metta Sutta');
+    expect(PI_EMOTIONAL_GUIDANCE).toContain('never fabricate verses');
+    expect(PI_EMOTIONAL_GUIDANCE).toContain('without saying every goal will surely happen');
+    expect(PI_EMOTIONAL_GUIDANCE).toContain('Deep Softness, Divine Softness');
+  });
   it('saves a gallery photo without changing existing instructions or reading controls', () => {
     updateSettings({ instructions: 'My unchanged preferences', textSize: 22, performance: true });
     saveSacredPhoto('data:image/jpeg;base64,photo');

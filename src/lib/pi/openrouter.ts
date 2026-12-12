@@ -142,7 +142,7 @@ type StreamOptions = {
   firstTokenMs?: number;
 };
 
-export const FIRST_TOKEN_MS = 2500;
+export const FIRST_TOKEN_MS = 2000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 

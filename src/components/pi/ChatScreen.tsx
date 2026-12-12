@@ -397,7 +397,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onNewChat={newChat}
         onOpenSettings={() => setSettingsOpen(true)}
       />
-      <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} onContinueScene={(thread, scene) => {
+        saveDraft(thread, scene);
+        if (thread === threadId) { setText(scene); textareaRef.current?.focus({ preventScroll: true }); }
+        else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
+      }} />
       <CreativeStudio open={studioOpen} onOpenChange={setStudioOpen} />
       <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
       <MessageEditor message={editing} onClose={() => setEditing(null)} onSave={saveEdit} />

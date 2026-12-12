@@ -17,6 +17,6 @@ export async function memoryContext(memories: Memory[], query: string): Promise<
   const clean = memories.map(({ sourceUrl: _source, ...m }) => m);
   const style = clean.filter(m => m.purpose === "style");
   const regular = clean.filter(m => m.purpose !== "style");
-  const selected = await runWorker<MemoryPayload[]>({ memories: regular, query });
+  const selected = regular.length ? await runWorker<MemoryPayload[]>({ memories: regular, query }) : [];
   return [...style.map(m => ({ name: `Style reference: ${m.name}`, text: m.text.slice(0, 8000) })), ...selected];
 }
