@@ -4,6 +4,8 @@
  */
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
+export const POLLINATIONS_MODEL = "openai";
 
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
@@ -121,6 +123,7 @@ export class OpenRouterError extends Error {
   constructor(
     message: string,
     public status: number,
+    public partial = false,
   ) {
     super(message);
     this.name = "OpenRouterError";

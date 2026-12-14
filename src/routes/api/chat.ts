@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
+import { OpenRouterError, streamWithBackup } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import { searchNote, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
@@ -48,13 +48,7 @@ export const Route = createFileRoute("/api/chat")({
           return Response.json({ error: "Invalid chat request." }, { status: 400 });
         }
 
-        const apiKey = parsed.apiKey?.trim() || process.env["OPENROUTER_API_KEY"];
-        if (!apiKey) {
-          return Response.json(
-            { error: "No OpenRouter key is set. Add one in Settings." },
-            { status: 500 },
-          );
-        }
+        const apiKey = parsed.apiKey?.trim() || process.env["OPENROUTER_API_KEY"] || "";
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);

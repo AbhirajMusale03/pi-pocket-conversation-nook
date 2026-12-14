@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OpenRouterError, streamWithFallback } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
@@ -79,6 +79,62 @@ describe("Pi model fallback", () => {
       status: 401,
     });
     expect(calls).toEqual(["deepseek/deepseek-chat-v3-0324:free"]);
+  });
+
+  it("uses key-free Pollinations after every OpenRouter model is busy", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      urls.push(String(url));
+      if (String(url) === POLLINATIONS_URL) {
+        expect(new Headers(init?.headers).get("Authorization")).toBeNull();
+        expect(JSON.parse(String(init?.body)).messages).toEqual(base.messages);
+        return sse(["I'm still here 🤍"]);
+      }
+      return new Response("busy", { status: 429 });
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(result).toEqual({ model: POLLINATIONS_MODEL });
+    expect(urls.filter((url) => url === OPENROUTER_URL)).toHaveLength(modelOrder(false).length * 2);
+    expect(urls.at(-1)).toBe(POLLINATIONS_URL);
+    expect(text).toBe("I'm still here 🤍");
+  });
+
+  it("uses Pollinations when OpenRouter rejects the key", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: unknown) => {
+      urls.push(String(url));
+      return String(url) === OPENROUTER_URL ? new Response("rejected", { status: 401 }) : sse(["Warm backup 🌿"]);
+    }) as typeof fetch;
+    let text = "";
+    await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(urls).toEqual([OPENROUTER_URL, POLLINATIONS_URL]);
+    expect(text).toBe("Warm backup 🌿");
+  });
+
+  it("uses Pollinations directly when no OpenRouter key exists", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: unknown) => {
+      urls.push(String(url));
+      return sse(["Hello Abhiraj 💖"]);
+    }) as typeof fetch;
+    await streamWithBackup({ ...base, apiKey: "", fetchImpl: impl, onDelta: () => {} });
+    expect(urls).toEqual([POLLINATIONS_URL]);
+  });
+
+  it("never replays a partial OpenRouter reply through Pollinations", async () => {
+    let backupCalls = 0;
+    const impl = (async (url: unknown) => {
+      if (String(url) === POLLINATIONS_URL) {
+        backupCalls += 1;
+        return sse(["Duplicate"]);
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"Keep this"}}]}\n\ndata: {"error":{"message":"broken","code":502}}\n\n');
+    }) as typeof fetch;
+    let text = "";
+    await expect(streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) })).rejects.toMatchObject({ partial: true });
+    expect(text).toBe("Keep this");
+    expect(backupCalls).toBe(0);
   });
 
   it("sends photos to a model that can see them first", () => {
