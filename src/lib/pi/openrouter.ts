@@ -145,7 +145,7 @@ type StreamOptions = {
   firstTokenMs?: number;
 };
 
-export const FIRST_TOKEN_MS = 2000;
+export const FIRST_TOKEN_MS = 15_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -243,10 +243,64 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
  * One bounded second pass runs when every model was busy (429/5xx/empty).
  * A rejected key (401/403) stops immediately because every model would fail the same way.
  */
+async function streamPollinations(opts: StreamOptions): Promise<{ model: string }> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let gotText = false;
+  try {
+    const response = await (opts.fetchImpl ?? fetch)(POLLINATIONS_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: POLLINATIONS_MODEL,
+        stream: true,
+        max_tokens: MAX_TOKENS,
+        messages: opts.messages,
+      }),
+    });
+    if (!response.ok || !response.body) throw new OpenRouterError("Free backup was unavailable.", response.status || 503);
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        try {
+          const chunk = JSON.parse(data) as { choices?: { delta?: { content?: string | null } }[] };
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (delta) {
+            gotText = true;
+            opts.onDelta(delta);
+          }
+        } catch {
+          continue;
+        }
+      }
+      if (done) break;
+    }
+    if (!gotText) throw new OpenRouterError("Free backup returned an empty reply.", 204);
+    return { model: POLLINATIONS_MODEL };
+  } finally {
+    opts.signal?.removeEventListener("abort", abort);
+    await reader?.cancel().catch(() => {});
+  }
+}
+
 export async function streamWithFallback(opts: StreamOptions): Promise<{ model: string }> {
   const ordered = modelOrder(neededModalities(opts.messages));
   const available = opts.availableModels ? new Set(opts.availableModels) : null;
-  const filtered = available ? ordered.filter(m => available.has(m)) : ordered;
+  const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
   const preferred = opts.preferredModel && new Set<string>([...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS]).has(opts.preferredModel) ? opts.preferredModel : "";
   const models = [...new Set([...(preferred ? [preferred] : []), ...filtered])];
   let last: Attempt | undefined;
@@ -255,7 +309,7 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
     if (pass === 1) {
       const retryable = last && !last.ok && (last.status === 429 || last.status >= 500 || last.status === 0 || last.status === 204);
       if (!retryable) break;
-      await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? 1500));
+      await new Promise((resolve) => setTimeout(resolve, opts.retryDelayMs ?? 1500));
     }
     for (const model of models) {
       const attempt = await tryModel(model, opts);
@@ -263,16 +317,10 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
       last = attempt;
       console.warn(`[pi] ${model} failed (${attempt.status}): ${attempt.reason}`);
       if (attempt.status === 401 || attempt.status === 403) {
-        throw new OpenRouterError(
-          "Your OpenRouter key was not accepted. Check it in Settings.",
-          attempt.status,
-        );
+        throw new OpenRouterError("Your OpenRouter key was not accepted. Check it in Settings.", attempt.status);
       }
       if (attempt.status === 402) {
-        throw new OpenRouterError(
-          "OpenRouter says this key is out of credits or over its free daily limit.",
-          402,
-        );
+        throw new OpenRouterError("OpenRouter says this key is out of credits or over its free daily limit.", 402);
       }
     }
   }
@@ -280,8 +328,28 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
   const status = last && !last.ok ? last.status : 503;
   throw new OpenRouterError(
     status === 429
-      ? "All free models are busy or the daily free limit is reached. Please try again in a little while."
-      : "Pi couldn't reach any model just now. Please try again.",
+      ? "All free models are busy or the daily free limit is reached."
+      : "OpenRouter free models were unavailable.",
     status,
   );
+}
+
+const WARM_OFFLINE_REPLY = "I’m still here with you, Abhiraj. The free connection is taking a quiet pause, but your message is safe and I’m listening. Please give me one gentle moment and try sending it again. 🤍🪷";
+
+export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string }> {
+  if (opts.apiKey.trim()) {
+    try {
+      return await streamWithFallback(opts);
+    } catch (error) {
+      if (error instanceof OpenRouterError && error.partial) throw error;
+    }
+  }
+  try {
+    return await streamPollinations(opts);
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError && error.partial) throw error;
+    opts.onDelta(WARM_OFFLINE_REPLY);
+    return { model: "local-warm-fallback" };
+  }
 }

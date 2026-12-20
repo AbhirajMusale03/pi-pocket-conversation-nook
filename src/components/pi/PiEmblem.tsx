@@ -20,27 +20,17 @@ const dotSizes = {
   lg: "size-4 border-[3px]",
 };
 
-/** Pi's circular forest-green emblem with a living "online" dot. */
-export function PiEmblem({ size = "md", online = true, className }: PiEmblemProps) {
+const EMBLEM_SRC = "/file_00000000d2308211bc0878b95348abf0.png";
+
+/** Pi's sacred circular lotus emblem. */
+export function PiEmblem({ size = "md", online = false, className }: PiEmblemProps) {
   return (
     <div className={cn("relative shrink-0", className)}>
-      <div
-        className={cn(
-          "flex items-center justify-center rounded-full bg-emblem font-serif font-semibold italic text-emblem-foreground shadow-emblem ring-1 ring-forest-soft/30",
-          sizes[size],
-        )}
-        aria-label="Pi"
-      >
-        <span className="-mt-0.5 tracking-tight">Pi</span>
+      <div className={cn("overflow-hidden rounded-full bg-emblem shadow-emblem ring-1 ring-sanctuary-gold/45", sizes[size])}>
+        <img src={EMBLEM_SRC} alt="Pi" className="size-full object-cover" />
       </div>
       {online && (
-        <span
-          className={cn(
-            "online-glow absolute bottom-0 right-0 rounded-full border-background bg-online",
-            dotSizes[size],
-          )}
-          aria-label="Online"
-        />
+        <span className={cn("online-glow absolute bottom-0 right-0 rounded-full border-background bg-online", dotSizes[size])} aria-label="Online" />
       )}
     </div>
   );
