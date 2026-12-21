@@ -5,7 +5,6 @@ import {
   Cloud,
   Download,
   FileText,
-  KeyRound,
   Moon,
   Palette,
   RefreshCw,
@@ -19,7 +18,6 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { documentsToMemories, processFiles } from "@/lib/pi/attachments";
@@ -81,24 +79,12 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene }: Props) {
   const [savingPhoto, setSavingPhoto] = useState(false);
   const memories = useMemories();
   const account = useAccount();
-  const [keyDraft, setKeyDraft] = useState("");
   const [savingFiles, setSavingFiles] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const memoryRef = useRef<HTMLInputElement>(null);
   const styleRef = useRef<HTMLInputElement>(null);
-
-  const saveKey = () => {
-    const value = keyDraft.trim();
-    if (value && !value.startsWith("sk-or-")) {
-      toast.error("That doesn't look like an OpenRouter key (it starts with sk-or-).");
-      return;
-    }
-    updateSettings({ apiKey: value });
-    setKeyDraft("");
-    toast.success(value ? "Your new key is saved on this phone." : "Back to the built-in key.");
-  };
 
   const doImport = async (file: File) => {
     try {
@@ -364,28 +350,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene }: Props) {
                 event.target.value = "";
               }}
             />
-          </Section>
-
-          <Section title="OpenRouter key" icon={<KeyRound className="size-4" />}>
-            <p className="mb-3 text-sm text-muted-foreground">
-              {settings.apiKey ? `Using your key ending in …${settings.apiKey.slice(-4)}.` : "Using the built-in key. Paste a new one to replace it on this phone."}
-            </p>
-            <div className="flex gap-2">
-              <Input
-                type="password"
-                autoComplete="off"
-                placeholder="sk-or-v1-…"
-                value={keyDraft}
-                onChange={(event) => setKeyDraft(event.target.value)}
-                className="rounded-xl bg-background"
-              />
-              <Button className="rounded-xl" onClick={saveKey} disabled={!keyDraft.trim()}>Save</Button>
-            </div>
-            {settings.apiKey && (
-              <Button variant="link" className="mt-1 h-auto px-0 text-xs" onClick={() => { updateSettings({ apiKey: "" }); toast("Back to the built-in key."); }}>
-                Use the built-in key again
-              </Button>
-            )}
           </Section>
 
           <Button

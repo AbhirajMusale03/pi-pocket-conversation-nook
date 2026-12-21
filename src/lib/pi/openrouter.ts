@@ -207,7 +207,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         continue;
       }
       if (chunk.error) {
-        if (gotText) throw new OpenRouterError('Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.', chunk.error.code ?? 502);
+        if (gotText) throw new OpenRouterError('Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.', chunk.error.code ?? 502, true);
         await reader.cancel().catch(() => {});
         return {
           ok: false,
@@ -229,7 +229,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
   return { ok: true, model };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
-    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError('Pi’s connection was interrupted. Your partial reply is kept.', 502);
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError('Pi’s connection was interrupted. Your partial reply is kept.', 502, true);
     return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? 'first-token deadline' : 'network' };
   } finally {
     clearTimeout(timer);

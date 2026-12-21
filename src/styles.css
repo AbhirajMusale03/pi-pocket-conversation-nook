@@ -84,7 +84,7 @@
 
   --background: #FBF8F1;
   --sanctuary-gold: #D4AF37;
-  --sanctuary-veil: rgba(251, 248, 241, 0.85);
+  --sanctuary-veil: rgba(250, 246, 240, 0.86);
   --sanctuary-glow: #F3E5C0;
   --foreground: oklch(0.265 0.023 167.8); /* warm charcoal #1A2923 */
   --card: oklch(0.994 0.006 84.6);
@@ -146,7 +146,7 @@
 .dark {
   --background: #0E1311;
   --sanctuary-gold: #D4AF37;
-  --sanctuary-veil: rgba(14, 18, 16, 0.82);
+  --sanctuary-veil: rgba(14, 18, 16, 0.83);
   --foreground: oklch(0.93919462 0.00583725 153.7714); /* soft cream #E8ECE9 */
   --card: oklch(0.225 0.016 165);
   --card-foreground: oklch(0.93 0.012 85);
@@ -224,14 +224,29 @@
 .pi-sacred-veil { position: absolute; inset: 0; background: var(--sanctuary-veil); }
 .pi-sacred-header, .pi-sacred-composer { background: var(--sanctuary-veil); border-color: var(--sanctuary-gold); }
 .pi-sacred-composer { border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); }
-.pi-sacred-motes { position: absolute; inset: 0; color: var(--sanctuary-gold); }
-.pi-sacred-motes span { position: absolute; bottom: -4%; left: 8%; font-size: 26px; opacity: 0; animation: sacred-drift 22s linear infinite; }
-.pi-sacred-motes span:nth-child(2n) { left: 24%; animation-delay: -5s; }
-.pi-sacred-motes span:nth-child(3n) { left: 78%; animation-delay: -11s; }
-.pi-sacred-motes span:nth-child(4n) { left: 92%; animation-delay: -17s; }
-.pi-sacred-motes span:nth-child(5n) { left: 47%; animation-delay: -8s; }
-@keyframes sacred-drift { 0% { transform: translate3d(0,0,0) rotate(0deg); opacity: 0; } 15%, 75% { opacity: 0.35; } 100% { transform: translate3d(25px,-105dvh,0) rotate(65deg); opacity: 0; } }
+.pi-sacred-motes { position: absolute; inset: 0; color: var(--sanctuary-gold); pointer-events: none; }
+.pi-sacred-motes span { position: absolute; bottom: -4%; left: 8%; width: 4px; height: 4px; border-radius: 9999px; background: radial-gradient(circle, var(--sanctuary-gold), transparent 70%); box-shadow: 0 0 6px 1px color-mix(in oklab, var(--sanctuary-gold) 65%, transparent); opacity: 0; will-change: transform, opacity; animation: sacred-drift 14s linear infinite; }
+.pi-sacred-motes span:nth-child(2n) { left: 24%; animation-delay: -3s; animation-duration: 17s; }
+.pi-sacred-motes span:nth-child(3n) { left: 78%; animation-delay: -7s; animation-duration: 12s; }
+.pi-sacred-motes span:nth-child(4n) { left: 92%; animation-delay: -11s; animation-duration: 18s; }
+.pi-sacred-motes span:nth-child(5n) { left: 47%; animation-delay: -5s; animation-duration: 15s; }
+@keyframes sacred-drift { 0% { transform: translate3d(0,0,0) rotate(0deg); opacity: 0; } 15%, 75% { opacity: 0.55; } 100% { transform: translate3d(25px,-105dvh,0) rotate(65deg); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pi-sacred-motes { display: none; } }
+
+/* Sacred splash: golden emblem rising on a quiet dark sanctuary */
+.pi-sacred-splash { position: relative; isolation: isolate; overflow: hidden; background: radial-gradient(120% 100% at 50% 0%, #14201B 0%, #0B110E 58%, #070B09 100%); }
+.pi-splash-emblem { width: clamp(132px, 34vw, 190px); aspect-ratio: 1; border-radius: 9999px; overflow: hidden; box-shadow: 0 0 60px color-mix(in oklab, var(--sanctuary-gold) 38%, transparent), 0 0 140px color-mix(in oklab, var(--sanctuary-gold) 16%, transparent); animation: splash-breathe 3.2s ease-in-out infinite; }
+.pi-splash-emblem img { width: 100%; height: 100%; object-fit: cover; }
+@keyframes splash-breathe { 50% { transform: scale(1.04); } }
+@media (prefers-reduced-motion: reduce) { .pi-splash-emblem { animation: none; } }
+
+/* Greeting sanctuary: Inflection-style welcome card over the veiled backdrop */
+.pi-greeting-stage { position: relative; isolation: isolate; overflow: hidden; }
+.pi-greeting-orbit { position: absolute; inset: -20%; z-index: -1; pointer-events: none; background: radial-gradient(60% 42% at 50% 26%, color-mix(in oklab, var(--sanctuary-gold) 15%, transparent), transparent 70%); }
+.pi-greeting-wrap { width: 100%; max-width: 640px; }
+.pi-greeting-emblem { width: 96px; aspect-ratio: 1; border-radius: 9999px; overflow: hidden; box-shadow: 0 0 34px color-mix(in oklab, var(--sanctuary-gold) 34%, transparent); }
+.pi-greeting-emblem img { width: 100%; height: 100%; object-fit: cover; }
+.pi-greeting-card { border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 35%, transparent); background: var(--sanctuary-veil); backdrop-filter: blur(10px); box-shadow: var(--shadow-card-value); padding: 1.6rem; }
 
 @utility pi-voice {
   font-family: var(--font-serif);
