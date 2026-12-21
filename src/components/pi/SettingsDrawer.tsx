@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { AccountCard } from "./AccountCard";
 import { CustomInstructionsEditor } from "./CustomInstructionsEditor";
 import { InstallCard } from "./InstallCard";
+import { OpenRouterKeyCard } from "./OpenRouterKeyCard";
 import { ReadingControls } from "./ReadingControls";
 import { DailyReminders } from "./DailyReminders";
 import { CherishedMoments } from "./CherishedMoments";
@@ -251,6 +252,8 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene }: Props) {
           </Section>
 
           <Section title="Conversation Model" icon={<Brain className="size-4" />}>
+            <OpenRouterKeyCard />
+            <div className="my-4 border-t border-border" />
             <p className="mb-3 text-sm text-muted-foreground">
               Automatic tries your free models in order. Paid choices work when your OpenRouter account has credits.
             </p>

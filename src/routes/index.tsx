@@ -1,9 +1,10 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { nanoid } from "nanoid";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { PiSplash } from "@/components/pi/PiSplash";
 import { supabase } from "@/integrations/supabase/client";
+import { preloadChatScreen } from "@/lib/pi/chat-screen-loader";
 import { getThreads } from "@/lib/pi/storage";
 
 export const Route = createFileRoute("/")({
@@ -23,8 +24,8 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-const SPLASH_MS = 2400;
-const FADE_MS = 600;
+const SPLASH_MS = 1000;
+const FADE_MS = 250;
 
 function latestThreadId(): string {
   const [latest] = [...getThreads()].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -32,25 +33,24 @@ function latestThreadId(): string {
 }
 
 /**
- * The sacred splash rests for a moment, then opens the most recent chat (or a new page).
- * Waiting on getSession lets a Google sign-in redirect finish before the URL changes.
+ * The sacred splash rests for exactly one second, then opens the greeting for the most recent chat.
+ * Session restore runs in the background; the launch never waits on the network.
  */
 function Index() {
   const navigate = useNavigate();
-  const started = useRef(false);
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    const rest = new Promise((resolve) => window.setTimeout(resolve, SPLASH_MS));
-    const session = supabase.auth.getSession().catch(() => null);
-    void Promise.all([rest, session]).then(() => {
-      setLeaving(true);
-      window.setTimeout(() => {
-        void navigate({ to: "/chat/$threadId", params: { threadId: latestThreadId() }, replace: true });
-      }, FADE_MS);
-    });
+    void supabase.auth.getSession().catch(() => null);
+    void preloadChatScreen();
+    const fade = window.setTimeout(() => setLeaving(true), SPLASH_MS - FADE_MS);
+    const go = window.setTimeout(() => {
+      void navigate({ to: "/chat/$threadId", params: { threadId: latestThreadId() }, replace: true });
+    }, SPLASH_MS);
+    return () => {
+      window.clearTimeout(fade);
+      window.clearTimeout(go);
+    };
   }, [navigate]);
 
   return <PiSplash leaving={leaving} />;
