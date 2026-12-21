@@ -8,6 +8,18 @@ import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
 import { syncNow, useAccount } from "@/lib/pi/cloud-sync";
 
+function isLovableHost() {
+  return /(^|\.)(lovable\.app|lovableproject\.com|lovable\.dev)$/.test(window.location.hostname);
+}
+
+function isEmbedded() {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 function GoogleLogo() {
   return (
     <svg aria-hidden="true" className="size-[18px] shrink-0" viewBox="0 0 24 24">
@@ -29,9 +41,29 @@ export function AccountCard() {
   const google = async () => {
     setBusy(true);
     try {
-      const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
-      if (result.error) throw result.error;
-      if (!result.redirected) toast.success("Signed in. Your private backup is starting 🤍");
+      if (isLovableHost()) {
+        const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
+        if (result.error) throw result.error;
+        if (!result.redirected) toast.success("Signed in. Your private backup is starting 🤍");
+        return;
+      }
+      // Off Lovable hosting (e.g. Vercel or the APK webview) the /~oauth broker doesn't exist,
+      // so use Supabase's own Google provider. Google refuses to render inside iframes, so an
+      // embedded preview opens sign-in in a new tab instead.
+      const embedded = isEmbedded();
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/`,
+          skipBrowserRedirect: embedded,
+          queryParams: { prompt: "select_account" },
+        },
+      });
+      if (error) throw error;
+      if (embedded && data.url) {
+        window.open(data.url, "_blank", "noopener");
+        toast("Finish signing in with Google in the new tab, then open Pi there 🤍");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Google sign-in couldn't finish.");
     } finally {

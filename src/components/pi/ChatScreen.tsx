@@ -285,6 +285,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onOpenSidebar={() => setChatsOpen(true)}
         onNewChat={newChat}
         onLiveCall={() => setCallOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <Conversation className="min-h-0 flex-1">

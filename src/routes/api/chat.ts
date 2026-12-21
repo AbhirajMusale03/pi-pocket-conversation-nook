@@ -90,7 +90,7 @@ export const Route = createFileRoute("/api/chat")({
                 },
               });
             }
-            await streamWithFallback({
+            await streamWithBackup({
               apiKey,
               preferredModel: parsed.model,
               messages: chatMessages,

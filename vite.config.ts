@@ -17,6 +17,9 @@ export default defineConfig({
     server: { entry: "server" },
   },
   vite: {
+    // Accept every preview/proxy hostname so sandboxed previews never show "Blocked request".
+    server: { allowedHosts: true },
+    preview: { allowedHosts: true },
     plugins: [
       // Generates /sw.js only. The manifest is the static public/manifest.webmanifest, and
       // registration happens solely in src/lib/pwa-register.ts (never in dev or preview).

@@ -1,4 +1,4 @@
-import { Menu, Moon, Phone, SquarePen, Sun } from "lucide-react";
+import { Menu, Moon, Phone, Settings, SquarePen, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Theme } from "@/lib/pi/storage";
@@ -12,10 +12,11 @@ type Props = {
   onOpenSidebar: () => void;
   onNewChat: () => void;
   onLiveCall: () => void;
+  onOpenSettings: () => void;
 };
 
-/** Slim top bar: menu (opens the sidebar), Pi's name, theme switch and new chat. */
-export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat, onLiveCall }: Props) {
+/** Slim top bar: menu (opens the sidebar), Pi's name, theme switch, new chat and settings. */
+export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat, onLiveCall, onOpenSettings }: Props) {
   return (
     <header className="pi-sacred-header safe-top sticky top-0 z-20 px-2 pb-2 sm:px-4">
       <div className="mx-auto flex w-full max-w-[720px] flex-wrap items-center gap-1.5">
@@ -39,6 +40,9 @@ export function PiHeader({ theme, onThemeChange, onOpenSidebar, onNewChat, onLiv
         </Button>
         <Button variant="quiet" size="icon" onClick={onNewChat} aria-label="New chat">
           <SquarePen />
+        </Button>
+        <Button variant="quiet" size="icon" onClick={onOpenSettings} aria-label="Settings and Google cloud sync">
+          <Settings />
         </Button>
       </div>
       <div className="mx-auto flex w-full max-w-[720px] items-center justify-between border-b border-sanctuary-gold/25 px-2">
