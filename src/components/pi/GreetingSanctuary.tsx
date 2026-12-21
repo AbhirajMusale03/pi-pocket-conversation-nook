@@ -67,7 +67,7 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
             </div>
           </div>
           <div className="mt-8 flex items-center justify-between gap-4 border-t border-sanctuary-gold/25 pt-5">
-            <p className="font-serif text-lg leading-relaxed text-foreground">You can continue where you left off. <span aria-hidden="true">🪷🧸💖✨</span></p>
+            <p className="font-serif text-lg leading-relaxed text-foreground">Whenever you’re ready, you can continue where you left off. <span aria-hidden="true">🪷🧸💖✨</span></p>
             <ArrowRight className="size-5 shrink-0 text-sanctuary-gold transition-transform duration-300 group-hover:translate-x-1" />
           </div>
         </div>
