@@ -172,8 +172,8 @@
   --pi-card-foreground: oklch(0.93 0.012 85);
   --user-bubble: oklch(0.27489899 0.02097536 164.8936);
   --user-bubble-foreground: var(--foreground);
-  --chat-ink: #F2EFE9;
-  --chat-user: #A8B5AF;
+  --chat-ink: #FFFDF7;
+  --chat-user: #FFFDF7;
   --online: oklch(0.76 0.16 155);
   --forest-soft: oklch(0.78 0.07 160);
   --emblem: oklch(0.36 0.055 166);
@@ -219,13 +219,14 @@
 
 /* Pi's literary voice */
 .pi-sanctuary { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; }
-.pi-sanctuary-backdrop { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
-/* Exact sacred Om artwork: full-bleed crisp cover, centered, never blurred. */
-.pi-cosmic-om { position: absolute; inset: 0; background-color: #050916; background-image: url("/pi-cosmic-om.png"); background-size: cover; background-position: center center; background-repeat: no-repeat; image-rendering: auto; }
-/* Gentle lower gradient only, so cream text stays readable while the upper artwork stays crystal clear. */
-.pi-sacred-veil { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5, 9, 22, 0) 0%, rgba(5, 9, 22, 0) 40%, rgba(5, 9, 22, 0.3) 66%, rgba(5, 9, 22, 0.68) 86%, rgba(5, 9, 22, 0.84) 100%); }
-/* Soft shadows keep cream text readable over the glowing artwork. */
-.pi-sanctuary .pi-message, .pi-welcome, .pi-greeting-hero { text-shadow: 0 1px 2px rgba(3, 7, 18, 0.78), 0 4px 22px rgba(3, 7, 18, 0.55); }
+.pi-sanctuary-backdrop { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; background: radial-gradient(90% 70% at 50% 40%, #0a1740 0%, #050b1e 55%, #03060f 100%); }
+/* Exact sacred Om artwork: gently dimmed, contained and centered so the whole Om, crescent and lotus mandalas stay in frame on phones and tablets. */
+.pi-cosmic-om { position: absolute; inset: 0; background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: center center; background-repeat: no-repeat; image-rendering: auto; filter: brightness(0.55); }
+/* Deep midnight-cosmic readability veil over the reading area. */
+.pi-sacred-veil { position: absolute; inset: 0; background: rgba(6, 9, 24, 0.52); }
+/* Crisp cream-white text with a subtle dark shadow, like an open sacred book. */
+.pi-sanctuary .pi-message, .pi-welcome, .pi-greeting-hero { text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
+.pi-sanctuary .pi-message .pi-prose { color: #FFFDF7; }
 .pi-greeting-hero { border-radius: 1.75rem; padding: 1.1rem 1.25rem 1.25rem; background: radial-gradient(75% 100% at 50% 45%, rgba(5, 9, 22, 0.6) 0%, rgba(5, 9, 22, 0.3) 62%, transparent 100%); }
 .pi-sacred-composer { border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); background: rgba(7, 11, 24, 0.88); }
 /* Gently falling cosmic stars: one pointer-inert canvas above the backdrop, below the page. */
