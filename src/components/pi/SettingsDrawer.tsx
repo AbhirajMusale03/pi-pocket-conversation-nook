@@ -28,7 +28,6 @@ import { downloadBackup } from "@/lib/pi/download";
 import { downloadMemoriesPdf } from "@/lib/pi/export-pdf";
 import { FREE_MODELS, OPTIONAL_MODELS } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
-import { prepareSacredPhoto } from '@/lib/pi/sacred-photo';
 import {
   addMemories,
   clearAllData,
@@ -37,8 +36,6 @@ import {
   updateSettings,
   useMemories,
   useSettings,
-  saveSacredPhoto,
-  useSacredPhoto,
 } from "@/lib/pi/storage";
 import { checkForAppUpdates } from "@/lib/pwa-register";
 import { cn } from "@/lib/utils";
@@ -83,9 +80,6 @@ async function fileToDataUrl(file: File): Promise<string> {
 
 export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChats, onLiveCall }: Props) {
   const settings = useSettings();
-  const sacredPhoto = useSacredPhoto();
-  const sacredRef = useRef<HTMLInputElement>(null);
-  const [savingPhoto, setSavingPhoto] = useState(false);
   const memories = useMemories();
   const account = useAccount();
   const [savingFiles, setSavingFiles] = useState(false);
@@ -243,16 +237,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
           </Section>
 
           <Section title="Appearance" icon={<Palette className="size-4" />}>
-            <input ref={sacredRef} hidden type="file" accept="image/*" aria-label="Sacred photo" onChange={async event => {
-              const file = event.target.files?.[0]; event.target.value = '';
-              if (!file) return;
-              setSavingPhoto(true);
-              try { saveSacredPhoto(await prepareSacredPhoto(file)); toast.success('Your sacred photo is saved on this device. 🪷'); }
-              catch (error) { toast.error(error instanceof Error ? error.message : 'Could not save the photo.'); }
-              finally { setSavingPhoto(false); }
-            }} />
-            <Button variant="soft" className="mb-3 w-full" disabled={savingPhoto} onClick={() => sacredRef.current?.click()}><Upload />{savingPhoto ? 'Saving photo…' : '🪷 Change Sacred Photo'}</Button>
-            {sacredPhoto && <Button variant="quiet" className="mb-3 w-full" onClick={() => saveSacredPhoto('')}>Restore original cosmic ॐ artwork</Button>}
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Theme">
               {(
                 [
