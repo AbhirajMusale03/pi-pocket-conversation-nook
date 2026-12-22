@@ -24,7 +24,7 @@ const bodySchema = z.object({
         .passthrough(),
     )
     .min(1)
-    .max(60),
+    .max(200),
   mode: z.enum(["normal", "thinking"]).default("normal"),
   memories: z
     .array(z.object({ name: z.string().max(300), text: z.string().max(200_000) }))

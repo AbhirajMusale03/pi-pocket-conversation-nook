@@ -95,7 +95,9 @@ describe("Pi model fallback", () => {
       urls.push(String(url));
       if (String(url) === POLLINATIONS_URL) {
         expect(new Headers(init?.headers).get("Authorization")).toBeNull();
-        expect(JSON.parse(String(init?.body)).messages).toEqual(base.messages);
+        const body = JSON.parse(String(init?.body));
+        expect(body.messages).toEqual(base.messages);
+        expect(typeof body.seed).toBe("number");
         return sse(["I'm still here 🤍"]);
       }
       return new Response("busy", { status: 429 });

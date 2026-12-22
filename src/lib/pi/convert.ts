@@ -13,7 +13,7 @@ export type LinkContext = {
   videoUrls: string[];
 };
 
-export const HISTORY_LIMIT = 30;
+export const HISTORY_LIMIT = 200;
 const ATTACHMENT_INLINE_CHARS = 12_000;
 
 function mediaKind(part: Record<string, unknown>): "image" | "audio" | "video" | null {

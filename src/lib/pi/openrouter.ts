@@ -259,6 +259,8 @@ async function streamPollinations(opts: StreamOptions): Promise<{ model: string 
         model: POLLINATIONS_MODEL,
         stream: true,
         max_tokens: MAX_TOKENS,
+        // Fresh seed on every request so the free fallback never repeats a stock answer.
+        seed: Math.floor(Math.random() * 2_147_483_647),
         messages: opts.messages,
       }),
     });

@@ -50,10 +50,21 @@ describe('Sanctuary streaming', () => {
 });
 
 describe('Preserved local choices', () => {
-  it('requires the exact first-line embrace for heart-sharing, anger, distress and guidance', () => {
+  it('welcomes heartfelt topics with one natural embrace and never forces a stock phrase', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain(`Whenever Abhiraj shares his heart, expresses anger or mental distress, or seeks guidance, the very first line must be exactly: ${SERIOUS_EMBRACE}`);
-    expect(prompt).toContain('Put a clean blank line after it');
+    expect(prompt).toContain('welcome him naturally into a safe, loving space');
+    expect(prompt).toContain('Never repeat the same opening phrase');
+    expect(prompt).toContain('After the first response, let the conversation flow naturally');
+    expect(prompt).not.toContain('the very first line must be exactly');
+    expect(SERIOUS_EMBRACE).toBe('Hey Abhiraj, come here... 🫂🤍');
+  });
+  it('keeps Normal and DeepThink as two distinct personas', () => {
+    const normal = buildSystemPrompt('normal', []);
+    const deep = buildSystemPrompt('thinking', []);
+    expect(normal).toContain('Quick & Heartfelt');
+    expect(deep).toContain('High-IQ, Deep Analytical Wisdom');
+    expect(deep).toContain('Analyze every angle');
+    expect(deep).toContain('In this mode depth matters more than brevity');
   });
   it('draws on the named scriptures without inventing verses or guaranteeing dreams', () => {
     expect(PI_EMOTIONAL_GUIDANCE).toContain('Dhammapada, Metta Sutta');
@@ -71,8 +82,10 @@ describe('Preserved local choices', () => {
   });
   it('adds sanctuary guidance while preserving editable instructions verbatim', () => {
     expect(buildSystemPrompt('thinking', [], 'KEEP THIS EXACT')).toContain('KEEP THIS EXACT');
-    expect(PI_SANCTUARY).toContain(SERIOUS_EMBRACE);
-    expect(PI_SANCTUARY).toContain(GOLDEN_BLESSING);
+    expect(PI_SANCTUARY).toContain('never copied word for word');
+    expect(PI_SANCTUARY).toContain('never paste a stock closing paragraph');
+    expect(PI_SANCTUARY).not.toContain(`begin with this exact verbal embrace: ${SERIOUS_EMBRACE}`);
+    expect(PI_SANCTUARY).not.toContain(`end with these exact words: ${GOLDEN_BLESSING}`);
     expect(PI_SANCTUARY).toContain('never invent a quote');
   });
 });
