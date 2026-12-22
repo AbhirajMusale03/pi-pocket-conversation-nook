@@ -229,6 +229,36 @@
 .pi-sanctuary .pi-message .pi-prose { color: #FFFDF7; }
 .pi-greeting-hero { border-radius: 1.75rem; padding: 1.1rem 1.25rem 1.25rem; background: radial-gradient(75% 100% at 50% 45%, rgba(5, 9, 22, 0.6) 0%, rgba(5, 9, 22, 0.3) 62%, transparent 100%); }
 .pi-sacred-composer { border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); background: rgba(7, 11, 24, 0.88); }
+/* Pi's Mind & Research: live thinking card with a soft breathing golden lotus, and its collapsed reflection pill. */
+.pi-mind-card { position: relative; overflow: hidden; border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 40%, transparent); background: linear-gradient(180deg, rgba(9, 14, 32, 0.84) 0%, rgba(5, 9, 22, 0.92) 100%); box-shadow: 0 0 42px -18px color-mix(in oklab, var(--sanctuary-gold) 55%, transparent), 0 12px 30px -20px rgba(0, 0, 0, 0.75); padding: 0.95rem 1.05rem; contain: layout paint; }
+.pi-mind-glow { position: absolute; inset: -1px; pointer-events: none; background: radial-gradient(62% 120% at 14% 0%, color-mix(in oklab, var(--sanctuary-gold) 22%, transparent) 0%, transparent 70%); animation: pi-mind-glow 4.4s ease-in-out infinite; }
+.pi-mind-lotus { border-radius: 9999px; animation: pi-mind-lotus 3.2s ease-in-out infinite; }
+.pi-mind-step { display: flex; align-items: flex-start; gap: 0.5rem; }
+.pi-mind-step-dot { margin-top: 0.34rem; width: 0.45rem; height: 0.45rem; flex: none; border-radius: 9999px; background: var(--sanctuary-gold); box-shadow: 0 0 10px color-mix(in oklab, var(--sanctuary-gold) 75%, transparent); animation: pi-mind-dot-pulse 1.8s ease-in-out infinite; }
+.pi-mind-step-check { margin-top: 0.12rem; width: 0.7rem; flex: none; text-align: center; font-size: 0.62rem; line-height: 1.4; color: color-mix(in oklab, var(--sanctuary-gold) 75%, transparent); }
+.pi-mind-step-text { color: #fdf4dd; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); animation: pi-mind-text-breathe 2.6s ease-in-out infinite; }
+.pi-mind-dots { display: inline-flex; align-items: center; gap: 3px; }
+.pi-mind-dots i { display: block; width: 4px; height: 4px; border-radius: 9999px; background: var(--sanctuary-gold); opacity: 0.35; animation: pi-mind-dot 1.25s ease-in-out infinite; }
+.pi-mind-dots i:nth-child(2) { animation-delay: 0.16s; }
+.pi-mind-dots i:nth-child(3) { animation-delay: 0.32s; }
+.pi-mind-progress { position: relative; height: 2px; border-radius: 9999px; overflow: hidden; background: color-mix(in oklab, var(--sanctuary-gold) 16%, transparent); }
+.pi-mind-progress::after { content: ""; position: absolute; inset: 0; width: 36%; border-radius: 9999px; background: linear-gradient(90deg, transparent, var(--sanctuary-gold), transparent); animation: pi-mind-sweep 1.9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.pi-reflection { display: flex; flex-direction: column; align-items: flex-start; }
+.pi-reflection-pill { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 9999px; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 26%, transparent); background: rgba(7, 11, 24, 0.55); padding: 0.28rem 0.7rem; font-family: var(--font-serif); font-size: 0.72rem; font-style: italic; color: rgba(253, 244, 221, 0.72); transition: color 0.25s ease, border-color 0.25s ease, background-color 0.25s ease; }
+.pi-reflection-pill:hover, .pi-reflection-pill:focus-visible { color: #fdf4dd; border-color: color-mix(in oklab, var(--sanctuary-gold) 48%, transparent); background: rgba(11, 17, 36, 0.75); }
+.pi-reflection-pill:focus-visible { outline: 2px solid color-mix(in oklab, var(--sanctuary-gold) 55%, transparent); outline-offset: 2px; }
+.pi-reflection-panel { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease; }
+.pi-reflection-panel[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.pi-reflection-panel > div { overflow: hidden; }
+.pi-reflection-body { margin-top: 0.55rem; border-radius: 1rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 20%, transparent); background: rgba(7, 11, 24, 0.55); padding: 0.7rem 0.85rem; }
+@keyframes pi-mind-lotus { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 205, 120, 0.34), 0 0 16px rgba(255, 190, 90, 0.22); } 50% { transform: scale(1.06); box-shadow: 0 0 0 8px rgba(255, 205, 120, 0), 0 0 32px rgba(255, 190, 90, 0.52); } }
+@keyframes pi-mind-glow { 0%, 100% { opacity: 0.65; } 50% { opacity: 1; } }
+@keyframes pi-mind-dot-pulse { 0%, 100% { transform: scale(0.85); opacity: 0.6; } 50% { transform: scale(1.25); opacity: 1; } }
+@keyframes pi-mind-text-breathe { 0%, 100% { opacity: 0.86; } 50% { opacity: 1; } }
+@keyframes pi-mind-dot { 0%, 80%, 100% { transform: translateY(0); opacity: 0.3; } 40% { transform: translateY(-2px); opacity: 1; } }
+@keyframes pi-mind-sweep { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
+@media (prefers-reduced-motion: reduce) { .pi-mind-lotus, .pi-mind-glow, .pi-mind-step-dot, .pi-mind-step-text, .pi-mind-dots i, .pi-mind-progress::after { animation: none; } .pi-reflection-panel { transition: none; } }
+
 /* Gently falling cosmic stars: one pointer-inert canvas above the backdrop, below the page. */
 .pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; contain: strict; }
 .pi-starfall-behind { z-index: -1; }

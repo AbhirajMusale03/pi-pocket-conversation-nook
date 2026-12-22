@@ -21,11 +21,11 @@ import {
   usePromptInputAttachments,
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
-import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { latestUserText, trimForRequest } from "@/lib/pi/convert";
 import { memoryContext } from "@/lib/pi/memory-client";
+import { stripRawHtml } from "@/lib/pi/search";
 import {
   addMemories,
   getMemories,
@@ -44,7 +44,7 @@ import { AttachmentsPreview } from "./AttachmentsPreview";
 import { ChatsDrawer } from "./ChatsDrawer";
 import { CosmicStarfall } from "./CosmicStarfall";
 import { MessageView } from "./MessageView";
-import { PiEmblem } from "./PiEmblem";
+import { PiMindCard } from "./PiMindCard";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
 import { VoiceInput } from "./VoiceInput";
@@ -269,23 +269,25 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     else toast.success("Reply and cherished scene saved on this device. Signed-in backup follows in the background.");
   };
   const last = messages.at(-1);
-  const waiting =
-    preparing || status === "submitted" || (status === "streaming" && last?.role === "user");
   const lastUser = [...messages].reverse().find((message) => message.role === "user");
   const sharedMedia = lastUser?.parts.find(
     (part) => part.type === "file" && !part.mediaType.startsWith("image/"),
   );
-  const waitingLabel = preparing
-    ? "Pi is getting it ready…"
-    : searching
-      ? "Pi is searching the web for you…"
-      : sharedMedia && sharedMedia.type === "file"
-        ? sharedMedia.mediaType.startsWith("video/")
-          ? "Pi is watching…"
-          : "Pi is listening…"
-        : settings.mode === "thinking"
-          ? "Pi is reflecting deeply…"
-          : "Pi is typing…";
+  const mediaKind =
+    sharedMedia && sharedMedia.type === "file"
+      ? sharedMedia.mediaType.startsWith("video/")
+        ? "video" as const
+        : sharedMedia.mediaType.startsWith("audio/")
+          ? "audio" as const
+          : null
+      : null;
+  // Keep Pi's Mind & Research visible from the moment of sending until the first real word of the reply shows.
+  const pendingAssistant = last?.role === "assistant" ? last : null;
+  const pendingText = pendingAssistant ? stripRawHtml(messageText(pendingAssistant)).trim() : "";
+  const replyStarted = status === "streaming" && Boolean(pendingAssistant) && pendingText.length > 0;
+  const showThinking = busy && !replyStarted;
+  const hasSources = pendingAssistant?.parts.some((part) => part.type === "data-sources") ?? false;
+  const hasSearchHint = pendingAssistant?.parts.some((part) => part.type === "data-searchHint") ?? false;
 
   return (
     <div
@@ -300,7 +302,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           scrollClassName="pi-scroll-surface"
           className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8"
         >
-          {messages.length === 0 && !waiting ? (
+          {messages.length === 0 && !showThinking ? (
             <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
           ) : (
             messages.map((message, index) => (
@@ -319,11 +321,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             ))
           )}
 
-          {waiting && (
-            <div className="flex items-center gap-3 animate-rise">
-              <PiEmblem size="xs" />
-              <Shimmer className="font-serif text-[0.95rem] italic">{waitingLabel}</Shimmer>
-            </div>
+          {showThinking && (
+            <PiMindCard
+              searchOn={searching || searchOn}
+              hasSources={hasSources}
+              hasSearchHint={hasSearchHint}
+              preparing={preparing}
+              media={mediaKind}
+            />
           )}
 
           {status === "error" && error && (

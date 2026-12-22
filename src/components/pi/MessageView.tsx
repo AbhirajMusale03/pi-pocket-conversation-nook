@@ -24,6 +24,8 @@ import { canSpeak, speak } from "@/lib/pi/speech";
 import { stripRawHtml } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
+import { PiReflectionPill } from "./PiReflectionPill";
+
 function textOf(message: PiUIMessage) {
   return message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
 }
@@ -154,6 +156,7 @@ export const MessageView = memo(function MessageView({
   return (
     <Message from="assistant" className="pi-message w-full max-w-full">
       <MessageContent className="w-full overflow-visible">
+        {text && <PiReflectionPill message={message} />}
         {text && (
           <div className="pi-prose pi-voice text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
             <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
