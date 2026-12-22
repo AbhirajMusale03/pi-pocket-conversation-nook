@@ -13,9 +13,23 @@ const UA = "PiPersonalCompanion/1.0 (private companion app)";
 const TRIGGER =
   /\b(search|google|look\s*(it\s*)?up|internet|on the web|online|latest|news)\b|सर्च|गूगल|शोध|खोज|ढूंढ|ढूँढ|बातमी|खबर/i;
 
-/** True when Abhiraj is asking Pi to look something up. */
+/** Real-time facts and current events: Pi looks these up on its own. */
+const REALTIME =
+  /\b(current|currently|right now|today's|tonight|breaking|live|recent|recently|this (week|month|year)|update|updates|score|scores|match|matches|weather|temperature|forecast|price|prices|cost|rate|rates|stock|stocks|market|result|results|schedule|timetable|exam|exams|syllabus|admission|cutoff|merit list|release date|launch date|2025|2026|2027)\b|आज|आताच|सध्याच|हवामान|बातमी|खबर|निकाल/i;
+
+/** Study topics and specific factual queries. */
+const FACTUAL =
+  /\b(who is|who was|what is|what are|where is|when is|when was|when will|which is|how many|how much|how old|tell me about|explain|define|meaning of|difference between|how does|how do|how to|why does|why do|compare|vs\.?)\b|कोण आहे|काय आहे|कधी आहे|कुठे आहे|कसे|का\b/i;
+
+/** Heart-to-heart words: don't interrupt these with a web search unless he asked. */
+const EMOTIONAL =
+  /\b(i feel|i'm feeling|feeling|heart|sad|lonely|happy|love|miss (you|him|her)|my (dream|day|mood|life)|your (day|mood|favourite|favorite)|good morning|good night)\b/i;
+
+/** True when Abhiraj asks Pi to look something up, or asks about live facts, current events or study topics. */
 export function wantsSearch(text: string): boolean {
-  return TRIGGER.test(text);
+  if (TRIGGER.test(text)) return true;
+  if (EMOTIONAL.test(text)) return false;
+  return REALTIME.test(text) || FACTUAL.test(text);
 }
 
 const FILLER =
@@ -153,6 +167,6 @@ export function searchNote(outcome: SearchOutcome): string {
   if (outcome.results.length === 0) {
     return `[You searched the web for "${outcome.query}" for Abhiraj, but nothing useful came back. Tell him gently, share only what you truly know, and never make up facts.]`;
   }
-  const lines = outcome.results.map((r, i) => `${i + 1}. ${r.title} (${r.source}): ${r.snippet}`);
-  return `[You just searched the web for "${outcome.query}" for Abhiraj. Here is what came back:\n${lines.join("\n")}\nTell him what you found in your own warm, loving big-brother words, simple and clear, with no technical jargon, no lists and no links. Stay true to these results; if they don't fully answer him, say so gently instead of guessing.]`;
+  const lines = outcome.results.map((r, i) => `${i + 1}. ${r.title} (${r.source}) ${r.url}: ${r.snippet}`);
+  return `[You just ran a live Google-grounded web search for "${outcome.query}" for Abhiraj. Here is what came back:\n${lines.join("\n")}\nTell him what you found warmly, clearly and concisely in your loving big-brother voice, with soft emojis, no technical jargon and no lists. When a source link truly helps him check it, share it as one clean clickable markdown link like [source](url); otherwise keep it simple. Stay true to these results; if they don't fully answer him, say so gently instead of guessing.]`;
 }

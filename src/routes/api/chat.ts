@@ -93,6 +93,7 @@ export const Route = createFileRoute("/api/chat")({
             await streamWithBackup({
               apiKey,
               preferredModel: parsed.model,
+              search: doSearch,
               messages: chatMessages,
               signal: request.signal,
               referer: origin,

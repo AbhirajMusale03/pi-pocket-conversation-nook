@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, onlineModel, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
@@ -258,6 +258,13 @@ describe("Pi web search", () => {
     expect(wantsSearch("bhai Ladakh ke baare me सर्च karo")).toBe(true);
   });
 
+  it("automatically searches for live facts, current events and study topics", () => {
+    expect(wantsSearch("what is the weather in Pune right now?")).toBe(true);
+    expect(wantsSearch("latest news about ISRO")).toBe(true);
+    expect(wantsSearch("explain photosynthesis for class 10")).toBe(true);
+    expect(wantsSearch("when is the NEET exam in 2026?")).toBe(true);
+  });
+
   it("doesn't search for ordinary heart-to-heart messages", () => {
     expect(wantsSearch("how is your day today? I feel a bit low")).toBe(false);
   });
@@ -286,6 +293,40 @@ describe("Pi web search", () => {
     const out = await webSearch("search Ladakh in winter", { fetchImpl, firecrawl: { apiKey: "lovc_test", lovableKey: "lovable_test" } });
     expect(out.results.map((r) => r.url)).toEqual(["https://www.ladakh.travel/winter", "https://en.wikipedia.org/wiki/Ladakh"]);
     expect(searchNote(out)).toContain("Snow and -20C nights");
+  });
+
+  it("uses OpenRouter's :online model and web plugin when search is on", async () => {
+    expect(onlineModel("openrouter/free")).toBe("openrouter/free:online");
+    expect(onlineModel("meta-llama/llama-3.3-70b-instruct:free")).toBe("meta-llama/llama-3.3-70b-instruct:free:online");
+    expect(onlineModel("openrouter/free:online")).toBe("openrouter/free:online");
+    const bodies: Record<string, unknown>[] = [];
+    const impl = (async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return sse(["Live answer 🌐"]);
+    }) as typeof fetch;
+    let text = "";
+    await streamWithFallback({ ...base, search: true, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(bodies[0]?.["model"]).toBe("openrouter/free:online");
+    expect(bodies[0]?.["plugins"]).toEqual([{ id: "web", max_results: 5 }]);
+    expect(text).toBe("Live answer 🌐");
+  });
+
+  it("uses grounded Pollinations search models when OpenRouter is unavailable", async () => {
+    const models: string[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      if (String(url) === POLLINATIONS_URL) {
+        const body = JSON.parse(String(init?.body));
+        models.push(body.model);
+        if (body.model === POLLINATIONS_SEARCH_MODELS[0]) return new Response("busy", { status: 503 });
+        return sse(["Grounded reply 🌐"]);
+      }
+      return new Response("busy", { status: 429 });
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({ ...base, apiKey: "", search: true, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(models).toEqual([POLLINATIONS_SEARCH_MODELS[0], POLLINATIONS_SEARCH_MODELS[1]]);
+    expect(result).toEqual({ model: POLLINATIONS_SEARCH_MODELS[1] });
+    expect(text).toBe("Grounded reply 🌐");
   });
 
   it("still finds something for free when the full search is unavailable", async () => {

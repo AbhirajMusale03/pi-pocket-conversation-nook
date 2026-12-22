@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Globe, Palette, Plus, RotateCcw, Settings } from "lucide-react";
+import { Palette, Plus, RotateCcw, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 
@@ -358,14 +358,18 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   {thinking ? "🧠 DeepThink" : "🌿 Normal"}
                 </PromptInputButton>
                 <PromptInputButton
-                  size="icon-sm"
+                  size="sm"
                   onClick={() => setSearchOn((value) => !value)}
                   aria-pressed={searchOn}
-                  aria-label="Let Pi search the web for this message"
-                  tooltip="Search the web"
-                  className={cn("rounded-full", searchOn ? PILL_ON : PILL_OFF)}
+                  aria-label={
+                    searchOn
+                      ? "Google Search is on, tap to turn it off"
+                      : "Google Search is off, tap to search the web for this message"
+                  }
+                  tooltip="🌐 Google Search — live web results for this message"
+                  className={cn("rounded-full px-3", searchOn ? PILL_ON : PILL_OFF)}
                 >
-                  <Globe className="size-4" />
+                  🌐 Search
                 </PromptInputButton>
                 <VoiceInput
                   disabled={busy}

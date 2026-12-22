@@ -6,6 +6,13 @@
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
 export const POLLINATIONS_MODEL = "openai";
+/** Zero-key Pollinations models that use live web / Google-grounded search. */
+export const POLLINATIONS_SEARCH_MODELS = ["gemini", "searchgpt", POLLINATIONS_MODEL] as const;
+
+/** Adds OpenRouter's live web-search suffix once, e.g. model:online. */
+export function onlineModel(model: string): string {
+  return model.endsWith(":online") ? model : `${model}:online`;
+}
 
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
@@ -141,6 +148,8 @@ type StreamOptions = {
   retryDelayMs?: number | undefined;
   preferredModel?: string | undefined;
   availableModels?: string[] | undefined;
+  /** Live web / Google-grounded search is on for this message. */
+  search?: boolean | undefined;
   /** Deadline only until the first visible token; never interrupts a flowing reply. */
   firstTokenMs?: number;
 };
@@ -169,9 +178,11 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         "X-Title": "Pi, Your Personal Ai",
       },
       body: JSON.stringify({
-        model,
+        // OpenRouter's :online variant fetches live web results with the same key.
+        model: opts.search ? onlineModel(model) : model,
         stream: true,
         max_tokens: MAX_TOKENS,
+        ...(opts.search ? { plugins: [{ id: "web", max_results: 5 }] } : {}),
         messages: adaptForModel(opts.messages, model),
       }),
     });
@@ -243,7 +254,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
  * One bounded second pass runs when every model was busy (429/5xx/empty).
  * A rejected key (401/403) stops immediately because every model would fail the same way.
  */
-async function streamPollinations(opts: StreamOptions): Promise<{ model: string }> {
+async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<{ model: string }> {
   const controller = new AbortController();
   const abort = () => controller.abort(opts.signal?.reason);
   if (opts.signal?.aborted) throw opts.signal.reason;
@@ -256,7 +267,7 @@ async function streamPollinations(opts: StreamOptions): Promise<{ model: string 
       signal: controller.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: POLLINATIONS_MODEL,
+        model,
         stream: true,
         max_tokens: MAX_TOKENS,
         // Fresh seed on every request so the free fallback never repeats a stock answer.
@@ -270,6 +281,7 @@ async function streamPollinations(opts: StreamOptions): Promise<{ model: string 
     let buffer = "";
     while (true) {
       const { done, value } = await reader.read();
+      if (controller.signal.aborted) throw new OpenRouterError("Free backup was stopped.", 504);
       buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
       let newline: number;
       while ((newline = buffer.indexOf("\n")) !== -1) {
@@ -292,14 +304,30 @@ async function streamPollinations(opts: StreamOptions): Promise<{ model: string 
       if (done) break;
     }
     if (!gotText) throw new OpenRouterError("Free backup returned an empty reply.", 204);
-    return { model: POLLINATIONS_MODEL };
+    return { model };
   } finally {
     opts.signal?.removeEventListener("abort", abort);
     await reader?.cancel().catch(() => {});
   }
 }
 
-export async function streamWithFallback(opts: StreamOptions): Promise<{ model: string }> {
+/** Key-free fallback: tries grounded search models when search is on, then the warm default. Never replays a partial reply. */
+async function streamPollinations(opts: StreamOptions): Promise<{ model: string }> {
+  const models: readonly string[] = opts.search ? POLLINATIONS_SEARCH_MODELS : [POLLINATIONS_MODEL];
+  let last: OpenRouterError | undefined;
+  for (const model of models) {
+    try {
+      return await pollinationsAttempt(model, opts);
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      last = error instanceof OpenRouterError ? error : new OpenRouterError("Free backup was unavailable.", 503);
+      console.warn(`[pi] pollinations ${model} failed (${last.status})`);
+    }
+  }
+  throw last ?? new OpenRouterError("Free backup was unavailable.", 503);
+}
+
+export async function streamWithFallback(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
   const ordered = modelOrder(neededModalities(opts.messages));
   const available = opts.availableModels ? new Set(opts.availableModels) : null;
   const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
@@ -338,7 +366,7 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
 
 const WARM_OFFLINE_REPLY = "I’m still here with you, Abhiraj. The free connection is taking a quiet pause, but your message is safe and I’m listening. Please give me one gentle moment and try sending it again. 🤍🪷";
 
-export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string }> {
+export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
   let openRouterError: OpenRouterError | undefined;
   if (opts.apiKey.trim()) {
     try {
