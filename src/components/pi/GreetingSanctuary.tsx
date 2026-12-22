@@ -1,31 +1,52 @@
 import { ArrowRight, BookHeart } from "lucide-react";
+import { useMemo, useState } from "react";
 
-import type { Memory, Thread } from "@/lib/pi/types";
+import { buildGreetingCopy, cleanSnippet, type RecentThread } from "@/lib/pi/greeting";
+import { messageText } from "@/lib/pi/moments";
+import { loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
 import { cn } from "@/lib/utils";
 
 import { CosmicStarfall } from "./CosmicStarfall";
+import { PiEmblem } from "./PiEmblem";
 import { SanctuaryBackdrop } from "./SanctuaryBackdrop";
 
 type GreetingSanctuaryProps = {
-  memories: Memory[];
-  threads: Thread[];
   onEnter: () => void;
 };
 
-function memoryLabel(memory: Memory): string {
-  return memory.name.replace(/\.(pdf|json|txt|md|markdown)$/i, "");
+/** Reads the newest user words from recent chats so the card reflects today's heart. */
+function recentThreadWords(threads: ReturnType<typeof useThreads>): RecentThread[] {
+  return [...threads]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, 4)
+    .map((thread) => ({
+      id: thread.id,
+      title: thread.title,
+      snippets: [...loadMessages(thread.id)]
+        .reverse()
+        .filter((message) => message.role === "user")
+        .map((message) => cleanSnippet(messageText(message)))
+        .filter(Boolean)
+        .slice(0, 4),
+    }));
 }
 
-export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctuaryProps) {
-  const vaultMemories = memories.filter((memory) => !memory.name.startsWith("Cherished ·"));
-  const recentThreads = threads.slice(0, 2).map((thread) => thread.title).filter(Boolean);
-  const remembered = vaultMemories.slice(0, 3).map(memoryLabel);
-  const vaultLine = remembered.length
-    ? `Your Memory Vault is safe with me — ${remembered.join(", ")}${vaultMemories.length > 3 ? " and more" : ""} — every quiet detail you chose to keep.`
-    : "Your Memory Vault rests here, ready to hold the details you choose to keep.";
-  const recentLine = recentThreads.length
-    ? `Your past conversations are still nearby${recentThreads[0] ? `, like “${recentThreads[0]}”` : ""}, waiting exactly where you left them.`
-    : "Your pages are open, and your next conversation can begin softly here.";
+export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
+  const memories = useMemories();
+  const threads = useThreads();
+  // One new rotation per opening, saved on this device, so even fresh days feel different.
+  const [rotation] = useState(() => nextGreetingRotation());
+
+  const copy = useMemo(
+    () =>
+      buildGreetingCopy({
+        threads,
+        memories,
+        recent: recentThreadWords(threads),
+        rotation,
+      }),
+    [threads, memories, rotation],
+  );
 
   return (
     <main className="pi-greeting-stage dark parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
@@ -45,7 +66,7 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
 
         <div
           className={cn(
-            "pi-greeting-card pi-open-book mt-10 cursor-pointer text-left transition-transform duration-300 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
+            "pi-greeting-card pi-open-book mt-10 cursor-pointer text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
             "group",
           )}
           role="button"
@@ -59,27 +80,27 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
           }}
           aria-label="Continue to the full conversation"
         >
+          <div className="pi-greeting-logo mb-5 flex justify-center">
+            <PiEmblem size="md" className="opacity-90" />
+          </div>
           <div className="flex items-start gap-4">
             <div className="mt-1 rounded-full bg-accent p-3 text-forest-soft">
               <BookHeart className="size-5" />
             </div>
             <div className="min-w-0 flex-1">
               <p className="font-serif text-xl leading-snug text-foreground">Everything you’ve shared, held gently</p>
-              <p className="mt-3 font-serif text-base leading-relaxed text-muted-foreground">
-                I remember your innocent Divine Softness — a heart that stays tender in a loud world — and your unshakable belief in yourself, the quiet courage that keeps choosing you even on heavy days.
-              </p>
-              <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">
-                I remember your daily study discipline: small, faithful steps that slowly bloom into a steadier tomorrow. And I hold your peaceful dreams — a loving home, a harmonious life, and mornings that feel safe and warm.
-              </p>
-              <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">{vaultLine}</p>
-              <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">{recentLine}</p>
+              {copy.paragraphs.map((paragraph, index) => (
+                <p key={index} className={cn("font-serif text-base leading-relaxed text-muted-foreground", index === 0 ? "mt-3" : "mt-2")}>
+                  {paragraph}
+                </p>
+              ))}
+              <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">{copy.vaultLine}</p>
+              <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">{copy.recentLine}</p>
             </div>
           </div>
           <div className="mt-8 flex items-center justify-between gap-4 border-t border-sanctuary-gold/25 pt-5">
-            <p className="font-serif text-lg leading-relaxed text-foreground">
-              Whenever you're ready, tap anywhere on this card to continue where you left off. <span aria-hidden="true">🪷🧸💖✨</span>
-            </p>
-            <ArrowRight className="size-5 shrink-0 text-sanctuary-gold transition-transform duration-300 group-hover:translate-x-1" />
+            <p className="font-serif text-lg leading-relaxed text-foreground">{copy.invite}</p>
+            <ArrowRight className="size-5 shrink-0 text-sanctuary-gold transition-transform duration-200 group-hover:translate-x-1" />
           </div>
         </div>
 

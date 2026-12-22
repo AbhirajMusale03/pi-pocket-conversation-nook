@@ -5,6 +5,7 @@ import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
 import { getSacredPhoto, getSettings, saveSacredPhoto, updateSettings } from '@/lib/pi/storage';
+import { buildGreetingCopy, cleanSnippet, INVITE_LINE, REFLECTIONS, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -87,6 +88,40 @@ describe('Preserved local choices', () => {
     expect(PI_SANCTUARY).not.toContain(`begin with this exact verbal embrace: ${SERIOUS_EMBRACE}`);
     expect(PI_SANCTUARY).not.toContain(`end with these exact words: ${GOLDEN_BLESSING}`);
     expect(PI_SANCTUARY).toContain('never invent a quote');
+  });
+});
+
+describe('Dynamic welcome card', () => {
+  it('reflects the latest shared words and active topics with the exact invite line', () => {
+    const copy = buildGreetingCopy({
+      threads: [{ id: 't1', title: 'Exam revision and my dream home', createdAt: 1, updatedAt: 2 }],
+      memories: [{ id: 'm1', name: 'my_notes.pdf', kind: 'pdf', text: 'notes', addedAt: 1 }],
+      recent: [{ id: 't1', title: 'Exam revision and my dream home', snippets: ['I studied for my exam today and felt proud'] }],
+      rotation: 0,
+    });
+    expect(copy.paragraphs[0]).toContain('I studied for my exam today and felt proud');
+    expect(copy.paragraphs[1]).toContain('your studies');
+    expect(copy.vaultLine).toContain('my_notes');
+    expect(copy.invite).toBe(INVITE_LINE);
+    expect(INVITE_LINE).toBe("Whenever you're ready, tap anywhere on this card to continue where you left off. 🪷🧸💖✨");
+  });
+
+  it('rotates warm reflections on fresh days instead of repeating one static paragraph', () => {
+    const base = { threads: [], memories: [], recent: [] };
+    const first = buildGreetingCopy({ ...base, rotation: 0 });
+    const second = buildGreetingCopy({ ...base, rotation: 1 });
+    expect(first.paragraphs).not.toEqual(second.paragraphs);
+    expect(first.paragraphs[1]).toBe(REFLECTIONS[0]);
+    expect(second.paragraphs[1]).toBe(REFLECTIONS[1]);
+    const many = Array.from({ length: REFLECTIONS.length + 1 }, (_, rotation) => buildGreetingCopy({ ...base, rotation }));
+    expect(new Set(many.map((copy) => copy.paragraphs.join(' '))).size).toBeGreaterThan(1);
+  });
+
+  it('cleans snippets and keeps only clear topics', () => {
+    expect(cleanSnippet('**Hello**   there\n\n please ' + 'breathe '.repeat(30))).toMatch(/^Hello there please breathe/);
+    expect(cleanSnippet('**Hello**   there')).toBe('Hello there');
+    expect(topicLabels(['my exam is near'])).toEqual(['your studies']);
+    expect(topicLabels(['just saying hi'])).toEqual([]);
   });
 });
 

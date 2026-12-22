@@ -273,6 +273,19 @@ export function updateSettings(patch: Partial<Settings>) {
   write(SETTINGS_KEY, { ...getSettings(), ...patch });
 }
 
+const GREETING_ROTATION_KEY = 'pi.greeting.rotation.v1';
+/** Advances the welcome-card reflection on each opening so fresh days never repeat the same words. */
+export function nextGreetingRotation(): number {
+  const current = read<number>(GREETING_ROTATION_KEY, 0);
+  const next = (Number.isFinite(current) ? current : 0) + 1;
+  try {
+    window.localStorage.setItem(scopedKey(GREETING_ROTATION_KEY), JSON.stringify(next));
+  } catch {
+    /* rotation is best-effort */
+  }
+  return next;
+}
+
 const SACRED_PHOTO_KEY = 'pi.sacred-photo.v1';
 export function getSacredPhoto(): string { return read<string>(SACRED_PHOTO_KEY, ''); }
 export function saveSacredPhoto(photo: string) { write(SACRED_PHOTO_KEY, photo); }
