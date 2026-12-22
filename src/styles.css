@@ -220,8 +220,8 @@
 /* Pi's literary voice */
 .pi-sanctuary { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; }
 .pi-sanctuary-backdrop { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
-/* Exact sacred Om artwork: full-bleed crisp cover, shifted up to the glowing Om, never blurred. */
-.pi-cosmic-om { position: absolute; inset: 0; background-color: #050916; background-image: url("/pi-cosmic-om.png"); background-size: cover; background-position: center 20%; background-repeat: no-repeat; image-rendering: high-quality; }
+/* Exact sacred Om artwork: full-bleed crisp cover, centered, never blurred. */
+.pi-cosmic-om { position: absolute; inset: 0; background-color: #050916; background-image: url("/pi-cosmic-om.png"); background-size: cover; background-position: center center; background-repeat: no-repeat; image-rendering: auto; }
 /* Gentle lower gradient only, so cream text stays readable while the upper artwork stays crystal clear. */
 .pi-sacred-veil { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5, 9, 22, 0) 0%, rgba(5, 9, 22, 0) 40%, rgba(5, 9, 22, 0.3) 66%, rgba(5, 9, 22, 0.68) 86%, rgba(5, 9, 22, 0.84) 100%); }
 /* Soft shadows keep cream text readable over the glowing artwork. */

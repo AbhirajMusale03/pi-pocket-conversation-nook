@@ -43,12 +43,24 @@ export type RecentThread = {
 };
 
 export type GreetingCopy = {
+  /** Fresh date shown at the top of the welcome card. */
+  dateLine: string;
   /** Heartfelt, context-aware paragraphs for the welcome card. */
   paragraphs: string[];
   vaultLine: string;
   recentLine: string;
   invite: string;
 };
+
+/** Formats the current local date for the welcome card, such as "Tuesday, 22 December 2026". */
+export function formatGreetingDate(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(now);
+}
 
 /** Turns a raw chat message into a short, readable quote for the welcome card. */
 export function cleanSnippet(text: string, max = 118): string {
@@ -94,8 +106,9 @@ export function buildGreetingCopy(args: {
   memories: Memory[];
   recent: RecentThread[];
   rotation: number;
+  now?: Date;
 }): GreetingCopy {
-  const { threads, memories, recent, rotation } = args;
+  const { threads, memories, recent, rotation, now = new Date() } = args;
   const reflection = pick(REFLECTIONS, rotation);
   const opener = pick(FRESH_OPENERS, rotation);
 
@@ -141,5 +154,5 @@ export function buildGreetingCopy(args: {
     ? `Your past conversations are still nearby, like “${cleanSnippet(recentThreads[0] ?? "", 60)}”${recentThreads[1] ? ` and “${cleanSnippet(recentThreads[1], 60)}”` : ""}, waiting exactly where you left them.`
     : "Your pages are open, and your next conversation can begin softly here.";
 
-  return { paragraphs, vaultLine, recentLine, invite: INVITE_LINE };
+  return { dateLine: formatGreetingDate(now), paragraphs, vaultLine, recentLine, invite: INVITE_LINE };
 }

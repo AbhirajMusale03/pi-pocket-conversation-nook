@@ -56,6 +56,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
       <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
         <div className="pi-greeting-hero flex flex-col items-center text-center">
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
+          <p className="mt-3 font-serif text-base text-sanctuary-gold sm:text-lg">{copy.dateLine}</p>
           <h1 id="greeting-title" className="mt-4 max-w-2xl font-serif text-4xl leading-tight text-foreground sm:text-5xl">
             Welcome back, Abhiraj.
           </h1>
