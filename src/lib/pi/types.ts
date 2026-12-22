@@ -24,7 +24,7 @@ export type SourceLink = { title: string; url: string; source: string };
 export type PiDataParts = {
   attachment: AttachmentData;
   /** Web pages Pi looked at for this reply. */
-  sources: { query: string; results: SourceLink[] };
+  sources: { query: string; brief?: string; results: SourceLink[] };
   /** Research request while the 🌐 Google Search toggle is OFF. */
   searchHint: { query: string };
 };

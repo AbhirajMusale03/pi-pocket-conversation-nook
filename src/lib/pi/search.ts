@@ -1,18 +1,26 @@
 /**
- * Pi's zero-key web research engine. Pure module: pass in fetch.
+ * Pi's zero-key research engine (Google Search & Knowledge Collector). Pure module: pass in fetch.
+ *
  * Zero-key sources, run in parallel:
- *  - Wikipedia Search API + Summary REST API (clean JSON, CORS-friendly),
- *  - DuckDuckGo Instant Answer JSON API (no_html=1, related topics included),
- *  - Jina Markdown reader over Google Search (plus Bing as a clean fallback),
- *  - Google News RSS, and optional Firecrawl through the connector gateway.
- * Raw HTML (<!doctype html> or <html) is always discarded and never shown.
+ *  - Google Search via the Jina Markdown reader (English/India locale) and Bing as a clean fallback,
+ *  - Google News via the Jina Markdown reader (India English locale) and direct RSS as a fallback,
+ *  - DuckDuckGo live web search via the Jina reader plus the Instant Answer JSON API,
+ *  - Wikipedia Search + Summary REST APIs,
+ *  - Fandom Wiki Search API (mediawiki api.php) with clean wikitext extracts,
+ *  - optional Firecrawl through the connector gateway.
+ *
+ * Every query is converted to clean, focused English first (Marathi, Hinglish, voice typing and
+ * phonetic names such as "डायरोथ / डायलॉग" become "Dyrroth Mobile Legends Bang Bang").
+ * Non-English/Spanish spam and unrelated pages are discarded, and all facts are synthesized into
+ * one cohesive brief that Pi keeps in mind across the conversation.
  */
 
 export type SearchResult = { title: string; url: string; snippet: string; source: string };
-export type SearchOutcome = { query: string; results: SearchResult[] };
+export type SearchOutcome = { query: string; results: SearchResult[]; brief?: string };
 export type FirecrawlConfig = { apiKey: string; lovableKey?: string | undefined };
 
-const MAX_RESULTS = 6;
+const MAX_RESULTS = 8;
+const MAX_BRIEF_CHARS = 1000;
 const UA = "PiPersonalCompanion/1.0 (private companion app)";
 const JINA_READER = "https://r.jina.ai/";
 const WIKI_API = "https://en.wikipedia.org/w/api.php";
@@ -22,9 +30,10 @@ const READER_HEADERS: Record<string, string> = {
   Accept: "text/markdown, text/plain;q=0.9, */*;q=0.5",
   "X-Return-Format": "markdown",
 };
+const JSON_HEADERS: Record<string, string> = { "User-Agent": UA, Accept: "application/json" };
 
 const TRIGGER =
-  /\b(search|google|look\s*(it\s*)?up|internet|on the web|online|latest|news)\b|सर्च|गूगल|शोध|खोज|ढूंढ|ढूँढ|बातमी|खबर/i;
+  /\b(search|google|look\s*(it\s*)?up|internet|on the web|online|latest|news|batao|bata\s*do|bata\s*de)\b|सर्च|गूगल|गुगल|शोध|खोज|ढूंढ|ढूँढ|बातमी|खबर|सांग|बद्दल|माहिती/i;
 
 /** Real-time facts and current events: Pi needs live research for these. */
 const REALTIME =
@@ -32,7 +41,7 @@ const REALTIME =
 
 /** Study topics and specific factual queries. */
 const FACTUAL =
-  /\b(who is|who was|what is|what are|where is|when is|when was|when will|which is|how many|how much|how old|tell me about|explain|define|meaning of|difference between|how does|how do|how to|why does|why do|compare|vs\.?)\b|कोण आहे|काय आहे|कधी आहे|कुठे आहे|कसे|का\b/i;
+  /\b(who is|who was|what is|what are|where is|when is|when was|when will|which is|how many|how much|how old|tell me about|explain|define|meaning of|difference between|how does|how do|how to|why does|why do|compare|vs\.?|lore|backstory|biography)\b|कोण आहे|काय आहे|कधी आहे|कुठे आहे|कसे|का\b|बद्दल|माहिती/i;
 
 /** Heart-to-heart words: don't interrupt these with a web search unless he asked. */
 const EMOTIONAL =
@@ -45,26 +54,202 @@ export function wantsSearch(text: string): boolean {
   return REALTIME.test(text) || FACTUAL.test(text);
 }
 
+/* ------------------------------------------------------------------ */
+/* Clean English query extraction (Marathi, Hindi, Hinglish, voice)   */
+/* ------------------------------------------------------------------ */
+
+const DEVANAGARI_CONSONANTS: Record<string, string> = {
+  क: "k", ख: "kh", ग: "g", घ: "gh", ङ: "ng",
+  च: "ch", छ: "chh", ज: "j", झ: "jh", ञ: "ny",
+  ट: "t", ठ: "th", ड: "d", ढ: "dh", ण: "n",
+  त: "t", थ: "th", द: "d", ध: "dh", न: "n",
+  प: "p", फ: "ph", ब: "b", भ: "bh", म: "m",
+  य: "y", र: "r", ल: "l", व: "v", श: "sh", ष: "sh", स: "s", ह: "h",
+  ळ: "l", क़: "q", ख़: "kh", ग़: "gh", ज़: "z", ड़: "r", ढ़: "rh", फ़: "f",
+  क़: "q", ख़: "kh", ग़: "gh", ज़: "z", ड़: "r", ढ़: "rh", फ़: "f",
+};
+
+const DEVANAGARI_VOWELS: Record<string, string> = {
+  अ: "a", आ: "aa", इ: "i", ई: "ee", उ: "u", ऊ: "oo", ऋ: "ri",
+  ए: "e", ऐ: "ai", ओ: "o", औ: "au", ऑ: "o", ऍ: "e", ऎ: "e", ऒ: "o",
+};
+
+const DEVANAGARI_MATRAS: Record<string, string> = {
+  "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo", "ृ": "ri",
+  "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ॉ": "o", "ॅ": "e", "ॆ": "e", "ॊ": "o",
+};
+
+const DEVANAGARI_RANGE = /[\u0900-\u097F]/;
+
+/** Romanizes Devanagari (Marathi/Hindi voice typing) into readable Latin letters. */
+export function toLatin(text: string): string {
+  const chars = Array.from(text.normalize("NFC"));
+  let out = "";
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i] ?? "";
+    const next = chars[i + 1] ?? "";
+    // Combined consonant + nukta (e.g. क़) is one sound.
+    const combined = next === "\u093C" ? ch + next : ch;
+    const consonant = DEVANAGARI_CONSONANTS[combined] ?? DEVANAGARI_CONSONANTS[ch];
+    if (consonant) {
+      if (combined !== ch) i += 1;
+      const after = chars[i + 1] ?? "";
+      if (after && DEVANAGARI_MATRAS[after] !== undefined) {
+        out += consonant + (DEVANAGARI_MATRAS[after] ?? "");
+        i += 1;
+      } else if (after === "\u094D") {
+        out += consonant;
+        i += 1;
+      } else if (after && DEVANAGARI_RANGE.test(after) && after !== "\u0902" && after !== "\u0901" && after !== "\u0903") {
+        // Inherent 'a' only inside a word; word-final consonants stay crisp (डायरोथ -> dayaroth).
+        out += consonant + "a";
+      } else {
+        out += consonant;
+      }
+      continue;
+    }
+    if (DEVANAGARI_VOWELS[ch] !== undefined) {
+      out += DEVANAGARI_VOWELS[ch] ?? "";
+      continue;
+    }
+    if (ch === "ं" || ch === "ँ") out += "n";
+    else if (ch === "ः") out += "h";
+    else if (ch === "ॐ") out += "om";
+    else if (ch === "।" || ch === "॥" || ch === "\u200C" || ch === "\u200D") out += " ";
+    else if (ch >= "०" && ch <= "९") out += String(ch.charCodeAt(0) - 0x0966);
+    else if (ch === "\u094D" || ch === "\u093C") continue;
+    else out += ch;
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+const DEV_WORD_START = "(?<![\\u0900-\\u097F])";
+const DEV_WORD_END = "(?![\\u0900-\\u097F])";
+const devWord = (pattern: string) => new RegExp(`${DEV_WORD_START}(?:${pattern})${DEV_WORD_END}`, "g");
+
+/** Direct Marathi/Hindi wording -> clear English meaning, applied before romanization. */
+const DEV_PHRASES: Array<[RegExp, string]> = [
+  [/ताज्या?\s*(?:बातमी|बातम्या|खबर)|ताजी\s*(?:खबर|बातमी)|बातमी|बातम्या|खबर/g, " latest news "],
+  [/हवामान|मौसम/g, " weather "],
+  [/किंमत|किमत|भाव/g, " price "],
+  [/निकाल|नतीजा/g, " result "],
+  [/वेळापत्रक|टाइमटेबल/g, " schedule "],
+  [/मोबाइल\s*लेजेंड्स|मोबाईल\s*लेजेंड्स/g, " Mobile Legends "],
+  [/बँग\s*बँग|बांग\s*बांग/g, " Bang Bang "],
+  [/कोण\s*आहेस?|कोण\s*आहेत/g, " who is "],
+  [/काय\s*आहेस?|काय\s*आहेत/g, " what is "],
+  [/कधी\s*आहे/g, " when "],
+  [/कुठे\s*आहे/g, " where "],
+  [/कसे\s*आहे|कसे|कसा|कशी/g, " how "],
+  [/बद्दल|विषयी|बाबत/g, " about "],
+  [/माहिती/g, " information "],
+  [/सविस्तर/g, " details "],
+  [/सांगा\s*का|सांगा|सांगू|सांग/g, " "],
+  [/मला|माझ्या|माझी|माझं|थोडी|थोडं|थोडा|कृपया|प्लीज|द्या|दे/g, " "],
+  [/आहेस|आहेत|आहे/g, " "],
+  [/सर्च|गूगल|गुगल|शोधा|शोध|खोजा|खोज|ढूंढा|ढूंढ|ढूँढ/g, " "],
+  [/डायलॉग्स|डायलॉग|संवाद/g, " dialogue "],
+  [/आणि|व/g, " "],
+  [devWord("चा|ची|चे|च्या"), " "],
+  [devWord("का"), " why "],
+];
+
+/** Hinglish/Marathi-in-Latin wording -> clear English meaning. */
+const LATIN_PHRASES: Array<[RegExp, string]> = [
+  [/\b(?:ke\s*baare\s*(?:me|mein|m)?|ke\s*bare\s*(?:me|mein|m)?|baare\s*me|bare\s*me|baddal|vishayi|babat)\b/gi, " about "],
+  [/\b(?:kaun\s*hai|kon\s*hai|kaun|kon)\b/gi, " who is "],
+  [/\b(?:kya\s*hai|kya\s*he)\b/gi, " what is "],
+  [/\b(?:kab\s*hai|kab)\b/gi, " when "],
+  [/\b(?:kahan\s*hai|kaha\s*hai|kahan|kaha)\b/gi, " where "],
+  [/\b(?:kase\s*aahe|kasa\s*aahe|kashi\s*aahe|kase\s*ahe|kaise\s*hai|kaisa\s*hai)\b/gi, " how is "],
+  [/\b(?:kaise|kaisa|kasi|kese)\b/gi, " how "],
+  [/\b(?:kyun|kyon|kyu)\b/gi, " why "],
+  [/\b(?:taja\s*khabar|tazi\s*khabar|taja\s*news|latest\s*khabar|khabar|khabrein|khabarein)\b/gi, " latest news "],
+  [/\b(?:mausam|mausum|havaman|havaamaan|havaaman)\b/gi, " weather "],
+  [/\b(?:kimat|keemat|bhav)\b/gi, " price "],
+  [/\b(?:natija|parinam)\b/gi, " result "],
+  [/\b(?:timetable|samay\s*sarni)\b/gi, " schedule "],
+  [/\b(?:mobile\s*legends?|mobile\s*legend)\b/gi, " Mobile Legends "],
+  [/\bmlbb\b/gi, " Mobile Legends Bang Bang "],
+  [/\b(?:dialogue|dialog|dailog|dayalog|dayalag|dlg)\b/gi, " dialogue "],
+];
+
 const QUESTION_FILLER =
-  /\b(who is|who was|who are|what is|what are|what was|where is|where was|when is|when was|when will|which is|how many|how much|how old|tell me about|explain|define|meaning of|difference between|compare)\b/gi;
+  /\b(who is|who was|who are|what is|what are|what was|where is|where was|when is|when was|when will|which is|how is|how are|how many|how much|how old|tell me about|explain|define|meaning of|difference between|compare)\b/gi;
 
 const FILLER =
-  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|google|look\s*(it\s*)?up|on (the )?(google|internet|web)|online|internet|tell me|let me know|bhai|bro|yaar|karo|kar|kardo|na|zara|about|for|and|then)\b/gi;
+  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|google|look\s*(it\s*)?up|on (the )?(google|internet|web)|online|internet|tell me|let me know|bhai|bro|yaar|zara|karo|kar do|kardo|kar|de do|dedo|dya|batao|bata do|bata de|bata|sanga|sang|cha|chi|che|chya|ahe|aahe|ahet|mala|majha|majhi|thoda|thodi|krupaya|na|about|for|and|then)\b/gi;
 
-/** Turns a chatty message into a short search query. */
+/** Phonetic/voice-typing spellings mapped to the real English name. */
+const DYRROTH_VARIANTS = new Set([
+  "dyrroth", "dyaroth", "dayaroth", "daayaroth", "daiyaroth", "dairoth", "dayroth",
+  "daroth", "diroth", "dirroth", "dyrath", "diaroth", "deyaroth", "dayaroth", "daiaroth",
+  "dayarot", "dayaroth",
+]);
+
+const DIALOGUE_WORDS = new Set(["dialogue", "dialog", "dailog", "dayalog", "dayalag", "dlg", "dialogue.", "quotes"]);
+
+function normalizePhoneticNames(tokens: string[]): { tokens: string[]; hasDyrroth: boolean } {
+  let hasDyrroth = false;
+  const mapped: string[] = [];
+  for (const token of tokens) {
+    const bare = token.toLowerCase().replace(/[^a-z]/g, "");
+    if (DYRROTH_VARIANTS.has(bare)) {
+      hasDyrroth = true;
+      mapped.push("Dyrroth");
+    } else {
+      mapped.push(token);
+    }
+  }
+  let out = mapped;
+  if (hasDyrroth) {
+    // "Dyrroth dialogue" style voice notes become the clean canonical research query.
+    out = out.filter((token) => !DIALOGUE_WORDS.has(token.toLowerCase().replace(/[^a-z]/g, "")));
+    const joined = out.join(" ");
+    if (!/\bmobile\s*legends\b/i.test(joined)) {
+      out = [...out, "Mobile", "Legends", "Bang", "Bang"];
+    }
+  }
+  return { tokens: out, hasDyrroth };
+}
+
+/** Turns any chatty message (typed or voice-typed, Marathi/Hinglish/English) into a clean English search query. */
 export function searchQuery(text: string): string {
-  const cleaned = text
-    .replace(/https?:\/\/\S+/g, " ")
+  let query = text.replace(/https?:\/\/\S+/g, " ").replace(/[?!.,;:"'()[\]{}]+/g, " ");
+
+  // 1. Translate known Marathi/Hindi words into clear English before romanizing the rest.
+  for (const [pattern, replacement] of DEV_PHRASES) query = query.replace(pattern, replacement);
+  const latinSource = /\p{Script=Devanagari}/u.test(query) ? toLatin(query) : query;
+  let prepared = latinSource;
+  for (const [pattern, replacement] of LATIN_PHRASES) prepared = prepared.replace(pattern, replacement);
+
+  // 2. Strip emojis, question fillers and chatty words.
+  prepared = prepared
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, " ")
-    .replace(/सर्च|गूगल|करो|कर दो|शोधा|खोजो|ढूंढो|ढूँढो/g, " ")
     .replace(QUESTION_FILLER, " ")
     .replace(FILLER, " ")
-    .replace(/[?!.,;:"'()[\]{}]+/g, " ")
+    .replace(/[^A-Za-z0-9\s'-]/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120);
-  return cleaned.length >= 2 ? cleaned : text.trim().slice(0, 120);
+    .trim();
+
+  // 3. Fix phonetic names (डायरोथ -> Dyrroth) and add the canonical universe when missing.
+  let tokens = prepared.split(" ").filter(Boolean);
+  // Drop standalone fruitless filler tokens left by transliteration.
+  tokens = tokens.filter((t) => !/^(about|information|details)$/i.test(t) || tokens.length === 1);
+  const normalized = normalizePhoneticNames(tokens);
+  let cleaned = normalized.tokens.join(" ").replace(/\s+/g, " ").trim().slice(0, 140);
+  cleaned = cleaned.replace(/\s+(in|of|about|for|on|and)$/i, "").trim();
+
+  if (cleaned.length >= 2) return cleaned;
+
+  // Fallback: romanized or original text if everything got stripped.
+  const fallback = toLatin(text).replace(/\s+/g, " ").trim().slice(0, 140);
+  return fallback.length >= 2 ? fallback : text.trim().slice(0, 140);
 }
+
+/* ------------------------------------------------------------------ */
+/* Shared helpers                                                      */
+/* ------------------------------------------------------------------ */
 
 function hostOf(url: string): string {
   try {
@@ -151,6 +336,21 @@ export function googleSearchUrl(query: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`;
 }
 
+/** Google Search URL used for live research (English interface, India region). */
+export function googleResearchUrl(query: string): string {
+  return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}&hl=en&gl=in`;
+}
+
+/** Google News RSS URL used for live research (India English edition). */
+export function googleNewsSearchUrl(query: string): string {
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(query.trim())}&hl=en-IN&gl=IN&ceid=IN:en`;
+}
+
+/** DuckDuckGo HTML search URL used for live research through Jina. */
+export function duckSearchUrl(query: string): string {
+  return `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query.trim())}`;
+}
+
 /** Clean Bing search link used as a zero-key fallback when Google blocks the reader. */
 export function bingSearchUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
@@ -187,10 +387,20 @@ function isBingInternal(url: string): boolean {
   }
 }
 
-/** Bing wraps results in bing.com/ck/a?…&u=a1<base64url>. Decode back to the real source URL. */
-export function resolveResultUrl(url: string): string {
+function isDuckInternal(url: string): boolean {
   try {
-    const parsed = new URL(url);
+    const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    return host === "duckduckgo.com" || host.endsWith(".duckduckgo.com") || host === "go.microsoft.com";
+  } catch {
+    return true;
+  }
+}
+
+/** Bing/Google/DuckDuckGo wrap results in redirect URLs. Decode back to the real source URL. */
+export function resolveResultUrl(url: string): string {
+  const normalized = url.startsWith("//") ? `https:${url}` : url;
+  try {
+    const parsed = new URL(normalized);
     if (/(^|\.)bing\.com$/i.test(parsed.hostname) && parsed.pathname.startsWith("/ck/a")) {
       const raw = parsed.searchParams.get("u") ?? "";
       if (raw.startsWith("a1")) {
@@ -200,15 +410,23 @@ export function resolveResultUrl(url: string): string {
         if (/^https?:\/\//i.test(decoded)) return decoded;
       }
     }
+    if (/(^|\.)duckduckgo\.com$/i.test(parsed.hostname) && parsed.pathname.startsWith("/l/")) {
+      const target = parsed.searchParams.get("uddg");
+      if (target && /^https?:\/\//i.test(target)) return target;
+    }
+    if (/(^|\.)google\.[a-z.]+$/i.test(parsed.hostname) && parsed.pathname.startsWith("/url")) {
+      const target = parsed.searchParams.get("q") ?? parsed.searchParams.get("url");
+      if (target && /^https?:\/\//i.test(target)) return target;
+    }
   } catch {
     /* keep the original URL */
   }
-  return url;
+  return normalized;
 }
 
-/** Google/DuckDuckGo "sorry" or captcha pages must never reach Pi as facts. */
+/** Google/DuckDuckGo "sorry", captcha or challenge pages must never reach Pi as facts. */
 const SEARCH_BLOCKED =
-  /google\.[a-z.]+\/sorry|unusual traffic|not a robot|select all squares|complete the following challenge|enablejs|target url returned error (401|403|429|500|502|503)|before you continue to google|please verify you are a human/i;
+  /google\.[a-z.]+\/sorry|unusual traffic|not a robot|select all squares|complete the following challenge|enablejs|target url returned error (401|403|429|500|502|503)|before you continue to google|please verify you are a human|bots use duckduckgo|performing security verification|just a moment\.\.\.|checking your browser before accessing/i;
 
 const SEARCH_NAV =
   /^(skip to content|accessibility feedback|images|videos|maps|news|web|all|more|tools|sign in|share|feedback|next|previous|shopping|flights|travel|copilot|ai mode)$/i;
@@ -237,9 +455,9 @@ async function jinaSearch(
 
   const links: SearchResult[] = [];
   const seen = new Set<string>();
-  const linkRe = /\[([^\]\n]{3,180})\]\((https?:\/\/[^)\s]+)\)/g;
+  const linkRe = /\[([^\]\n]{3,180})\]\(((?:https?:)?\/\/[^)\s]+)\)/g;
   let match: RegExpExecArray | null;
-  while ((match = linkRe.exec(body)) && links.length < 4) {
+  while ((match = linkRe.exec(body)) && links.length < 5) {
     const title = cleanText((match[1] ?? "").replace(/\*\*/g, "")).slice(0, 160);
     const url = resolveResultUrl((match[2] ?? "").replace(/[).,]+$/, ""));
     if (!title || !url || isInternal(url) || seen.has(url)) continue;
@@ -247,7 +465,7 @@ async function jinaSearch(
     seen.add(url);
     const after = body.slice(match.index + match[0].length, match.index + match[0].length + 480);
     const firstChunk = after.split(/\n(?=\s*(?:\d+\.|#{1,6}\s|\[))/)[0] ?? after;
-    const snippet = cleanText(firstChunk.replace(/\[[^\]]*\]\([^)]*\)/g, " ")).slice(0, 500);
+    const snippet = cleanText(firstChunk.replace(/\[[^\]]*\]\([^)]*\)/g, " ")).slice(0, 600);
     links.push({ title, url, snippet: snippet || title, source: hostOf(url) });
   }
   if (links.length > 0) return links;
@@ -280,19 +498,10 @@ function xmlTag(block: string, tag: string): string {
     .trim();
 }
 
-/** Clean JSON/XML fallback: Google News RSS headlines (zero API key). */
-async function googleNews(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
-  const params = new URLSearchParams({ q: query, hl: "en-IN", gl: "IN", ceid: "IN:en" });
-  const xml = await getText(
-    fetchImpl,
-    `https://news.google.com/rss/search?${params}`,
-    { headers: { "User-Agent": UA, Accept: "application/rss+xml, application/xml, text/xml" } },
-    5500,
-  );
-  if (!xml) return [];
+function parseNewsRss(xml: string): SearchResult[] {
   const items = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) ?? [];
   const out: SearchResult[] = [];
-  for (const item of items.slice(0, 3)) {
+  for (const item of items.slice(0, 4)) {
     const title = cleanText(xmlTag(item, "title")).slice(0, 180);
     let link = xmlTag(item, "link");
     if (!/^https?:\/\//i.test(link)) {
@@ -300,10 +509,34 @@ async function googleNews(query: string, fetchImpl: typeof fetch): Promise<Searc
       if (/^https?:\/\//i.test(guid)) link = guid;
     }
     if (!title || !/^https?:\/\//i.test(link)) continue;
-    const snippet = cleanText(xmlTag(item, "description")).slice(0, 400) || title;
+    const snippet = cleanText(xmlTag(item, "description")).slice(0, 500) || title;
     out.push({ title, url: link, snippet, source: "Google News" });
   }
   return out;
+}
+
+/** Google News through the Jina reader (India English edition). */
+async function googleNewsViaJina(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
+  const body = await getText(
+    fetchImpl,
+    jinaReaderUrl(googleNewsSearchUrl(query)),
+    { headers: READER_HEADERS },
+    6000,
+  );
+  if (!body || SEARCH_BLOCKED.test(body) || !/<item[\s>]/i.test(body)) return [];
+  return parseNewsRss(body);
+}
+
+/** Clean XML fallback: direct Google News RSS headlines (zero API key). */
+async function googleNewsRss(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
+  const xml = await getText(
+    fetchImpl,
+    googleNewsSearchUrl(query),
+    { headers: { "User-Agent": UA, Accept: "application/rss+xml, application/xml, text/xml" } },
+    5500,
+  );
+  if (!xml || SEARCH_BLOCKED.test(xml)) return [];
+  return parseNewsRss(xml);
 }
 
 /**
@@ -315,7 +548,7 @@ async function wikipedia(query: string, fetchImpl: typeof fetch): Promise<Search
     action: "query",
     list: "search",
     srsearch: query,
-    srlimit: "2",
+    srlimit: "3",
     format: "json",
     origin: "*",
     utf8: "1",
@@ -342,13 +575,147 @@ async function wikipedia(query: string, fetchImpl: typeof fetch): Promise<Search
         url:
           summary?.content_urls?.desktop?.page ??
           `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
-        snippet: extract.slice(0, 650),
+        snippet: extract.slice(0, 700),
         source: "Wikipedia",
       };
     }),
   );
   return out.filter((r): r is SearchResult => r !== null);
 }
+
+/* ------------------------------------------------------------------ */
+/* Fandom Wiki Search API                                              */
+/* ------------------------------------------------------------------ */
+
+const FANDOM_WIKIS: Array<{ pattern: RegExp; host: string }> = [
+  { pattern: /\b(mobile legends|mlbb|bang bang|dyrroth|silvanna|gusion|layla|ling)\b/i, host: "mobile-legends.fandom.com" },
+  { pattern: /\b(genshin impact|genshin|teyvat)\b/i, host: "genshin-impact.fandom.com" },
+  { pattern: /\b(honkai star rail|honkai|hsr)\b/i, host: "honkai-star-rail.fandom.com" },
+  { pattern: /\b(one piece|luffy|zoro|sanji)\b/i, host: "onepiece.fandom.com" },
+  { pattern: /\b(naruto|sasuke|itachi|kakashi)\b/i, host: "naruto.fandom.com" },
+  { pattern: /\b(harry potter|hogwarts|voldemort)\b/i, host: "harry-potter.fandom.com" },
+  { pattern: /\b(marvel|avengers|spider[- ]?man|iron man)\b/i, host: "marvel.fandom.com" },
+  { pattern: /\b(dc comics|batman|superman|justice league)\b/i, host: "dc.fandom.com" },
+  { pattern: /\b(valorant|jett|reyna)\b/i, host: "valorant.fandom.com" },
+  { pattern: /\b(minecraft|creepers?)\b/i, host: "minecraft.fandom.com" },
+  { pattern: /\b(free fire|booyah)\b/i, host: "free-fire.fandom.com" },
+  { pattern: /\b(bgmi|battlegrounds mobile india)\b/i, host: "battlegrounds-mobile-india.fandom.com" },
+  { pattern: /\b(clash royale|clash of clans)\b/i, host: "clashroyale.fandom.com" },
+  { pattern: /\b(elden ring)\b/i, host: "eldenring.fandom.com" },
+  { pattern: /\b(star wars|jedi|sith)\b/i, host: "starwars.fandom.com" },
+  { pattern: /\b(pokemon|pokémon|pikachu)\b/i, host: "pokemon.fandom.com" },
+];
+
+/** Turns Fandom wikitext into readable English facts, preferring the Story/Lore section. */
+export function cleanWikiText(raw: string): string {
+  if (!raw) return "";
+  let text = raw;
+  const story = /==+\s*(?:Story|Lore|Biography|Background|Plot|Personality)\s*==+/i.exec(text);
+  if (story) text = text.slice(story.index);
+  text = text
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<ref[^>]*\/>/gi, " ")
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, " ");
+  // Remove nested {{templates}} and {|tables|}.
+  let prev = "";
+  while (prev !== text) {
+    prev = text;
+    text = text.replace(/\{\{[^{}]*\}\}/g, " ");
+  }
+  text = text
+    .replace(/\{\|[\s\S]*?\|\}/g, " ")
+    .replace(/\[\[(?:File|Image|Video):[^\]]*\]\]/gi, " ")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+    .replace(/\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/\[https?:\/\/\S+\s+([^\]]+)\]/g, "$1")
+    .replace(/\[https?:\/\/\S+\]/g, " ")
+    .replace(/^={1,6}\s*(.*?)\s*={1,6}\s*$/gm, "$1.")
+    .replace(/'''?/g, "")
+    .replace(/<[^>]+>/g, " ");
+  return cleanText(text)
+    .replace(/^(?:Story|Lore|Biography|Background|Plot|Personality)\.\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function fandomCommunity(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
+  const params = new URLSearchParams({ query, limit: "3", minimal: "1" });
+  const data = (await getJson(
+    fetchImpl,
+    `https://community.fandom.com/api/v1/Search/List?${params}`,
+    { headers: JSON_HEADERS },
+    4500,
+  ).catch(() => null)) as { items?: { title?: string; url?: string; abstract?: string }[] } | null;
+  const out: SearchResult[] = [];
+  for (const item of (data?.items ?? []).slice(0, 3)) {
+    const url = item.url ?? "";
+    const title = cleanText(item.title ?? "");
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    out.push({ title, url, snippet: cleanText(item.abstract ?? "") || title, source: hostOf(url) });
+  }
+  return out;
+}
+
+function fandomHostsFor(query: string): string[] {
+  return [...new Set(FANDOM_WIKIS.filter((w) => w.pattern.test(query)).map((w) => w.host))].slice(0, 2);
+}
+
+/** Fandom Wiki Search API: mediawiki search + parse wikitext for clean lore facts. */
+async function fandom(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
+  const hosts = fandomHostsFor(query);
+  if (hosts.length === 0) return fandomCommunity(query, fetchImpl);
+
+  const perHost = await Promise.all(
+    hosts.map(async (host): Promise<SearchResult[]> => {
+      const params = new URLSearchParams({
+        action: "query",
+        list: "search",
+        srsearch: query,
+        srlimit: "3",
+        format: "json",
+        origin: "*",
+      });
+      const data = (await getJson(fetchImpl, `https://${host}/api.php?${params}`, {
+        headers: JSON_HEADERS,
+      }).catch(() => null)) as { query?: { search?: { title?: string }[] } } | null;
+      const titles = (data?.query?.search ?? [])
+        .map((hit) => cleanText(hit.title ?? ""))
+        .filter(Boolean)
+        .slice(0, 2);
+      const found = await Promise.all(
+        titles.map(async (title): Promise<SearchResult | null> => {
+          const parseParams = new URLSearchParams({
+            action: "parse",
+            page: title,
+            prop: "wikitext",
+            format: "json",
+            origin: "*",
+          });
+          const parsed = (await getJson(fetchImpl, `https://${host}/api.php?${parseParams}`, {
+            headers: JSON_HEADERS,
+          }).catch(() => null)) as { parse?: { wikitext?: { "*"?: string } } } | null;
+          const facts = cleanWikiText(parsed?.parse?.wikitext?.["*"] ?? "");
+          if (!facts) return null;
+          return {
+            title: `${title} | Fandom`,
+            url: `https://${host}/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
+            snippet: facts.slice(0, 900),
+            source: host,
+          };
+        }),
+      );
+      return found.filter((r): r is SearchResult => r !== null);
+    }),
+  );
+
+  const results = perHost.flat();
+  if (results.length > 0) return results;
+  return fandomCommunity(query, fetchImpl);
+}
+
+/* ------------------------------------------------------------------ */
+/* DuckDuckGo, Firecrawl                                               */
+/* ------------------------------------------------------------------ */
 
 type DdgTopic = { Text?: string; FirstURL?: string; Topics?: DdgTopic[] };
 
@@ -390,11 +757,11 @@ async function duckInstant(query: string, fetchImpl: typeof fetch): Promise<Sear
     out.push({
       title: cleanText(data.Heading || query),
       url: data.AbstractURL,
-      snippet: cleanText(data.AbstractText).slice(0, 600),
+      snippet: cleanText(data.AbstractText).slice(0, 650),
       source: cleanText(data.AbstractSource || "") || hostOf(data.AbstractURL),
     });
   }
-  for (const topic of [...(data.Results ?? []), ...ddgTopics(data.RelatedTopics)].slice(0, 2)) {
+  for (const topic of [...(data.Results ?? []), ...ddgTopics(data.RelatedTopics)].slice(0, 3)) {
     const text = cleanText(topic.Text ?? "");
     const url = topic.FirstURL ?? "";
     if (!text || !/^https?:\/\//i.test(url)) continue;
@@ -430,10 +797,114 @@ async function firecrawl(query: string, config: FirecrawlConfig, fetchImpl: type
     .map((r) => ({
       title: cleanText(r.title ?? hostOf(r.url ?? "")),
       url: r.url ?? "",
-      snippet: cleanText(r.description ?? "").slice(0, 500),
+      snippet: cleanText(r.description ?? "").slice(0, 600),
       source: hostOf(r.url ?? ""),
     }));
 }
+
+/* ------------------------------------------------------------------ */
+/* Strict spam / relevance filtering and fact synthesis                */
+/* ------------------------------------------------------------------ */
+
+const SPANISH_STRONG =
+  /\b(español|espanol|descargar|juegos|personajes|mejores|gratis|juguetes|actualizado|português|portugues|você|não|baixar|grátis|melhores|jogos)\b/i;
+
+const FOREIGN_FUNCTION_WORDS = new Set([
+  "el", "los", "las", "es", "son", "para", "por", "con", "una", "uno", "unos", "unas",
+  "del", "que", "este", "esta", "estos", "estas", "más", "mas", "mejor", "sobre", "como",
+  "sus", "pero", "muy", "también", "tambien", "cuando", "donde", "porque", "todo", "todos",
+  "os", "as", "um", "uma", "com", "para", "não", "nao", "seu", "sua", "dos", "das",
+]);
+
+const SPAM_URL =
+  /(porn|xxx|escort|casino|betting|essaywriting|assignmenthelp|paydayloan|mortgage|torrent|keygen|warez|modapk|apkpure|apkmirror|crackdownload)/i;
+
+const SPAM_PHRASE =
+  /\b(free robux|hack generator|free download|crack download|mod apk|download apk|watch free online|betting id|essay writing service|assignment help|hot video|xxx video)\b/i;
+
+/** True for non-English/Spanish spam and unrelated junk pages that must never reach Pi. */
+export function isSpamResult(result: Pick<SearchResult, "title" | "url" | "snippet">): boolean {
+  const text = `${result.title} ${result.snippet}`;
+  if (SPAM_URL.test(result.url) || SPAM_PHRASE.test(text)) return true;
+  if (SPANISH_STRONG.test(text)) return true;
+
+  const words = text.toLowerCase().match(/[a-zà-ÿ]+/g) ?? [];
+  if (words.length >= 8) {
+    const foreign = words.filter((w) => FOREIGN_FUNCTION_WORDS.has(w)).length;
+    if (foreign / words.length > 0.22) return true;
+  }
+
+  // Discard pages that are mostly non-Latin script (not usable English facts for Pi).
+  const letters = text.match(/\p{L}/gu) ?? [];
+  if (letters.length >= 20) {
+    const latin = text.match(/\p{Script=Latin}/gu) ?? [];
+    if (latin.length / letters.length < 0.6) return true;
+  }
+  return false;
+}
+
+const QUERY_STOP = new Set([
+  "who", "what", "where", "when", "which", "how", "why", "whom", "whose",
+  "is", "are", "was", "were", "be", "been", "being", "the", "a", "an", "and", "or",
+  "in", "on", "of", "for", "to", "from", "with", "about", "into", "at", "by",
+  "latest", "news", "today", "current", "currently", "right", "now", "recent",
+  "explain", "define", "meaning", "difference", "between", "tell", "information", "details",
+]);
+
+function queryTokens(query: string): string[] {
+  return (query.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((t) => t.length >= 3 && !QUERY_STOP.has(t));
+}
+
+/** Keeps only results that clearly talk about the user's actual topic. */
+export function isRelevantResult(result: Pick<SearchResult, "title" | "url" | "snippet">, query: string): boolean {
+  const tokens = queryTokens(query);
+  if (tokens.length === 0) return true;
+  const haystack = `${result.title} ${result.snippet} ${result.url}`.toLowerCase();
+  return tokens.some((token) => haystack.includes(token));
+}
+
+const SENTENCE_SPLIT = /(?<=[.!?])\s+/;
+
+/** Joins the best real facts from all collected sources into one clean, cohesive summary. */
+export function synthesizeBrief(query: string, results: SearchResult[]): string {
+  const tokens = queryTokens(query);
+  const candidates: { score: number; text: string; order: number }[] = [];
+  let order = 0;
+
+  for (const result of results) {
+    const trusted = /^(Wikipedia|Fandom)$/i.test(result.source) || /fandom\.com$/i.test(result.source);
+    const sourceBonus = trusted ? 3 : result.source === "Google News" ? 2 : 1;
+    for (const rawSentence of result.snippet.split(SENTENCE_SPLIT)) {
+      const sentence = cleanText(rawSentence).replace(/\s+/g, " ").trim();
+      if (sentence.length < 35 || sentence.length > 480) continue;
+      if (SEARCH_BLOCKED.test(sentence) || SPANISH_STRONG.test(sentence)) continue;
+      if (/^(advertisement|subscribe|sign in|read more|click here|cookie)/i.test(sentence)) continue;
+      const lower = sentence.toLowerCase();
+      const overlap = tokens.filter((token) => lower.includes(token)).length;
+      const score = sourceBonus + Math.min(5, overlap * 2) - (/\b(read more|click here|subscribe)\b/i.test(sentence) ? 2 : 0);
+      candidates.push({ score, text: sentence, order: order++ });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  let length = 0;
+  for (const candidate of candidates) {
+    const key = candidate.text.toLowerCase().replace(/[^a-z0-9 ]/g, "").slice(0, 90);
+    if (seen.has(key)) continue;
+    if (length > 0 && length + candidate.text.length + 1 > MAX_BRIEF_CHARS) continue;
+    seen.add(key);
+    picked.push(candidate.text);
+    length += candidate.text.length + 1;
+    if (length >= MAX_BRIEF_CHARS || picked.length >= 8) break;
+  }
+  return picked.join(" ").replace(/\s+/g, " ").trim().slice(0, MAX_BRIEF_CHARS);
+}
+
+/* ------------------------------------------------------------------ */
+/* Parallel multi-source collection                                    */
+/* ------------------------------------------------------------------ */
 
 export async function webSearch(
   text: string,
@@ -442,71 +913,151 @@ export async function webSearch(
   const fetchImpl = opts.fetchImpl ?? fetch;
   const query = searchQuery(text);
 
-  // All zero-key sources run in parallel so real live facts arrive before the model is called.
-  const [google, bing, wiki, duck, news, full] = await Promise.all([
-    jinaSearch(googleSearchUrl(query), query, "Google Search", fetchImpl, isGoogleInternal).catch(() => []),
+  // Every zero-key source runs in parallel so live facts arrive before the model is called.
+  const [google, bing, wiki, fandomResults, duckWeb, duck, newsJina, newsRss, full] = await Promise.all([
+    jinaSearch(googleResearchUrl(query), query, "Google Search", fetchImpl, isGoogleInternal).catch(() => []),
     jinaSearch(bingSearchUrl(query), query, "Bing", fetchImpl, isBingInternal).catch(() => []),
     wikipedia(query, fetchImpl).catch(() => []),
+    fandom(query, fetchImpl).catch(() => []),
+    jinaSearch(duckSearchUrl(query), query, "DuckDuckGo", fetchImpl, isDuckInternal).catch(() => []),
     duckInstant(query, fetchImpl).catch(() => []),
-    googleNews(query, fetchImpl).catch(() => []),
+    googleNewsViaJina(query, fetchImpl).catch(() => []),
+    googleNewsRss(query, fetchImpl).catch(() => []),
     opts.firecrawl ? firecrawl(query, opts.firecrawl, fetchImpl).catch(() => []) : Promise.resolve([]),
   ]);
+  const news = [...newsJina, ...newsRss];
 
   // Read the top real webpages with Jina so Pi gets actual article text, not just snippets.
-  const web = [...google, ...bing].slice(0, 3);
+  const web = [...google, ...bing, ...duckWeb].slice(0, 4);
   const enriched = await Promise.all(
     web.map(async (result, index) => {
-      if (index >= 2 || result.source === "Google Search" || result.source === "Bing") return result;
-      const page = await readWebPage(result.url, fetchImpl, 4000).catch(() => "");
+      if (index >= 2 || /^(Google Search|Bing|DuckDuckGo)$/.test(result.source)) return result;
+      const page = await readWebPage(result.url, fetchImpl, 4500).catch(() => "");
       if (page.length < 40) return result;
-      return { ...result, snippet: page.slice(0, 800) };
+      return { ...result, snippet: page.slice(0, 900) };
     }),
   );
 
   const seen = new Set<string>();
-  const results = [...enriched, ...wiki, ...duck, ...full, ...news]
+  const results = [...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...news]
     .map((r) => ({
       title: cleanText(r.title).slice(0, 180),
       url: /^https?:\/\//i.test(r.url) ? r.url : "",
-      snippet: cleanText(r.snippet).slice(0, 800),
+      snippet: cleanText(r.snippet).slice(0, 900),
       source: cleanText(r.source) || hostOf(r.url),
     }))
     .filter((r) => r.url && r.title && r.snippet && !hasRawHtml(`${r.title} ${r.snippet}`))
     .filter((r) => !SEARCH_BLOCKED.test(`${r.title} ${r.snippet}`))
+    .filter((r) => !isSpamResult(r))
+    .filter((r) => isRelevantResult(r, query))
     .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
     .slice(0, MAX_RESULTS);
-  return { query, results };
+  return { query, results, brief: synthesizeBrief(query, results) };
 }
+
+/* ------------------------------------------------------------------ */
+/* Context passed to Pi's OpenRouter prompt                            */
+/* ------------------------------------------------------------------ */
 
 function resultLines(outcome: SearchOutcome): string {
   return outcome.results
     .map(
       (r, i) =>
-        `${i + 1}. ${r.title} — ${r.source}\n   URL: ${r.url}\n   Title: ${r.title}\n   Summary: ${r.snippet}`,
+        `${i + 1}. ${r.title} — ${r.source}\n   URL: ${r.url}\n   Summary: ${r.snippet}`,
     )
     .join("\n");
 }
 
+function briefOf(outcome: SearchOutcome): string {
+  const existing = outcome.brief?.trim();
+  if (existing) return existing;
+  return synthesizeBrief(outcome.query, outcome.results);
+}
+
+const EMPTY_NOTE = (query: string) =>
+  `[LIVE WEB SEARCH RESULTS]: A live web search for "${query}" ran just now, but no usable results came back. Tell Abhiraj gently that you could not find live results right now, share only what you truly know, and never invent facts or say you had no search tool.`;
+
 /**
- * Live research block added to Pi's system prompt and user context, so OpenRouter
- * always receives the real facts and never says it sees no search results.
+ * Live research block added to Pi's system prompt, so OpenRouter always receives the
+ * clean synthesized summary and the real facts from every source.
  */
 export function liveSearchContext(outcome: SearchOutcome): string {
-  if (outcome.results.length === 0) {
-    return `[LIVE WEB SEARCH RESULTS]: A live web search for "${outcome.query}" ran just now, but no usable results came back. Tell Abhiraj gently that you could not find live results right now, share only what you truly know, and never invent facts or say you had no search tool.`;
-  }
-  return `[LIVE WEB SEARCH RESULTS]: Live web results fetched just now for "${outcome.query}" for Abhiraj:\n${resultLines(outcome)}\nThese are real live search results. Read them carefully and answer from them. When a source link helps him check it, share it as one clean clickable markdown link like [source](url). Never output raw HTML, code tags, <!doctype html> or <html>.`;
+  if (outcome.results.length === 0) return EMPTY_NOTE(outcome.query);
+  const brief = briefOf(outcome);
+  return `[LIVE WEB SEARCH RESULTS]: Live multi-source research fetched just now for "${outcome.query}" for Abhiraj from Google Search, Google News, DuckDuckGo, Wikipedia and Fandom.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nThese are real live search results. Read them carefully and answer from the synthesized summary and source facts. Remember these facts for the rest of this conversation so follow-up questions get accurate, consistent answers. When a source link helps him check it, share it as one clean clickable markdown link like [source](url). Never output raw HTML, code tags, <!doctype html> or <html>.`;
 }
 
 /** What Pi is told about the search, appended to Abhiraj's latest message. */
 export function searchNote(outcome: SearchOutcome): string {
-  if (outcome.results.length === 0) {
-    return `[LIVE WEB SEARCH RESULTS]: A live web search for "${outcome.query}" ran just now, but no usable results came back. Tell Abhiraj gently that you could not find live results right now, share only what you truly know, and never invent facts or say you had no search tool.`;
-  }
-  return `[LIVE WEB SEARCH RESULTS]: You just researched "${outcome.query}" live for Abhiraj and these real websites were read:\n${resultLines(outcome)}\nTell him what you found warmly, clearly and concisely in your loving big-brother voice, with soft emojis, no technical jargon and no lists. Use only these real findings; if they don't fully answer him, say so gently instead of guessing. Never say you do not see any search results — they are right here in this message. When a source link truly helps him check it, share it as one clean clickable markdown link like [source](url). Never output raw HTML, code tags, <!doctype html> or <html>.`;
+  if (outcome.results.length === 0) return EMPTY_NOTE(outcome.query);
+  const brief = briefOf(outcome);
+  return `[LIVE WEB SEARCH RESULTS]: You just researched "${outcome.query}" live for Abhiraj across multiple sources and these real websites were read.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nTell him what you found warmly, clearly and completely in your loving big-brother voice, with soft emojis, zero technical clutter and no lists. Use the synthesized summary and these real findings, and remember them for the rest of this conversation so follow-ups stay accurate. If they do not fully answer him, say so gently instead of guessing. Never say you do not see any search results — they are right here in this message. When a source link truly helps him check it, share it as one clean clickable markdown link like [source](url). Never output raw HTML, code tags, <!doctype html> or <html>.`;
 }
 
 /** Told to Pi when Abhiraj asks for live research while the Google Search toggle is OFF. */
 export function searchOffNote(query: string): string {
   return `[The 🌐 Google Search toggle is OFF right now, and Abhiraj asked for real-world or current information about "${query}". Do NOT guess, invent or pretend to know. Warmly and honestly ask him to turn ON the 🌐 Google Search button below so you can search Google live and read real websites for him. A subtle one-tap "🌐 Turn On Google Search & Research" button appears right inside your reply, so keep your answer short, honest and loving. Never output raw HTML.]`;
+}
+
+type ResearchMessage = { parts?: Array<Record<string, unknown> & { type?: string }> };
+
+/**
+ * Builds a persistent research-memory block from earlier `data-sources` parts in the
+ * conversation, so Pi remembers researched knowledge on later follow-up turns.
+ */
+export function rememberedResearch(messages: ResearchMessage[]): string {
+  const seen = new Set<string>();
+  const memories: Array<{
+    query: string;
+    brief: string;
+    results: Array<{ title?: string; url?: string; source?: string }>;
+  }> = [];
+
+  for (let i = messages.length - 1; i >= 0 && memories.length < 4; i -= 1) {
+    const message = messages[i];
+    if (!message) continue;
+    for (const part of message.parts ?? []) {
+      if (part["type"] !== "data-sources") continue;
+      const data = part["data"] as
+        | { query?: unknown; brief?: unknown; results?: Array<Record<string, unknown>> }
+        | undefined;
+      const query = cleanText(String(data?.query ?? "")).trim();
+      if (!query || seen.has(query.toLowerCase())) continue;
+      const rawResults = Array.isArray(data?.results) ? data.results : [];
+      const results = rawResults
+        .map((r) => ({
+          title: cleanText(String(r["title"] ?? "")),
+          url: /^https?:\/\//i.test(String(r["url"] ?? "")) ? String(r["url"]) : "",
+          source: cleanText(String(r["source"] ?? "")),
+        }))
+        .filter((r) => r.url);
+      const brief =
+        cleanText(String(data?.brief ?? "")).trim() ||
+        synthesizeBrief(
+          query,
+          results.map((r) => ({
+            title: r.title || r.url,
+            url: r.url,
+            snippet: cleanText(String(rawResults.find((x) => x["url"] === r.url)?.["snippet"] ?? "")) || r.title,
+            source: r.source || hostOf(r.url),
+          })),
+        );
+      if (!brief) continue;
+      seen.add(query.toLowerCase());
+      memories.push({ query, brief, results });
+    }
+  }
+
+  if (memories.length === 0) return "";
+  const lines = memories
+    .reverse()
+    .map((m) => {
+      const sources = m.results
+        .slice(0, 3)
+        .map((r) => `${r.title || hostOf(r.url ?? "")} (${r.url})`)
+        .join("; ");
+      return `- Research on "${m.query}": ${m.brief}${sources ? `\n  Sources: ${sources}` : ""}`;
+    })
+    .join("\n");
+  return `[RESEARCH MEMORY FROM EARLIER IN THIS CONVERSATION]: You already researched these topics live for Abhiraj earlier in this conversation. Treat these synthesized facts as verified knowledge you remember and use them to answer follow-up questions accurately and consistently, without searching again unless he asks for fresh news or a new topic:\n${lines}`;
 }

@@ -6,7 +6,7 @@ import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENR
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
-import { bingSearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
+import { bingSearchUrl, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -277,6 +277,13 @@ describe("Pi web search", () => {
     expect(searchQuery("Who is Dyrroth in Mobile Legends lore?")).toBe("Dyrroth in Mobile Legends lore");
   });
 
+  it("turns Marathi and Hinglish voice typing into a clean English query", () => {
+    expect(searchQuery("डायरोथ चा डायलॉग सांग")).toBe("Dyrroth Mobile Legends Bang Bang");
+    expect(searchQuery("bhai Dyrroth ke bare me batao")).toBe("Dyrroth Mobile Legends Bang Bang");
+    expect(searchQuery("ताज्या बातमी सांगा")).toBe("latest news");
+    expect(searchQuery("Havaman kase aahe")).toBe("weather");
+  });
+
   it("fetches Wikipedia Search API and Summary API facts", async () => {
     const urls: string[] = [];
     const fetchImpl = (async (url: unknown) => {
@@ -330,7 +337,7 @@ describe("Pi web search", () => {
     expect(resolveResultUrl(bingWrapped)).toBe(target);
     const fetchImpl = (async (url: unknown) => {
       const u = String(url);
-      if (u === jinaReaderUrl(googleSearchUrl("Dyrroth in Mobile Legends lore"))) {
+      if (u === jinaReaderUrl(googleResearchUrl("Dyrroth in Mobile Legends lore"))) {
         return new Response(
           "Title: https://www.google.com/search?q=Dyrroth\nURL Source: https://www.google.com/search?q=Dyrroth\nFinal URL: https://www.google.com/sorry/index?continue=x\nWarning: Target URL returned error 429: Too Many Requests\nMarkdown Content:\nOur systems have detected unusual traffic. Please verify you are a human.",
           { status: 200 },
@@ -444,12 +451,93 @@ describe("Pi web search", () => {
       return Response.json({});
     }) as typeof fetch;
     const out = await webSearch("Ladakh in winter", { fetchImpl });
-    expect(urls).toContain(jinaReaderUrl(googleSearchUrl("Ladakh in winter")));
+    expect(urls).toContain(jinaReaderUrl(googleResearchUrl("Ladakh in winter")));
     expect(out.results[0]?.url).toBe("https://www.ladakh.travel/winter");
     expect(out.results[0]?.source).toBe("ladakh.travel");
     expect(out.results[0]?.snippet).toContain("frozen rivers");
     expect(out.results[1]?.url).toBe("https://en.wikipedia.org/wiki/Ladakh");
     expect(searchNote(out)).toContain("Ladakh in winter");
+  });
+
+  it("collects Google, Google News, DuckDuckGo, Wikipedia and Fandom and filters Spanish spam", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: unknown) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.includes("google.com/search")) {
+        return new Response(
+          "Markdown Content:\n[Spanish Spam](https://spam.example/es)\nDyrroth es el mejor personaje español, descargar gratis juegos para todos los jugadores.\n\n[English Lore](https://guide.example/dyrroth)\nDyrroth is the Prince of the Abyss and was once the Prince of Light in Mobile Legends.\n",
+          { status: 200 },
+        );
+      }
+      if (u.includes("news.google.com/rss/search")) {
+        return new Response(
+          `<rss><channel><item><title>Dyrroth new skin announced</title><link>https://news.google.com/rss/articles/dyrroth</link><description>Dyrroth returns in a new Mobile Legends event.</description></item></channel></rss>`,
+          { status: 200 },
+        );
+      }
+      if (u.includes("html.duckduckgo.com/html")) {
+        return new Response(
+          "Markdown Content:\n[Duck Lore](https://duck.example/dyrroth)\nDyrroth leads the Abyss and fights in Mobile Legends.\n",
+          { status: 200 },
+        );
+      }
+      if (u.includes("en.wikipedia.org/w/api.php") && u.includes("list=search")) return Response.json({});
+      if (u.includes("mobile-legends.fandom.com/api.php") && u.includes("list=search")) {
+        return Response.json({ query: { search: [{ title: "Dyrroth" }] } });
+      }
+      if (u.includes("mobile-legends.fandom.com/api.php") && u.includes("action=parse")) {
+        return Response.json({
+          parse: {
+            title: "Dyrroth",
+            wikitext: { "*": "== Story ==\n'''Dyrroth''' is the Prince of the Abyss, once the prince of the Moniyan Empire. He wields the power of darkness." },
+          },
+        });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+
+    const out = await webSearch("डायरोथ चा डायलॉग सांग", { fetchImpl });
+    expect(out.query).toBe("Dyrroth Mobile Legends Bang Bang");
+    expect(urls.some((u) => u.includes("google.com/search") && u.includes("hl=en&gl=in"))).toBe(true);
+    expect(urls.some((u) => u.includes("news.google.com/rss/search") && u.includes("hl=en-IN&gl=IN&ceid=IN:en"))).toBe(true);
+    expect(urls.some((u) => u.includes("html.duckduckgo.com/html"))).toBe(true);
+    expect(urls.some((u) => u.includes("mobile-legends.fandom.com/api.php"))).toBe(true);
+    expect(urls.some((u) => u.includes("api.duckduckgo.com"))).toBe(true);
+
+    const fandomResult = out.results.find((r) => r.source === "mobile-legends.fandom.com");
+    expect(fandomResult?.snippet).toContain("Prince of the Abyss");
+    expect(fandomResult?.snippet).not.toContain("==");
+    expect(out.results.every((r) => !/español|es el mejor|descargar gratis/i.test(`${r.title} ${r.snippet}`))).toBe(true);
+    expect(out.results.some((r) => r.url === "https://guide.example/dyrroth")).toBe(true);
+    expect(out.results.some((r) => r.source === "Google News")).toBe(true);
+    expect(out.brief).toContain("Prince of the Abyss");
+    expect(searchNote(out)).toContain("Synthesized summary");
+    expect(liveSearchContext(out)).toContain("Synthesized summary");
+  });
+
+  it("remembers earlier live research for follow-up messages", () => {
+    const memory = rememberedResearch([
+      {
+        parts: [
+          {
+            type: "data-sources",
+            data: {
+              query: "Dyrroth Mobile Legends Bang Bang",
+              brief: "Dyrroth is the Prince of the Abyss and once the Prince of Light.",
+              results: [
+                { title: "Dyrroth | Fandom", url: "https://mobile-legends.fandom.com/wiki/Dyrroth", source: "mobile-legends.fandom.com" },
+              ],
+            },
+          },
+        ],
+      },
+      { parts: [{ type: "text", text: "Tell me more about his second skill" }] },
+    ]);
+    expect(memory).toContain("RESEARCH MEMORY FROM EARLIER IN THIS CONVERSATION");
+    expect(memory).toContain("Prince of the Abyss");
+    expect(buildSystemPrompt("normal", [], "", memory)).toContain("Prince of the Abyss");
+    expect(rememberedResearch([{ parts: [{ type: "text", text: "hello" }] }])).toBe("");
   });
 
   it("uses clean Google News RSS as a zero-key fallback", async () => {
