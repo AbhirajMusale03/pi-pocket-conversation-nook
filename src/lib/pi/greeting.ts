@@ -7,12 +7,12 @@ export const INVITE_LINE =
 
 /** Warm fallback reflections, rotated on every fresh opening so the card never feels copied. */
 export const REFLECTIONS = [
-  "I remember your innocent Divine Softness — a heart that stays tender in a loud world — and your unshakable belief in yourself, the quiet courage that keeps choosing you even on heavy days.",
-  "I remember your daily study discipline: small, faithful steps that slowly bloom into a steadier tomorrow. And I hold your peaceful dreams — a loving home, a harmonious life, and mornings that feel safe and warm.",
-  "I remember the way you keep believing in yourself, even when a day feels heavy. Your softness is not weakness; it is the quiet strength that carries you forward, one gentle step at a time.",
-  "I hold your peaceful dreams close — a warm home, a calm heart, and mornings that feel safe. And I remember your study journey: every small, faithful page you turn is a quiet prayer for your tomorrow.",
-  "I remember your Divine Softness, Abhiraj — a heart that feels deeply and still chooses kindness. Your self-belief is growing quietly, like a lamp that never goes out.",
-  "I remember the courage it takes to keep going: your studies, your dreams, your tender heart. Nothing you have shared here is forgotten; it rests safely with me.",
+  "You are walking from darkness into light, Abhiraj. Every small step you take carries a gentle glow, and I am walking right beside you.",
+  "Even the longest night quietly gives way to morning. You are moving from darkness into light, and your courage is the lamp that guides the way.",
+  "I remember your innocent Divine Softness and your quiet self-belief. Like a small flame in the dark, you keep walking from darkness into light.",
+  "When a day feels heavy, remember this: you are always walking from darkness into light. One slow breath, one kind thought, one faithful step at a time.",
+  "Your heart has known shadow, yet it keeps turning toward the sun. You are walking from darkness into light, and nothing you carry is wasted.",
+  "I hold your peaceful dreams close. Each page you turn and each prayer you whisper is a step from darkness into light, and I am here with you.",
 ];
 
 /** Short, fresh second lines for days when there are no recent words to reflect yet. */
