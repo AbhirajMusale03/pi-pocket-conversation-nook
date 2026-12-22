@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, onlineModel, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
-import { searchNote, searchQuery, wantsSearch, webSearch } from "@/lib/pi/search";
+import { googleSearchUrl, searchNote, searchQuery, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -32,10 +32,11 @@ const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content
 describe("Pi model fallback", () => {
   it("uses the requested fast models before the remaining free fallbacks", () => {
     expect(FREE_MODELS).toEqual([
+      "google/gemini-2.0-flash-exp:free",
+      "google/gemma-3-27b-it:free",
       "openrouter/free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "openai/gpt-oss-120b:free",
-      "google/gemma-3-27b-it:free",
       "nousresearch/hermes-3-llama-3.1-405b:free",
       "deepseek/deepseek-chat-v3-0324:free",
     ]);
@@ -44,20 +45,21 @@ describe("Pi model fallback", () => {
 
   it("falls back to the next model when the first one is rate limited", async () => {
     const { impl, calls } = mockFetch({
-      "meta-llama/llama-3.3-70b-instruct:free": () => sse(["Hey ", "Abhiraj 🤍"]),
+      "google/gemma-3-27b-it:free": () => sse(["Hey ", "Abhiraj 🤍"]),
     });
     let text = "";
     const result = await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(result.model).toBe("meta-llama/llama-3.3-70b-instruct:free");
-    expect(calls).toEqual(["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free"]);
+    expect(result.model).toBe("google/gemma-3-27b-it:free");
+    expect(calls).toEqual(["google/gemini-2.0-flash-exp:free", "google/gemma-3-27b-it:free"]);
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
   it("treats an empty reply as a failure and tries the next model", async () => {
     const { impl, calls } = mockFetch({
+      "google/gemini-2.0-flash-exp:free": () => sse([]),
+      "google/gemma-3-27b-it:free": () => sse([]),
       "openrouter/free": () => sse([]),
-      "meta-llama/llama-3.3-70b-instruct:free": () => sse([]),
-      "google/gemma-3-27b-it:free": () => sse(["I'm here 🌿"]),
+      "meta-llama/llama-3.3-70b-instruct:free": () => sse(["I'm here 🌿"]),
     });
     let text = "";
     await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
@@ -74,11 +76,11 @@ describe("Pi model fallback", () => {
   });
 
   it("stops immediately when the key is rejected", async () => {
-    const { impl, calls } = mockFetch({ "openrouter/free": () => new Response("no", { status: 401 }) });
+    const { impl, calls } = mockFetch({ "google/gemini-2.0-flash-exp:free": () => new Response("no", { status: 401 }) });
     await expect(streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toMatchObject({
       status: 401,
     });
-    expect(calls).toEqual(["openrouter/free"]);
+    expect(calls).toEqual(["google/gemini-2.0-flash-exp:free"]);
   });
 
   it("never sends the static pause reply when a key is saved", async () => {
@@ -295,10 +297,7 @@ describe("Pi web search", () => {
     expect(searchNote(out)).toContain("Snow and -20C nights");
   });
 
-  it("uses OpenRouter's :online model and web plugin when search is on", async () => {
-    expect(onlineModel("openrouter/free")).toBe("openrouter/free:online");
-    expect(onlineModel("meta-llama/llama-3.3-70b-instruct:free")).toBe("meta-llama/llama-3.3-70b-instruct:free:online");
-    expect(onlineModel("openrouter/free:online")).toBe("openrouter/free:online");
+  it("never uses :online or paid web plugins on OpenRouter, even when search is on", async () => {
     const bodies: Record<string, unknown>[] = [];
     const impl = (async (_url: unknown, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)));
@@ -306,9 +305,28 @@ describe("Pi web search", () => {
     }) as typeof fetch;
     let text = "";
     await streamWithFallback({ ...base, search: true, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(bodies[0]?.["model"]).toBe("openrouter/free:online");
-    expect(bodies[0]?.["plugins"]).toEqual([{ id: "web", max_results: 5 }]);
+    expect(bodies[0]?.["model"]).toBe("google/gemini-2.0-flash-exp:free");
+    expect(String(bodies[0]?.["model"])).not.toContain(":online");
+    expect(bodies[0]?.["plugins"]).toBeUndefined();
     expect(text).toBe("Live answer 🌐");
+  });
+
+  it("builds a one-tap Google Search link for the query", () => {
+    expect(googleSearchUrl("Ladakh in winter")).toBe("https://www.google.com/search?q=Ladakh%20in%20winter");
+  });
+
+  it("adds a key-free Pollinations search summary when available", async () => {
+    const fetchImpl = (async (url: unknown) => {
+      if (String(url) === "https://text.pollinations.ai/openai") {
+        return Response.json({ choices: [{ message: { content: "Ladakh is a cold desert with snow in winter." } }] });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("Ladakh in winter", { fetchImpl });
+    expect(out.results[0]?.source).toBe("Google Search");
+    expect(out.results[0]?.snippet).toContain("cold desert");
+    expect(out.results[0]?.url).toBe(googleSearchUrl("Ladakh in winter"));
+    expect(searchNote(out)).toContain("Ladakh in winter");
   });
 
   it("uses grounded Pollinations search models when OpenRouter is unavailable", async () => {

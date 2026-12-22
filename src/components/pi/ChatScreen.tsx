@@ -369,7 +369,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   tooltip="🌐 Google Search — live web results for this message"
                   className={cn("rounded-full px-3", searchOn ? PILL_ON : PILL_OFF)}
                 >
-                  🌐 Search
+                  🌐 Google Search
                 </PromptInputButton>
                 <VoiceInput
                   disabled={busy}

@@ -81,7 +81,7 @@ export const Route = createFileRoute("/api/chat")({
             const textId = crypto.randomUUID();
             let started = false;
             writer.write({ type: "start" });
-            if (found && found.results.length > 0) {
+            if (found) {
               writer.write({
                 type: "data-sources",
                 data: {

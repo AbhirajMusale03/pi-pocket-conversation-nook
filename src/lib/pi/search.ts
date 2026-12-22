@@ -144,19 +144,68 @@ async function firecrawl(query: string, config: FirecrawlConfig, fetchImpl: type
     }));
 }
 
+const POLLINATIONS_SEARCH_URL = "https://text.pollinations.ai/openai";
+const POLLINATIONS_GROUNDED_MODELS = ["gemini", "searchgpt"] as const;
+
+/** One-tap link so Abhiraj can see live Google results for the query himself. */
+export function googleSearchUrl(query: string): string {
+  return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`;
+}
+
+/** Zero-key search-grounded summary from Pollinations (no API key, no credits). */
+async function pollinationsGrounded(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
+  for (const model of POLLINATIONS_GROUNDED_MODELS) {
+    const data = (await getJson(
+      fetchImpl,
+      POLLINATIONS_SEARCH_URL,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          stream: false,
+          seed: Math.floor(Math.random() * 2_147_483_647),
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are a warm research helper. Use live web search to find current, true facts. Give a short, clear summary in 4 to 6 sentences with concrete details and dates. If you know source links, list up to 3 as plain URLs. If unsure, say so plainly.",
+            },
+            { role: "user", content: query },
+          ],
+        }),
+      },
+      8000,
+    )) as { choices?: { message?: { content?: string } }[] } | null;
+    const summary = data?.choices?.[0]?.message?.content?.trim();
+    if (summary) {
+      return [
+        {
+          title: `Live web summary for "${query}"`,
+          url: googleSearchUrl(query),
+          snippet: summary.replace(/\s+/g, " ").slice(0, 1200),
+          source: "Google Search",
+        },
+      ];
+    }
+  }
+  return [];
+}
+
 export async function webSearch(
   text: string,
   opts: { fetchImpl?: typeof fetch; firecrawl?: FirecrawlConfig | undefined } = {},
 ): Promise<SearchOutcome> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const query = searchQuery(text);
-  const [full, wiki, duck] = await Promise.all([
+  const [grounded, full, wiki, duck] = await Promise.all([
+    pollinationsGrounded(query, fetchImpl).catch(() => []),
     opts.firecrawl ? firecrawl(query, opts.firecrawl, fetchImpl).catch(() => []) : Promise.resolve([]),
     wikipedia(query, fetchImpl).catch(() => []),
     duckInstant(query, fetchImpl).catch(() => []),
   ]);
   const seen = new Set<string>();
-  const results = [...duck.filter((r) => r.source === "DuckDuckGo"), ...full, ...wiki, ...duck]
+  const results = [...grounded, ...duck.filter((r) => r.source === "DuckDuckGo"), ...full, ...wiki, ...duck]
     .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
     .slice(0, MAX_RESULTS);
   return { query, results };

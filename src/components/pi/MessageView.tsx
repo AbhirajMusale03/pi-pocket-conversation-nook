@@ -22,6 +22,7 @@ import {
   MessageResponse,
 } from "@/components/ai-elements/message";
 import { canSpeak, speak } from "@/lib/pi/speech";
+import { googleSearchUrl } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
 function textOf(message: PiUIMessage) {
@@ -153,25 +154,39 @@ export const MessageView = memo(function MessageView({
         <div className="pi-prose pi-voice text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
           <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
         </div>
-        {sources && sources.type === "data-sources" && sources.data.results.length > 0 && (
+        {sources && sources.type === "data-sources" && (
           <div className="mt-3 flex flex-col gap-1.5 border-t border-border/60 pt-2.5">
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Globe className="size-3.5" /> Pi looked this up for you
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {sources.data.results.map((r) => (
-                <a
-                  key={r.url}
-                  href={r.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={r.title}
-                  className="max-w-[14rem] truncate rounded-full bg-accent px-2.5 py-1 text-xs text-accent-foreground hover:bg-accent/70"
-                >
-                  {r.source}
-                </a>
-              ))}
-            </div>
+            {sources.data.results.length > 0 && (
+              <>
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Globe className="size-3.5" /> Pi looked this up for you
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {sources.data.results.map((r) => (
+                    <a
+                      key={r.url}
+                      href={r.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={r.title}
+                      className="max-w-[14rem] truncate rounded-full bg-accent px-2.5 py-1 text-xs text-accent-foreground hover:bg-accent/70"
+                    >
+                      {r.source}
+                    </a>
+                  ))}
+                </div>
+              </>
+            )}
+            {sources.data.query.trim() && (
+              <a
+                href={googleSearchUrl(sources.data.query)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-fit text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                🔍 View on Google Search
+              </a>
+            )}
           </div>
         )}
         {!streaming && (

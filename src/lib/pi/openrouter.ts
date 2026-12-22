@@ -9,20 +9,16 @@ export const POLLINATIONS_MODEL = "openai";
 /** Zero-key Pollinations models that use live web / Google-grounded search. */
 export const POLLINATIONS_SEARCH_MODELS = ["gemini", "searchgpt", POLLINATIONS_MODEL] as const;
 
-/** Adds OpenRouter's live web-search suffix once, e.g. model:online. */
-export function onlineModel(model: string): string {
-  return model.endsWith(":online") ? model : `${model}:online`;
-}
-
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
 
-/** Abhiraj's chosen conversation models, in fallback order. */
+/** Abhiraj's chosen free models, in fallback order. Google Gemini and Gemma think first. */
 export const FREE_MODELS = [
+  "google/gemini-2.0-flash-exp:free",
+  "google/gemma-3-27b-it:free",
   "openrouter/free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "openai/gpt-oss-120b:free",
-  "google/gemma-3-27b-it:free",
   "nousresearch/hermes-3-llama-3.1-405b:free",
   "deepseek/deepseek-chat-v3-0324:free",
 ] as const;
@@ -178,11 +174,11 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         "X-Title": "Pi, Your Personal Ai",
       },
       body: JSON.stringify({
-        // OpenRouter's :online variant fetches live web results with the same key.
-        model: opts.search ? onlineModel(model) : model,
+        // Always use the plain free model. Never add :online or paid plugins,
+        // so a free key never hits paid-credit errors. Search context comes as a note.
+        model,
         stream: true,
         max_tokens: MAX_TOKENS,
-        ...(opts.search ? { plugins: [{ id: "web", max_results: 5 }] } : {}),
         messages: adaptForModel(opts.messages, model),
       }),
     });
