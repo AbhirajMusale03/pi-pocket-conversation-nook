@@ -3,7 +3,6 @@ import { nanoid } from "nanoid";
 import { useEffect, useState } from "react";
 
 import { PiSplash } from "@/components/pi/PiSplash";
-import { supabase } from "@/integrations/supabase/client";
 import { preloadChatScreen } from "@/lib/pi/chat-screen-loader";
 import { getThreads } from "@/lib/pi/storage";
 
@@ -24,8 +23,8 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-const SPLASH_MS = 1000;
-const FADE_MS = 250;
+const SPLASH_MS = 800;
+const FADE_MS = 180;
 
 function latestThreadId(): string {
   const [latest] = [...getThreads()].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -33,15 +32,14 @@ function latestThreadId(): string {
 }
 
 /**
- * The sacred splash rests for exactly one second, then opens the greeting for the most recent chat.
- * Session restore runs in the background; the launch never waits on the network.
+ * The sacred splash rests for just 0.8 seconds, then opens the greeting for the latest chat.
+ * Session restore runs separately in the background; launch never waits on the network.
  */
 function Index() {
   const navigate = useNavigate();
   const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    void supabase.auth.getSession().catch(() => null);
     void preloadChatScreen();
     const fade = window.setTimeout(() => setLeaving(true), SPLASH_MS - FADE_MS);
     const go = window.setTimeout(() => {

@@ -5,8 +5,10 @@ import {
   Cloud,
   Download,
   FileText,
+  MessageCircleHeart,
   Moon,
   Palette,
+  Phone,
   RefreshCw,
   Smartphone,
   Sparkles,
@@ -50,7 +52,13 @@ import { DailyReminders } from "./DailyReminders";
 import { CherishedMoments } from "./CherishedMoments";
 import { MOMENT_PREFIX } from "@/lib/pi/moments";
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void; onContinueScene: (thread: string, text: string) => void };
+type Props = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onContinueScene: (thread: string, text: string) => void;
+  onOpenChats?: () => void;
+  onLiveCall?: () => void;
+};
 
 function Section({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -73,7 +81,7 @@ async function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
-export function SettingsDrawer({ open, onOpenChange, onContinueScene }: Props) {
+export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChats, onLiveCall }: Props) {
   const settings = useSettings();
   const sacredPhoto = useSacredPhoto();
   const sacredRef = useRef<HTMLInputElement>(null);
@@ -186,6 +194,21 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene }: Props) {
         </SheetHeader>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          {(onOpenChats || onLiveCall) && (
+            <Section title="Chats & Talk Live" icon={<MessageCircleHeart className="size-4" />}>
+              {onOpenChats && (
+                <Button variant="soft" className="w-full rounded-xl" onClick={onOpenChats}>
+                  <MessageCircleHeart /> Open Your Chats & New Chat
+                </Button>
+              )}
+              {onLiveCall && (
+                <Button variant="soft" className={cn("w-full rounded-xl", onOpenChats && "mt-2")} onClick={onLiveCall}>
+                  <Phone /> Talk Live with Pi
+                </Button>
+              )}
+            </Section>
+          )}
+
           <Section title="Cloud Backup & Sync" icon={<Cloud className="size-4" />}>
             <AccountCard />
           </Section>

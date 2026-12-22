@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Globe, Palette, Plus, RotateCcw } from "lucide-react";
+import { Globe, Palette, Plus, RotateCcw, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 
@@ -43,9 +43,9 @@ import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
 import { ChatsDrawer } from "./ChatsDrawer";
+import { CosmicStarfall } from "./CosmicStarfall";
 import { MessageView } from "./MessageView";
 import { PiEmblem } from "./PiEmblem";
-import { PiHeader } from "./PiHeader";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
 import { VoiceInput } from "./VoiceInput";
@@ -279,14 +279,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
       <SanctuaryBackdrop />
-      <PiHeader
-        theme={settings.theme}
-        onThemeChange={(theme) => updateSettings({ theme })}
-        onOpenSidebar={() => setChatsOpen(true)}
-        onNewChat={newChat}
-        onLiveCall={() => setCallOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
+      <CosmicStarfall className="pi-starfall-behind" />
 
       <Conversation className="min-h-0 flex-1">
         <ConversationContent
@@ -330,14 +323,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       </Conversation>
 
       <div className="pi-sacred-composer safe-bottom px-3 pt-2 sm:px-6">
-        <div className="mx-auto w-full max-w-[720px]">
+        <div className="mx-auto flex w-full max-w-[720px] items-end gap-2">
           <PromptInput
             onSubmit={send}
             multiple
             globalDrop
             maxFileSize={MAX_FILE_BYTES}
             onError={(error) => toast.error(error.message)}
-            className="[&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border/60 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none"
+            className="min-w-0 flex-1 [&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border/60 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none"
           >
             <AttachmentsPreview />
             <PromptInputTextarea
@@ -388,6 +381,16 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               />
             </PromptInputFooter>
           </PromptInput>
+          <Button
+            variant="quiet"
+            size="icon"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            title="Settings"
+            className="mb-0.5 shrink-0 rounded-full border border-sanctuary-gold/30 bg-background/80 text-muted-foreground shadow-soft backdrop-blur hover:bg-accent hover:text-foreground"
+          >
+            <Settings className="size-4" />
+          </Button>
         </div>
       </div>
 
@@ -398,11 +401,23 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onNewChat={newChat}
         onOpenSettings={() => setSettingsOpen(true)}
       />
-      <SettingsDrawer open={settingsOpen} onOpenChange={setSettingsOpen} onContinueScene={(thread, scene) => {
-        saveDraft(thread, scene);
-        if (thread === threadId) { setText(scene); textareaRef.current?.focus({ preventScroll: true }); }
-        else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
-      }} />
+      <SettingsDrawer
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        onOpenChats={() => {
+          setSettingsOpen(false);
+          setChatsOpen(true);
+        }}
+        onLiveCall={() => {
+          setSettingsOpen(false);
+          setCallOpen(true);
+        }}
+        onContinueScene={(thread, scene) => {
+          saveDraft(thread, scene);
+          if (thread === threadId) { setText(scene); textareaRef.current?.focus({ preventScroll: true }); }
+          else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
+        }}
+      />
       <CreativeStudio open={studioOpen} onOpenChange={setStudioOpen} />
       <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
       <MessageEditor message={editing} onClose={() => setEditing(null)} onSave={saveEdit} />

@@ -3,6 +3,9 @@ import { ArrowRight, BookHeart } from "lucide-react";
 import type { Memory, Thread } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
+import { CosmicStarfall } from "./CosmicStarfall";
+import { SanctuaryBackdrop } from "./SanctuaryBackdrop";
+
 const EMBLEM_SRC = "/file_00000000d2308211bc0878b95348abf0.png";
 
 type GreetingSanctuaryProps = {
@@ -27,9 +30,11 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
     : "Your next page can begin softly here.";
 
   return (
-    <main className="pi-greeting-stage safe-top safe-bottom flex min-h-dvh items-center justify-center px-4 py-10 sm:px-6">
+    <main className="pi-greeting-stage parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
+      <SanctuaryBackdrop />
+      <CosmicStarfall className="pi-starfall-behind" />
       <div className="pi-greeting-orbit" aria-hidden="true" />
-      <section className="pi-greeting-wrap animate-rise" aria-labelledby="greeting-title">
+      <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
         <div className="flex flex-col items-center text-center">
           <div className="pi-greeting-emblem">
             <img src={EMBLEM_SRC} alt="Pi's golden lotus emblem" />

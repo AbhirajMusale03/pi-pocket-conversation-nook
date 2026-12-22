@@ -8,9 +8,6 @@ export function SanctuaryBackdrop() {
     <div className="pi-sanctuary-backdrop" aria-hidden="true">
       <img className="pi-sacred-image" src={photo || BUDDHA_SRC} alt="" />
       <div className="pi-sacred-veil" />
-      <div className="pi-sacred-motes">
-        {Array.from({ length: 28 }, (_, index) => <span key={index} />)}
-      </div>
     </div>
   );
 }
