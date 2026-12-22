@@ -32,12 +32,12 @@ const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content
 describe("Pi model fallback", () => {
   it("uses the requested fast models before the remaining free fallbacks", () => {
     expect(FREE_MODELS).toEqual([
-      "deepseek/deepseek-chat-v3-0324:free",
+      "openrouter/free",
       "meta-llama/llama-3.3-70b-instruct:free",
-      "nousresearch/hermes-3-llama-3.1-405b:free",
       "openai/gpt-oss-120b:free",
       "google/gemma-3-27b-it:free",
-      "openrouter/free",
+      "nousresearch/hermes-3-llama-3.1-405b:free",
+      "deepseek/deepseek-chat-v3-0324:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
   });
@@ -49,7 +49,7 @@ describe("Pi model fallback", () => {
     let text = "";
     const result = await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
     expect(result.model).toBe("meta-llama/llama-3.3-70b-instruct:free");
-    expect(calls).toEqual(["deepseek/deepseek-chat-v3-0324:free", "meta-llama/llama-3.3-70b-instruct:free"]);
+    expect(calls).toEqual(["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free"]);
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
@@ -61,7 +61,7 @@ describe("Pi model fallback", () => {
     });
     let text = "";
     await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(4);
     expect(text).toBe("I'm here 🌿");
   });
 
@@ -74,11 +74,19 @@ describe("Pi model fallback", () => {
   });
 
   it("stops immediately when the key is rejected", async () => {
-    const { impl, calls } = mockFetch({ "deepseek/deepseek-chat-v3-0324:free": () => new Response("no", { status: 401 }) });
+    const { impl, calls } = mockFetch({ "openrouter/free": () => new Response("no", { status: 401 }) });
     await expect(streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toMatchObject({
       status: 401,
     });
-    expect(calls).toEqual(["deepseek/deepseek-chat-v3-0324:free"]);
+    expect(calls).toEqual(["openrouter/free"]);
+  });
+
+  it("never sends the static pause reply when a key is saved", async () => {
+    const impl = (async (url: unknown) =>
+      String(url) === OPENROUTER_URL ? new Response("busy", { status: 429 }) : new Response("down", { status: 503 })) as typeof fetch;
+    let text = "";
+    await expect(streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) })).rejects.toMatchObject({ status: 429 });
+    expect(text).toBe("");
   });
 
   it("uses key-free Pollinations after every OpenRouter model is busy", async () => {

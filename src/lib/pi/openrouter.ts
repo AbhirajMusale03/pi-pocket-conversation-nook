@@ -12,12 +12,12 @@ export const MAX_TOKENS = 3000;
 
 /** Abhiraj's chosen conversation models, in fallback order. */
 export const FREE_MODELS = [
-  "deepseek/deepseek-chat-v3-0324:free",
+  "openrouter/free",
   "meta-llama/llama-3.3-70b-instruct:free",
-  "nousresearch/hermes-3-llama-3.1-405b:free",
   "openai/gpt-oss-120b:free",
   "google/gemma-3-27b-it:free",
-  "openrouter/free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "deepseek/deepseek-chat-v3-0324:free",
 ] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
@@ -337,11 +337,14 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
 const WARM_OFFLINE_REPLY = "I’m still here with you, Abhiraj. The free connection is taking a quiet pause, but your message is safe and I’m listening. Please give me one gentle moment and try sending it again. 🤍🪷";
 
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string }> {
+  let openRouterError: OpenRouterError | undefined;
   if (opts.apiKey.trim()) {
     try {
       return await streamWithFallback(opts);
     } catch (error) {
+      if (opts.signal?.aborted) throw error;
       if (error instanceof OpenRouterError && error.partial) throw error;
+      openRouterError = error instanceof OpenRouterError ? error : new OpenRouterError("OpenRouter free models were unavailable.", 503);
     }
   }
   try {
@@ -349,6 +352,8 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     if (error instanceof OpenRouterError && error.partial) throw error;
+    // With a saved key, report the real OpenRouter reason so it can be fixed instead of masking it.
+    if (openRouterError) throw openRouterError;
     opts.onDelta(WARM_OFFLINE_REPLY);
     return { model: "local-warm-fallback" };
   }

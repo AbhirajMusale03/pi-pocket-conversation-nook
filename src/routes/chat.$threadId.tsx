@@ -1,12 +1,13 @@
 import { ClientOnly, createFileRoute } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import { GreetingSanctuary } from "@/components/pi/GreetingSanctuary";
 import { PiSplash } from "@/components/pi/PiSplash";
+import { preloadChatScreen } from "@/lib/pi/chat-screen-loader";
 import { getMemories, getThreads } from "@/lib/pi/storage";
 
 // The chat reads this phone's saved history, so it renders only in the browser.
-const ChatScreen = lazy(() => import("@/components/pi/ChatScreen"));
+const ChatScreen = lazy(preloadChatScreen);
 
 export const Route = createFileRoute("/chat/$threadId")({
   head: () => ({
@@ -25,6 +26,9 @@ export const Route = createFileRoute("/chat/$threadId")({
 function ChatPage() {
   const { threadId } = Route.useParams();
   const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    void preloadChatScreen();
+  }, []);
   if (!entered) {
     return (
       <ClientOnly fallback={<PiSplash />}>
