@@ -252,7 +252,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
               finally { setSavingPhoto(false); }
             }} />
             <Button variant="soft" className="mb-3 w-full" disabled={savingPhoto} onClick={() => sacredRef.current?.click()}><Upload />{savingPhoto ? 'Saving photo…' : '🪷 Change Sacred Photo'}</Button>
-            {sacredPhoto && <Button variant="quiet" className="mb-3 w-full" onClick={() => saveSacredPhoto('')}>Restore original Buddha photo</Button>}
+            {sacredPhoto && <Button variant="quiet" className="mb-3 w-full" onClick={() => saveSacredPhoto('')}>Restore original cosmic ॐ artwork</Button>}
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Theme">
               {(
                 [

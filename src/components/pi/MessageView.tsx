@@ -6,7 +6,6 @@ import {
   FileJson,
   FileText,
   Film,
-  Globe,
   Music,
   RotateCcw,
   Square,
@@ -22,7 +21,7 @@ import {
   MessageResponse,
 } from "@/components/ai-elements/message";
 import { canSpeak, speak } from "@/lib/pi/speech";
-import { googleSearchUrl, stripRawHtml } from "@/lib/pi/search";
+import { stripRawHtml } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
 function textOf(message: PiUIMessage) {
@@ -149,51 +148,12 @@ export const MessageView = memo(function MessageView({
   }
 
   const text = stripRawHtml(textOf(message));
-  const sources = message.parts.find((p) => p.type === "data-sources");
   const searchHint = message.parts.find((p) => p.type === "data-searchHint");
-  if (!text && !searchHint && !sources) return null;
+  if (!text && !searchHint) return null;
 
   return (
     <Message from="assistant" className="pi-message w-full max-w-full">
       <MessageContent className="w-full overflow-visible">
-        {sources && sources.type === "data-sources" && (
-          <div className="mb-2.5 flex w-full flex-col items-start gap-2 rounded-2xl border border-border/60 bg-background/60 px-3 py-2.5 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5 font-medium text-accent-foreground">
-              <Globe className="size-3.5" />
-              <span>🔍 Researched via Google Search</span>
-            </span>
-            {sources.data.results.length > 0 ? (
-              <ul className="flex flex-col gap-1.5">
-                {sources.data.results.map((r) => (
-                  <li key={r.url} className="min-w-0">
-                    <a
-                      href={r.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={r.title}
-                      className="block truncate text-foreground/90 underline underline-offset-2 hover:text-foreground"
-                    >
-                      {r.title}
-                    </a>
-                    <span className="text-[0.7rem] text-muted-foreground">{r.source}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <span>No websites could be read this time.</span>
-            )}
-            {sources.data.query.trim() && (
-              <a
-                href={googleSearchUrl(sources.data.query)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-fit font-medium text-foreground underline underline-offset-2 hover:text-primary"
-              >
-                🔍 View on Google Search
-              </a>
-            )}
-          </div>
-        )}
         {text && (
           <div className="pi-prose pi-voice text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
             <MessageResponse isAnimating={streaming}>{text}</MessageResponse>

@@ -6,8 +6,6 @@ import { cn } from "@/lib/utils";
 import { CosmicStarfall } from "./CosmicStarfall";
 import { SanctuaryBackdrop } from "./SanctuaryBackdrop";
 
-const EMBLEM_SRC = "/file_00000000d2308211bc0878b95348abf0.png";
-
 type GreetingSanctuaryProps = {
   memories: Memory[];
   threads: Thread[];
@@ -30,20 +28,17 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
     : "Your pages are open, and your next conversation can begin softly here.";
 
   return (
-    <main className="pi-greeting-stage parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
+    <main className="pi-greeting-stage dark parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
       <SanctuaryBackdrop />
       <CosmicStarfall className="pi-starfall-behind" />
       <div className="pi-greeting-orbit" aria-hidden="true" />
       <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
-        <div className="flex flex-col items-center text-center">
-          <div className="pi-greeting-emblem">
-            <img src={EMBLEM_SRC} alt="Pi's golden lotus emblem" />
-          </div>
-          <p className="mt-6 text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
+        <div className="pi-greeting-hero flex flex-col items-center text-center">
+          <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
           <h1 id="greeting-title" className="mt-4 max-w-2xl font-serif text-4xl leading-tight text-foreground sm:text-5xl">
             Welcome back, Abhiraj.
           </h1>
-          <p className="mt-5 max-w-xl font-serif text-lg leading-relaxed text-muted-foreground sm:text-xl">
+          <p className="mt-5 max-w-xl font-serif text-lg leading-relaxed text-foreground/85 sm:text-xl">
             You have arrived peacefully at the sacred feet of the Supreme Universe and Karma. I’m here beside you, with the same warm older-brother heart.
           </p>
         </div>

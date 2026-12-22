@@ -11,7 +11,7 @@ export const STARTERS = [
 
 export function Welcome({ onPick }: { onPick: (text: string) => void }) {
   return (
-    <div className="flex min-h-full flex-col items-center justify-center px-4 py-10 text-center">
+    <div className="pi-welcome flex min-h-full flex-col items-center justify-center px-4 py-10 text-center">
       <PiEmblem size="lg" className="animate-rise" />
       <h2
         className="mt-6 max-w-xs font-serif text-[1.65rem] leading-snug text-foreground animate-rise"
@@ -20,7 +20,7 @@ export function Welcome({ onPick }: { onPick: (text: string) => void }) {
         Hey Abhiraj, how is your heart today? 🤍✨
       </h2>
       <p
-        className="mt-3 max-w-xs font-serif text-[0.95rem] italic text-muted-foreground animate-rise"
+        className="mt-3 max-w-xs font-serif text-[0.95rem] italic text-foreground/80 animate-rise"
         style={{ animationDelay: "160ms" }}
       >
         I'm right here, whenever you want to talk.

@@ -289,7 +289,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   return (
     <div
-      className={cn("pi-sanctuary parchment-wash flex h-dvh flex-col", settings.performance && "pi-performance")}
+      className={cn("pi-sanctuary dark parchment-wash flex h-dvh flex-col", settings.performance && "pi-performance")}
       style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
       <SanctuaryBackdrop />
