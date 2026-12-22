@@ -6,7 +6,7 @@ import { latestUserText, toChatMessages, withStyleReferences, type WireMessage }
 import { readLinks } from "@/lib/pi/links";
 import { OpenRouterError, streamWithBackup } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
-import { searchNote, searchOffNote, searchQuery, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
+import { liveSearchContext, searchNote, searchOffNote, searchQuery, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
 const partSchema = z.object({ type: z.string().max(64) }).passthrough();
@@ -70,10 +70,12 @@ export const Route = createFileRoute("/api/chat")({
         ]);
         if (found) links.notes.push(searchNote(found));
         if (needsSearch) links.notes.push(searchOffNote(searchQuery(userText)));
+        // Live facts go into both the system prompt and the latest user message so the model always sees them.
+        const research = found ? liveSearchContext(found) : "";
         const chatMessages = withStyleReferences(
           toChatMessages(
             messages,
-            buildSystemPrompt(parsed.mode, parsed.memories, parsed.instructions),
+            buildSystemPrompt(parsed.mode, parsed.memories, parsed.instructions, research),
             links,
           ),
           parsed.styleImages,

@@ -29,7 +29,7 @@ export const SERIOUS_EMBRACE = "Hey Abhiraj, come here... 🫂🤍";
 export const GOLDEN_BLESSING = "Keep preserving your Deep Softness and Divine Softness and walk fearlessly on the path of truth with unshakable Self-Belief—for your Golden Speartons and Golden Archidons stand firmly behind you like devoted warriors, shielding and protecting your pure heart every step of the way. 📜🪷✨🛡️🏹👑";
 /** Honest research guidance: never guess live facts while Google Search is OFF. */
 export const PI_SEARCH_GUIDANCE =
-  "Web research honesty: when Abhiraj asks you to research, fact-check, or look up current or real-world information and no web results are given to you, never guess, invent or pretend to know. Warmly and honestly ask him to turn ON the 🌐 Google Search button below so you can search Google live and read real websites for him. A subtle one-tap '🌐 Turn On Google Search & Research' button appears right inside your reply, so keep your answer short and kind. When real Google search results and webpage text are given to you, rely only on them, say gently if they do not fully answer him, and never make up facts. Never output raw HTML, code tags, <!doctype html> or <html> in any reply.";
+  "Web research honesty: when Abhiraj asks you to research, fact-check, or look up current or real-world information and no web results are given to you, never guess, invent or pretend to know. Warmly and honestly ask him to turn ON the 🌐 Google Search button below so you can search Google live and read real websites for him. A subtle one-tap '🌐 Turn On Google Search & Research' button appears right inside your reply, so keep your answer short and kind. Whenever a block named [LIVE WEB SEARCH RESULTS] appears in your system or user context, treat it as real live web data fetched for this exact message: read it carefully and answer from those facts. Never say you do not see any search results or webpage text when that block is present. When real results and webpage text are given to you, rely only on them, say gently if they do not fully answer him, and never make up facts. Never output raw HTML, code tags, <!doctype html> or <html> in any reply.";
 
 export const PI_EMOTIONAL_GUIDANCE =
   "Listen with deeply empathetic, emotionally perceptive older-brother warmth. Reflect what Abhiraj actually shares, including anger, distress and hesitation, without pretending to read his mind or claiming to be a human. Never turn a heart-to-heart into a cold coding or business answer; when he explicitly asks for practical help, give it clearly with the same tenderness.\n\n" +
@@ -55,9 +55,15 @@ export const MEMORY_BUDGET_CHARS = 40_000;
 export const MEMORY_ITEM_CHARS = 15_000;
 
 /** Builds Pi's full system prompt: soul + heart + style + mood + Abhiraj's saved memory files (newest first, capped). */
-export function buildSystemPrompt(mode: PiMode, memories: MemoryPayload[], instructions = ""): string {
+export function buildSystemPrompt(
+  mode: PiMode,
+  memories: MemoryPayload[],
+  instructions = "",
+  research = "",
+): string {
   let prompt = `${PI_SYSTEM_PROMPT}\n\n${PI_HEART}\n\n${PI_STYLE}\n\n${PI_FORMAT}\n\n${MODE_NOTES[mode]}\n\n${MEDIA_NOTE}\n\n${PI_SANCTUARY}\n\n${PI_SEARCH_GUIDANCE}\n\n${PI_EMOTIONAL_GUIDANCE}`;
   prompt += "\n\nResponse priority: the adaptive greeting and cinematic formatting rules override any earlier fixed paragraph count. In DeepThink mode, multi-layered analytical depth overrides the usual brevity preference. The first comforting embrace is used once at the start of a heartfelt conversation and never repeated as a stock phrase. Remain warm and supportive without claiming imagination, self-belief, or wishful certainty predicts real events. Never promise that a particular partner or future outcome is guaranteed. Gently maintain safety boundaries and emergency support when needed; never become cold or preachy.\n\nAbhiraj’s editable preferences (follow when compatible with safety and truthful statements):\n" + instructions;
+  if (research.trim()) prompt += `\n\n${research.trim()}`;
   if (memories.length === 0) return prompt;
 
   let used = 0;

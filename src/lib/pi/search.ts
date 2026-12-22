@@ -1,7 +1,10 @@
 /**
  * Pi's zero-key web research engine. Pure module: pass in fetch.
- * Direct Google Search through Jina's clean Markdown reader, plus clean JSON/XML fallbacks:
- * Google News RSS, Wikipedia Search API and DuckDuckGo Instant Answer API.
+ * Zero-key sources, run in parallel:
+ *  - Wikipedia Search API + Summary REST API (clean JSON, CORS-friendly),
+ *  - DuckDuckGo Instant Answer JSON API (no_html=1, related topics included),
+ *  - Jina Markdown reader over Google Search (plus Bing as a clean fallback),
+ *  - Google News RSS, and optional Firecrawl through the connector gateway.
  * Raw HTML (<!doctype html> or <html) is always discarded and never shown.
  */
 
@@ -9,9 +12,11 @@ export type SearchResult = { title: string; url: string; snippet: string; source
 export type SearchOutcome = { query: string; results: SearchResult[] };
 export type FirecrawlConfig = { apiKey: string; lovableKey?: string | undefined };
 
-const MAX_RESULTS = 5;
+const MAX_RESULTS = 6;
 const UA = "PiPersonalCompanion/1.0 (private companion app)";
 const JINA_READER = "https://r.jina.ai/";
+const WIKI_API = "https://en.wikipedia.org/w/api.php";
+const WIKI_SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary/";
 const READER_HEADERS: Record<string, string> = {
   "User-Agent": UA,
   Accept: "text/markdown, text/plain;q=0.9, */*;q=0.5",
@@ -40,6 +45,9 @@ export function wantsSearch(text: string): boolean {
   return REALTIME.test(text) || FACTUAL.test(text);
 }
 
+const QUESTION_FILLER =
+  /\b(who is|who was|who are|what is|what are|what was|where is|where was|when is|when was|when will|which is|how many|how much|how old|tell me about|explain|define|meaning of|difference between|compare)\b/gi;
+
 const FILLER =
   /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|google|look\s*(it\s*)?up|on (the )?(google|internet|web)|online|internet|tell me|let me know|bhai|bro|yaar|karo|kar|kardo|na|zara|about|for|and|then)\b/gi;
 
@@ -49,6 +57,7 @@ export function searchQuery(text: string): string {
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, " ")
     .replace(/सर्च|गूगल|करो|कर दो|शोधा|खोजो|ढूंढो|ढूँढो/g, " ")
+    .replace(QUESTION_FILLER, " ")
     .replace(FILLER, " ")
     .replace(/[?!.,;:"'()[\]{}]+/g, " ")
     .replace(/\s+/g, " ")
@@ -107,7 +116,7 @@ async function getText(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit = {},
-  ms = 7000,
+  ms = 6000,
 ): Promise<string | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
@@ -127,7 +136,7 @@ async function getText(
   }
 }
 
-async function getJson(fetchImpl: typeof fetch, url: string, init: RequestInit = {}, ms = 6000): Promise<unknown> {
+async function getJson(fetchImpl: typeof fetch, url: string, init: RequestInit = {}, ms = 5500): Promise<unknown> {
   const text = await getText(fetchImpl, url, init, ms);
   if (!text) return null;
   try {
@@ -142,13 +151,18 @@ export function googleSearchUrl(query: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`;
 }
 
+/** Clean Bing search link used as a zero-key fallback when Google blocks the reader. */
+export function bingSearchUrl(query: string): string {
+  return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
+}
+
 /** Jina's zero-key clean Markdown reader for any public URL (Google Search or a shared webpage). */
 export function jinaReaderUrl(target: string): string {
   return `${JINA_READER}${target}`;
 }
 
 /** Reads a webpage as clean Markdown text through Jina. Returns empty on failures or raw HTML. */
-export async function readWebPage(url: string, fetchImpl: typeof fetch = fetch, ms = 7000): Promise<string> {
+export async function readWebPage(url: string, fetchImpl: typeof fetch = fetch, ms = 6000): Promise<string> {
   if (!/^https?:\/\//i.test(url)) return "";
   const markdown = await getText(fetchImpl, jinaReaderUrl(url), { headers: READER_HEADERS }, ms);
   if (!markdown) return "";
@@ -164,50 +178,99 @@ function isGoogleInternal(url: string): boolean {
   }
 }
 
-/** Direct Google Search results and clean webpage text via Jina's reader. Zero API key. */
-async function jinaGoogle(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
+function isBingInternal(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    return host === "bing.com" || host.endsWith(".bing.com") || host === "go.microsoft.com" || host.endsWith("bing.net");
+  } catch {
+    return true;
+  }
+}
+
+/** Bing wraps results in bing.com/ck/a?…&u=a1<base64url>. Decode back to the real source URL. */
+export function resolveResultUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (/(^|\.)bing\.com$/i.test(parsed.hostname) && parsed.pathname.startsWith("/ck/a")) {
+      const raw = parsed.searchParams.get("u") ?? "";
+      if (raw.startsWith("a1")) {
+        const b64 = raw.slice(2).replace(/-/g, "+").replace(/_/g, "/");
+        const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+        const decoded = atob(padded);
+        if (/^https?:\/\//i.test(decoded)) return decoded;
+      }
+    }
+  } catch {
+    /* keep the original URL */
+  }
+  return url;
+}
+
+/** Google/DuckDuckGo "sorry" or captcha pages must never reach Pi as facts. */
+const SEARCH_BLOCKED =
+  /google\.[a-z.]+\/sorry|unusual traffic|not a robot|select all squares|complete the following challenge|enablejs|target url returned error (401|403|429|500|502|503)|before you continue to google|please verify you are a human/i;
+
+const SEARCH_NAV =
+  /^(skip to content|accessibility feedback|images|videos|maps|news|web|all|more|tools|sign in|share|feedback|next|previous|shopping|flights|travel|copilot|ai mode)$/i;
+
+const BREADCRUMB_TITLE = /^(?:[a-z0-9-]+\.)+[a-z]{2,}\s|^https?:\/\/|\s›\s/i;
+
+/**
+ * Reads a search engine results page as clean Markdown through Jina and extracts
+ * real source links with their snippets. Blocked/captcha pages return nothing.
+ */
+async function jinaSearch(
+  engineUrl: string,
+  query: string,
+  engineName: string,
+  fetchImpl: typeof fetch,
+  isInternal: (url: string) => boolean,
+): Promise<SearchResult[]> {
   const markdown = await getText(
     fetchImpl,
-    jinaReaderUrl(googleSearchUrl(query)),
+    jinaReaderUrl(engineUrl),
     { headers: READER_HEADERS },
-    9000,
+    6500,
   );
-  if (!markdown) return [];
+  if (!markdown || SEARCH_BLOCKED.test(markdown)) return [];
+  const body = markdown.replace(/^[\s\S]*?Markdown Content:\s*/i, "");
 
-  const links: { title: string; url: string; snippet: string }[] = [];
+  const links: SearchResult[] = [];
   const seen = new Set<string>();
   const linkRe = /\[([^\]\n]{3,180})\]\((https?:\/\/[^)\s]+)\)/g;
   let match: RegExpExecArray | null;
-  while ((match = linkRe.exec(markdown)) && links.length < 3) {
-    const title = cleanText(match[1] ?? "").slice(0, 160);
-    const url = (match[2] ?? "").replace(/[).,]+$/, "");
-    if (!title || !url || isGoogleInternal(url) || seen.has(url)) continue;
+  while ((match = linkRe.exec(body)) && links.length < 4) {
+    const title = cleanText((match[1] ?? "").replace(/\*\*/g, "")).slice(0, 160);
+    const url = resolveResultUrl((match[2] ?? "").replace(/[).,]+$/, ""));
+    if (!title || !url || isInternal(url) || seen.has(url)) continue;
+    if (SEARCH_NAV.test(title) || BREADCRUMB_TITLE.test(title)) continue;
     seen.add(url);
-    const after = markdown.slice(match.index + match[0].length, match.index + match[0].length + 500);
-    links.push({ title, url, snippet: cleanText(after).slice(0, 500) });
+    const after = body.slice(match.index + match[0].length, match.index + match[0].length + 480);
+    const firstChunk = after.split(/\n(?=\s*(?:\d+\.|#{1,6}\s|\[))/)[0] ?? after;
+    const snippet = cleanText(firstChunk.replace(/\[[^\]]*\]\([^)]*\)/g, " ")).slice(0, 500);
+    links.push({ title, url, snippet: snippet || title, source: hostOf(url) });
   }
+  if (links.length > 0) return links;
 
-  if (links.length === 0) {
-    const overview = cleanText(markdown);
-    if (overview.length < 40) return [];
-    return [
-      {
-        title: `Google Search overview for "${query}"`,
-        url: googleSearchUrl(query),
-        snippet: overview.slice(0, 900),
-        source: "Google Search",
-      },
-    ];
-  }
-
-  // Read the top results with the clean Markdown reader so Pi has real webpage text.
-  return Promise.all(
-    links.map(async (link, index) => {
-      const page = index < 2 ? await readWebPage(link.url, fetchImpl, 6500).catch(() => "") : "";
-      const snippet = cleanText(page || link.snippet || link.title).slice(0, 800);
-      return { title: link.title, url: link.url, snippet, source: hostOf(link.url) };
-    }),
+  // No result links: keep only a clean text overview. Captcha/junk pages already returned above.
+  const overview = cleanText(
+    body
+      .replace(/^Title:.*$/gim, "")
+      .replace(/^URL Source:.*$/gim, "")
+      .replace(/^Final URL:.*$/gim, "")
+      .replace(/^Warning:.*$/gim, "")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/^#{1,6}\s*/gm, ""),
   );
+  if (overview.length < 60 || SEARCH_BLOCKED.test(overview)) return [];
+  return [
+    {
+      title: `${engineName} overview for "${query}"`,
+      url: engineName === "Google Search" ? googleSearchUrl(query) : engineUrl,
+      snippet: overview.slice(0, 900),
+      source: engineName,
+    },
+  ];
 }
 
 function xmlTag(block: string, tag: string): string {
@@ -224,12 +287,12 @@ async function googleNews(query: string, fetchImpl: typeof fetch): Promise<Searc
     fetchImpl,
     `https://news.google.com/rss/search?${params}`,
     { headers: { "User-Agent": UA, Accept: "application/rss+xml, application/xml, text/xml" } },
-    6000,
+    5500,
   );
   if (!xml) return [];
   const items = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) ?? [];
   const out: SearchResult[] = [];
-  for (const item of items.slice(0, 4)) {
+  for (const item of items.slice(0, 3)) {
     const title = cleanText(xmlTag(item, "title")).slice(0, 180);
     let link = xmlTag(item, "link");
     if (!/^https?:\/\//i.test(link)) {
@@ -243,56 +306,103 @@ async function googleNews(query: string, fetchImpl: typeof fetch): Promise<Searc
   return out;
 }
 
+/**
+ * Wikipedia Search API (list=search, format=json, origin=*) + Summary REST API.
+ * Returns real encyclopedic facts with the canonical article link.
+ */
 async function wikipedia(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
   const params = new URLSearchParams({
     action: "query",
+    list: "search",
+    srsearch: query,
+    srlimit: "2",
     format: "json",
-    generator: "search",
-    gsrsearch: query,
-    gsrlimit: "3",
-    prop: "extracts|info",
-    exintro: "1",
-    explaintext: "1",
-    exsentences: "4",
-    inprop: "url",
-    utf8: "1",
     origin: "*",
+    utf8: "1",
   });
-  const data = (await getJson(fetchImpl, `https://en.wikipedia.org/w/api.php?${params}`, {
+  const data = (await getJson(fetchImpl, `${WIKI_API}?${params}`, {
     headers: { "User-Agent": UA, "Api-User-Agent": UA },
-  })) as { query?: { pages?: Record<string, { title?: string; extract?: string; fullurl?: string; index?: number }> } } | null;
-  const pages = Object.values(data?.query?.pages ?? {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-  return pages
-    .filter((p) => p.title && p.extract)
-    .map((p) => ({
-      title: cleanText(p.title ?? ""),
-      url: p.fullurl ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title ?? "")}`,
-      snippet: cleanText(p.extract ?? "").slice(0, 600),
-      source: "Wikipedia",
-    }));
+  })) as { query?: { search?: { title?: string; snippet?: string }[] } } | null;
+  const hits = data?.query?.search ?? [];
+  const out = await Promise.all(
+    hits.slice(0, 2).map(async (hit): Promise<SearchResult | null> => {
+      const title = cleanText(hit.title ?? "");
+      if (!title) return null;
+      const summary = (await getJson(
+        fetchImpl,
+        `${WIKI_SUMMARY}${encodeURIComponent(title.replace(/ /g, "_"))}?redirect=true`,
+        { headers: { "User-Agent": UA, "Api-User-Agent": UA } },
+      ).catch(() => null)) as
+        | { extract?: string; description?: string; content_urls?: { desktop?: { page?: string } } }
+        | null;
+      const extract = cleanText(summary?.extract ?? summary?.description ?? hit.snippet ?? "");
+      if (!extract) return null;
+      return {
+        title,
+        url:
+          summary?.content_urls?.desktop?.page ??
+          `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
+        snippet: extract.slice(0, 650),
+        source: "Wikipedia",
+      };
+    }),
+  );
+  return out.filter((r): r is SearchResult => r !== null);
 }
 
+type DdgTopic = { Text?: string; FirstURL?: string; Topics?: DdgTopic[] };
+
+function ddgTopics(topics: DdgTopic[] | undefined): DdgTopic[] {
+  const flat: DdgTopic[] = [];
+  for (const topic of topics ?? []) {
+    if (topic.Topics?.length) flat.push(...ddgTopics(topic.Topics));
+    else if (topic.Text && topic.FirstURL) flat.push(topic);
+  }
+  return flat;
+}
+
+/** DuckDuckGo Instant Answer JSON API (no_html=1): answer, abstract and related topics. */
 async function duckInstant(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
   const params = new URLSearchParams({ q: query, format: "json", no_html: "1", skip_disambig: "1" });
   const data = (await getJson(fetchImpl, `https://api.duckduckgo.com/?${params}`, {
     headers: { "User-Agent": UA },
-  })) as { Answer?: string; AbstractText?: string; AbstractURL?: string; Heading?: string; AbstractSource?: string } | null;
+  })) as {
+    Answer?: string;
+    AbstractText?: string;
+    AbstractURL?: string;
+    Heading?: string;
+    AbstractSource?: string;
+    RelatedTopics?: DdgTopic[];
+    Results?: DdgTopic[];
+  } | null;
   if (!data) return [];
   const out: SearchResult[] = [];
+  const ddgUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
   if (data.Answer) {
     out.push({
       title: cleanText(data.Heading || query),
-      url: `https://duckduckgo.com/?q=${encodeURIComponent(query)}`,
+      url: ddgUrl,
       snippet: cleanText(String(data.Answer)).slice(0, 400),
       source: "DuckDuckGo",
     });
   }
-  if (data.AbstractText && data.AbstractURL && !/wikipedia\.org/.test(data.AbstractURL)) {
+  if (data.AbstractText && data.AbstractURL) {
     out.push({
       title: cleanText(data.Heading || query),
       url: data.AbstractURL,
       snippet: cleanText(data.AbstractText).slice(0, 600),
-      source: cleanText(data.AbstractSource || hostOf(data.AbstractURL)) || hostOf(data.AbstractURL),
+      source: cleanText(data.AbstractSource || "") || hostOf(data.AbstractURL),
+    });
+  }
+  for (const topic of [...(data.Results ?? []), ...ddgTopics(data.RelatedTopics)].slice(0, 2)) {
+    const text = cleanText(topic.Text ?? "");
+    const url = topic.FirstURL ?? "";
+    if (!text || !/^https?:\/\//i.test(url)) continue;
+    out.push({
+      title: cleanText(topic.Text?.split(" - ")[0] ?? query).slice(0, 160),
+      url,
+      snippet: text.slice(0, 500),
+      source: hostOf(url),
     });
   }
   return out;
@@ -313,7 +423,7 @@ async function firecrawl(query: string, config: FirecrawlConfig, fetchImpl: type
     fetchImpl,
     url,
     { method: "POST", headers, body: JSON.stringify({ query, limit: MAX_RESULTS }) },
-    12000,
+    10000,
   )) as { data?: { web?: { url?: string; title?: string; description?: string }[] } } | null;
   return (data?.data?.web ?? [])
     .filter((r) => r.url && (r.title || r.description))
@@ -331,15 +441,30 @@ export async function webSearch(
 ): Promise<SearchOutcome> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const query = searchQuery(text);
-  const [google, news, full, wiki, duck] = await Promise.all([
-    jinaGoogle(query, fetchImpl).catch(() => []),
-    googleNews(query, fetchImpl).catch(() => []),
-    opts.firecrawl ? firecrawl(query, opts.firecrawl, fetchImpl).catch(() => []) : Promise.resolve([]),
+
+  // All zero-key sources run in parallel so real live facts arrive before the model is called.
+  const [google, bing, wiki, duck, news, full] = await Promise.all([
+    jinaSearch(googleSearchUrl(query), query, "Google Search", fetchImpl, isGoogleInternal).catch(() => []),
+    jinaSearch(bingSearchUrl(query), query, "Bing", fetchImpl, isBingInternal).catch(() => []),
     wikipedia(query, fetchImpl).catch(() => []),
     duckInstant(query, fetchImpl).catch(() => []),
+    googleNews(query, fetchImpl).catch(() => []),
+    opts.firecrawl ? firecrawl(query, opts.firecrawl, fetchImpl).catch(() => []) : Promise.resolve([]),
   ]);
+
+  // Read the top real webpages with Jina so Pi gets actual article text, not just snippets.
+  const web = [...google, ...bing].slice(0, 3);
+  const enriched = await Promise.all(
+    web.map(async (result, index) => {
+      if (index >= 2 || result.source === "Google Search" || result.source === "Bing") return result;
+      const page = await readWebPage(result.url, fetchImpl, 4000).catch(() => "");
+      if (page.length < 40) return result;
+      return { ...result, snippet: page.slice(0, 800) };
+    }),
+  );
+
   const seen = new Set<string>();
-  const results = [...google, ...news, ...full, ...wiki, ...duck]
+  const results = [...enriched, ...wiki, ...duck, ...full, ...news]
     .map((r) => ({
       title: cleanText(r.title).slice(0, 180),
       url: /^https?:\/\//i.test(r.url) ? r.url : "",
@@ -347,18 +472,38 @@ export async function webSearch(
       source: cleanText(r.source) || hostOf(r.url),
     }))
     .filter((r) => r.url && r.title && r.snippet && !hasRawHtml(`${r.title} ${r.snippet}`))
+    .filter((r) => !SEARCH_BLOCKED.test(`${r.title} ${r.snippet}`))
     .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
     .slice(0, MAX_RESULTS);
   return { query, results };
 }
 
+function resultLines(outcome: SearchOutcome): string {
+  return outcome.results
+    .map(
+      (r, i) =>
+        `${i + 1}. ${r.title} — ${r.source}\n   URL: ${r.url}\n   Title: ${r.title}\n   Summary: ${r.snippet}`,
+    )
+    .join("\n");
+}
+
+/**
+ * Live research block added to Pi's system prompt and user context, so OpenRouter
+ * always receives the real facts and never says it sees no search results.
+ */
+export function liveSearchContext(outcome: SearchOutcome): string {
+  if (outcome.results.length === 0) {
+    return `[LIVE WEB SEARCH RESULTS]: A live web search for "${outcome.query}" ran just now, but no usable results came back. Tell Abhiraj gently that you could not find live results right now, share only what you truly know, and never invent facts or say you had no search tool.`;
+  }
+  return `[LIVE WEB SEARCH RESULTS]: Live web results fetched just now for "${outcome.query}" for Abhiraj:\n${resultLines(outcome)}\nThese are real live search results. Read them carefully and answer from them. When a source link helps him check it, share it as one clean clickable markdown link like [source](url). Never output raw HTML, code tags, <!doctype html> or <html>.`;
+}
+
 /** What Pi is told about the search, appended to Abhiraj's latest message. */
 export function searchNote(outcome: SearchOutcome): string {
   if (outcome.results.length === 0) {
-    return `[You searched Google and read real websites for "${outcome.query}" for Abhiraj, but nothing useful came back. Tell him gently, share only what you truly know, and never make up facts.]`;
+    return `[LIVE WEB SEARCH RESULTS]: A live web search for "${outcome.query}" ran just now, but no usable results came back. Tell Abhiraj gently that you could not find live results right now, share only what you truly know, and never invent facts or say you had no search tool.`;
   }
-  const lines = outcome.results.map((r, i) => `${i + 1}. ${r.title} (${r.source}) ${r.url}: ${r.snippet}`);
-  return `[You just researched "${outcome.query}" for Abhiraj via Google Search and read these real websites:\n${lines.join("\n")}\nTell him what you found warmly, clearly and concisely in your loving big-brother voice, with soft emojis, no technical jargon and no lists. Use only these real findings; if they don't fully answer him, say so gently instead of guessing. When a source link truly helps him check it, share it as one clean clickable markdown link like [source](url). Never output raw HTML, code tags, <!doctype html> or <html>.]`;
+  return `[LIVE WEB SEARCH RESULTS]: You just researched "${outcome.query}" live for Abhiraj and these real websites were read:\n${resultLines(outcome)}\nTell him what you found warmly, clearly and concisely in your loving big-brother voice, with soft emojis, no technical jargon and no lists. Use only these real findings; if they don't fully answer him, say so gently instead of guessing. Never say you do not see any search results — they are right here in this message. When a source link truly helps him check it, share it as one clean clickable markdown link like [source](url). Never output raw HTML, code tags, <!doctype html> or <html>.`;
 }
 
 /** Told to Pi when Abhiraj asks for live research while the Google Search toggle is OFF. */

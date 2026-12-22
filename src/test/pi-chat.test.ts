@@ -6,7 +6,7 @@ import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENR
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
-import { googleSearchUrl, jinaReaderUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
+import { bingSearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -274,6 +274,109 @@ describe("Pi web search", () => {
   it("turns a chatty request into a clean query", () => {
     const q = searchQuery("Hey Pi, can you search on google about Ladakh in winter please? ❄️");
     expect(q).toBe("Ladakh in winter");
+    expect(searchQuery("Who is Dyrroth in Mobile Legends lore?")).toBe("Dyrroth in Mobile Legends lore");
+  });
+
+  it("fetches Wikipedia Search API and Summary API facts", async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: unknown) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.includes("list=search")) {
+        expect(u).toContain("origin=*");
+        expect(u).toContain("format=json");
+        return Response.json({ query: { search: [{ title: "Mobile Legends: Bang Bang" }] } });
+      }
+      if (u.includes("/api/rest_v1/page/summary/")) {
+        return Response.json({
+          extract: "Mobile Legends: Bang Bang is a multiplayer online battle arena game.",
+          content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Mobile_Legends:_Bang_Bang" } },
+        });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("Dyrroth in Mobile Legends lore", { fetchImpl });
+    expect(urls.some((u) => u.includes("list=search"))).toBe(true);
+    expect(urls.some((u) => u.includes("/api/rest_v1/page/summary/Mobile_Legends"))).toBe(true);
+    expect(out.results[0]?.source).toBe("Wikipedia");
+    expect(out.results[0]?.snippet).toContain("multiplayer online battle arena");
+    expect(out.results[0]?.url).toBe("https://en.wikipedia.org/wiki/Mobile_Legends:_Bang_Bang");
+  });
+
+  it("reads DuckDuckGo Instant Answer JSON including related topics", async () => {
+    const fetchImpl = (async (url: unknown) => {
+      const u = String(url);
+      if (u.includes("api.duckduckgo.com")) {
+        expect(u).toContain("no_html=1");
+        expect(u).toContain("format=json");
+        return Response.json({
+          Heading: "Ladakh",
+          AbstractText: "Ladakh is a cold desert union territory.",
+          AbstractURL: "https://en.wikipedia.org/wiki/Ladakh",
+          RelatedTopics: [{ Text: "Ladakh travel guide - snowy passes", FirstURL: "https://example.org/ladakh-travel" }],
+        });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("Ladakh", { fetchImpl });
+    expect(out.results.map((r) => r.url)).toContain("https://en.wikipedia.org/wiki/Ladakh");
+    expect(out.results.map((r) => r.url)).toContain("https://example.org/ladakh-travel");
+    expect(out.results.find((r) => r.url === "https://example.org/ladakh-travel")?.snippet).toContain("snowy passes");
+  });
+
+  it("discards Google sorry/captcha pages and falls back to clean Bing-via-Jina results", async () => {
+    const target = "https://mobile-legends.fandom.com/wiki/Dyrroth";
+    const bingWrapped = `https://www.bing.com/ck/a?!&&p=abc&u=a1${btoa(target).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}&ntb=1`;
+    expect(resolveResultUrl(bingWrapped)).toBe(target);
+    const fetchImpl = (async (url: unknown) => {
+      const u = String(url);
+      if (u === jinaReaderUrl(googleSearchUrl("Dyrroth in Mobile Legends lore"))) {
+        return new Response(
+          "Title: https://www.google.com/search?q=Dyrroth\nURL Source: https://www.google.com/search?q=Dyrroth\nFinal URL: https://www.google.com/sorry/index?continue=x\nWarning: Target URL returned error 429: Too Many Requests\nMarkdown Content:\nOur systems have detected unusual traffic. Please verify you are a human.",
+          { status: 200 },
+        );
+      }
+      if (u === jinaReaderUrl(bingSearchUrl("Dyrroth in Mobile Legends lore"))) {
+        return new Response(
+          `Title: Dyrroth lore - Bing\nMarkdown Content:\n1. [fandom.com https://mobile-legends.fandom.com › wiki › Dyrroth](${bingWrapped})\n## [**Dyrroth** | Mobile Legends Wiki](${bingWrapped})\n\nDyrroth, the Prince of the Abyss, was once the Prince of Light.\n`,
+          { status: 200 },
+        );
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("Who is Dyrroth in Mobile Legends lore?", { fetchImpl });
+    expect(out.results[0]?.url).toBe(target);
+    expect(out.results[0]?.source).toBe("mobile-legends.fandom.com");
+    expect(out.results[0]?.snippet).toContain("Prince of the Abyss");
+    expect(out.results.every((r) => !/sorry|unusual traffic/i.test(`${r.title} ${r.snippet}`))).toBe(true);
+  });
+
+  it("injects live search results into both the system prompt and the user message", () => {
+    const outcome = {
+      query: "Dyrroth in Mobile Legends lore",
+      results: [
+        {
+          title: "Dyrroth | Mobile Legends Wiki",
+          url: "https://mobile-legends.fandom.com/wiki/Dyrroth",
+          snippet: "Dyrroth, the Prince of the Abyss, was once the Prince of Light.",
+          source: "mobile-legends.fandom.com",
+        },
+      ],
+    };
+    const note = searchNote(outcome);
+    const system = buildSystemPrompt("normal", [], "", liveSearchContext(outcome));
+    expect(note).toContain("[LIVE WEB SEARCH RESULTS]");
+    expect(note).toContain("https://mobile-legends.fandom.com/wiki/Dyrroth");
+    expect(note).toContain("Prince of the Abyss");
+    expect(system).toContain("[LIVE WEB SEARCH RESULTS]");
+    expect(system).toContain("Prince of the Abyss");
+    const chat = toChatMessages(
+      [{ role: "user", parts: [{ type: "text", text: "Who is Dyrroth in Mobile Legends lore?" }] }],
+      system,
+      { notes: [note], videoUrls: [] },
+    );
+    expect(String(chat[1]?.content)).toContain("[LIVE WEB SEARCH RESULTS]");
+    expect(String(chat[1]?.content)).toContain("Prince of the Abyss");
   });
 
   it("uses full web search through the connection and adds Wikipedia", async () => {
@@ -287,13 +390,19 @@ describe("Pi web search", () => {
         expect(headers.get("Authorization")).toBe("Bearer lovable_test");
         return Response.json({ data: { web: [{ url: "https://www.ladakh.travel/winter", title: "Ladakh in winter", description: "Snow and -20C nights" }] } });
       }
-      if (u.includes("wikipedia.org")) {
-        return Response.json({ query: { pages: { "1": { title: "Ladakh", extract: "Ladakh is a cold desert.", fullurl: "https://en.wikipedia.org/wiki/Ladakh", index: 1 } } } });
+      if (u.includes("list=search")) {
+        return Response.json({ query: { search: [{ title: "Ladakh" }] } });
+      }
+      if (u.includes("/api/rest_v1/page/summary/")) {
+        return Response.json({
+          extract: "Ladakh is a cold desert.",
+          content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Ladakh" } },
+        });
       }
       return Response.json({});
     }) as typeof fetch;
     const out = await webSearch("search Ladakh in winter", { fetchImpl, firecrawl: { apiKey: "lovc_test", lovableKey: "lovable_test" } });
-    expect(out.results.map((r) => r.url)).toEqual(["https://www.ladakh.travel/winter", "https://en.wikipedia.org/wiki/Ladakh"]);
+    expect(out.results.map((r) => r.url)).toEqual(["https://en.wikipedia.org/wiki/Ladakh", "https://www.ladakh.travel/winter"]);
     expect(searchNote(out)).toContain("Snow and -20C nights");
   });
 
@@ -400,10 +509,18 @@ describe("Pi web search", () => {
   });
 
   it("still finds something for free when the full search is unavailable", async () => {
-    const fetchImpl = (async (url: unknown) =>
-      String(url).includes("wikipedia.org")
-        ? Response.json({ query: { pages: { "1": { title: "Ladakh", extract: "Cold desert.", index: 1 } } } })
-        : new Response("down", { status: 503 })) as typeof fetch;
+    const fetchImpl = (async (url: unknown) => {
+      const u = String(url);
+      if (u.includes("list=search")) return Response.json({ query: { search: [{ title: "Ladakh" }] } });
+      if (u.includes("/api/rest_v1/page/summary/")) {
+        return Response.json({
+          extract: "Ladakh is a cold desert.",
+          description: "Cold desert.",
+          content_urls: { desktop: { page: "https://en.wikipedia.org/wiki/Ladakh" } },
+        });
+      }
+      return new Response("down", { status: 503 });
+    }) as typeof fetch;
     const out = await webSearch("google Ladakh", { fetchImpl, firecrawl: { apiKey: "lovc_test", lovableKey: "x" } });
     expect(out.results).toHaveLength(1);
     expect(out.results[0]?.source).toBe("Wikipedia");
