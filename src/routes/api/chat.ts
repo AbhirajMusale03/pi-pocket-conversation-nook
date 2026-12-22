@@ -6,7 +6,7 @@ import { latestUserText, toChatMessages, withStyleReferences, type WireMessage }
 import { readLinks } from "@/lib/pi/links";
 import { OpenRouterError, streamWithBackup } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
-import { searchNote, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
+import { searchNote, searchOffNote, searchQuery, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
 const partSchema = z.object({ type: z.string().max(64) }).passthrough();
@@ -52,7 +52,10 @@ export const Route = createFileRoute("/api/chat")({
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);
-        const doSearch = userText.trim().length > 0 && (parsed.search || wantsSearch(userText));
+        // Research runs only when the 🌐 Google Search toggle is ON. When it is OFF and
+        // Abhiraj asks for live research, Pi stays honest and shows a one-tap hint instead.
+        const doSearch = parsed.search && userText.trim().length > 0;
+        const needsSearch = !doSearch && userText.trim().length > 0 && wantsSearch(userText);
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found] = await Promise.all([
           readLinks(userText),
@@ -66,6 +69,7 @@ export const Route = createFileRoute("/api/chat")({
             : Promise.resolve(null),
         ]);
         if (found) links.notes.push(searchNote(found));
+        if (needsSearch) links.notes.push(searchOffNote(searchQuery(userText)));
         const chatMessages = withStyleReferences(
           toChatMessages(
             messages,
@@ -81,6 +85,12 @@ export const Route = createFileRoute("/api/chat")({
             const textId = crypto.randomUUID();
             let started = false;
             writer.write({ type: "start" });
+            if (needsSearch) {
+              writer.write({
+                type: "data-searchHint",
+                data: { query: searchQuery(userText) },
+              });
+            }
             if (found) {
               writer.write({
                 type: "data-sources",

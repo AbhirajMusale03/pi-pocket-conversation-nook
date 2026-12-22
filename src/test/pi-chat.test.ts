@@ -5,8 +5,8 @@ import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
 import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
-import { buildSystemPrompt, PI_HEART, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
-import { googleSearchUrl, searchNote, searchQuery, wantsSearch, webSearch } from "@/lib/pi/search";
+import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
+import { googleSearchUrl, jinaReaderUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -315,18 +315,70 @@ describe("Pi web search", () => {
     expect(googleSearchUrl("Ladakh in winter")).toBe("https://www.google.com/search?q=Ladakh%20in%20winter");
   });
 
-  it("adds a key-free Pollinations search summary when available", async () => {
+  it("reads direct Google Search results and clean webpage text through the zero-key Jina reader", async () => {
+    const urls: string[] = [];
     const fetchImpl = (async (url: unknown) => {
-      if (String(url) === "https://text.pollinations.ai/openai") {
-        return Response.json({ choices: [{ message: { content: "Ladakh is a cold desert with snow in winter." } }] });
+      const u = String(url);
+      urls.push(u);
+      if (u.startsWith("https://r.jina.ai/")) {
+        if (u.includes("google.com/search")) {
+          return new Response(
+            "[Ladakh Winter Guide](https://www.ladakh.travel/winter)\nSnow and -20C nights in Ladakh.\n\n[Ladakh Wiki](https://en.wikipedia.org/wiki/Ladakh)\nA cold desert.\n",
+            { status: 200 },
+          );
+        }
+        if (u.includes("ladakh.travel")) {
+          return new Response("# Ladakh in winter\n\nLadakh is a cold desert with snow and frozen rivers in winter.", { status: 200 });
+        }
+        return new Response("", { status: 503 });
       }
       return Response.json({});
     }) as typeof fetch;
     const out = await webSearch("Ladakh in winter", { fetchImpl });
-    expect(out.results[0]?.source).toBe("Google Search");
-    expect(out.results[0]?.snippet).toContain("cold desert");
-    expect(out.results[0]?.url).toBe(googleSearchUrl("Ladakh in winter"));
+    expect(urls).toContain(jinaReaderUrl(googleSearchUrl("Ladakh in winter")));
+    expect(out.results[0]?.url).toBe("https://www.ladakh.travel/winter");
+    expect(out.results[0]?.source).toBe("ladakh.travel");
+    expect(out.results[0]?.snippet).toContain("frozen rivers");
+    expect(out.results[1]?.url).toBe("https://en.wikipedia.org/wiki/Ladakh");
     expect(searchNote(out)).toContain("Ladakh in winter");
+  });
+
+  it("uses clean Google News RSS as a zero-key fallback", async () => {
+    const fetchImpl = (async (url: unknown) => {
+      if (String(url).includes("news.google.com/rss/search")) {
+        return new Response(
+          `<rss><channel><item><title>ISRO launches new mission</title><link>https://news.google.com/rss/articles/abc</link><description>&lt;a href="https://example.com"&gt;ISRO&lt;/a&gt; launched today.</description></item></channel></rss>`,
+          { status: 200 },
+        );
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("ISRO news", { fetchImpl });
+    expect(out.results[0]?.source).toBe("Google News");
+    expect(out.results[0]?.title).toBe("ISRO launches new mission");
+    expect(out.results[0]?.snippet).toBe("ISRO launched today.");
+  });
+
+  it("strictly discards raw HTML from search results and chat replies", async () => {
+    expect(stripRawHtml("<!doctype html><html><body>Hello</body></html>")).toBe("");
+    expect(stripRawHtml("Hello Abhiraj 🤍\n\n<!doctype html><html><body>Oops</body></html>")).toBe("Hello Abhiraj 🤍");
+    expect(stripRawHtml("Warm reply from Pi 🌿")).toBe("Warm reply from Pi 🌿");
+    const fetchImpl = (async (url: unknown) => {
+      if (String(url).startsWith("https://r.jina.ai/")) {
+        return new Response("<!doctype html><html><body>Google blocked us</body></html>", { status: 200 });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("Ladakh in winter", { fetchImpl });
+    expect(out.results).toEqual([]);
+  });
+
+  it("asks Abhiraj honestly to turn on Google Search when research is needed with the toggle off", () => {
+    const note = searchOffNote("Ladakh in winter");
+    expect(note).toContain("🌐 Google Search");
+    expect(note).toContain("Never");
+    expect(buildSystemPrompt("normal", [])).toContain(PI_SEARCH_GUIDANCE);
+    expect(PI_SEARCH_GUIDANCE).toContain("🌐 Turn On Google Search & Research");
   });
 
   it("uses grounded Pollinations search models when OpenRouter is unavailable", async () => {

@@ -25,6 +25,8 @@ export type PiDataParts = {
   attachment: AttachmentData;
   /** Web pages Pi looked at for this reply. */
   sources: { query: string; results: SourceLink[] };
+  /** Research request while the 🌐 Google Search toggle is OFF. */
+  searchHint: { query: string };
 };
 
 export type PiUIMessage = UIMessage<never, PiDataParts>;

@@ -26,7 +26,6 @@ import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { latestUserText, trimForRequest } from "@/lib/pi/convert";
 import { memoryContext } from "@/lib/pi/memory-client";
-import { wantsSearch } from "@/lib/pi/search";
 import {
   addMemories,
   getMemories,
@@ -202,6 +201,21 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     void regenerate();
   }, [regenerate]);
 
+  const enableSearchFor = useCallback(
+    (messageId: string) => {
+      setSearchOn(true);
+      searchNext.current = true;
+      if (messages.at(-1)?.id === messageId) {
+        setSearching(true);
+        toast.success("🌐 Google Search is on. Researching for you now…");
+        handleRegenerate();
+      } else {
+        toast.success("🌐 Google Search is on. Ask again and Pi will research it for you.");
+      }
+    },
+    [handleRegenerate, messages],
+  );
+
   const send = async ({ text: raw, files }: PromptInputMessage) => {
     const message = raw.trim();
     if (!message && files.length === 0) return;
@@ -218,7 +232,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return;
       dirty.current = true;
       searchNext.current = searchOn;
-      setSearching(searchOn || wantsSearch(message));
+      setSearching(searchOn);
       setSearchOn(false);
       setText("");
       saveDraft(threadId, "");
@@ -298,6 +312,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 onRegenerate={handleRegenerate}
                 onEdit={setEditing}
                 onBookmark={setBookmark}
+                onEnableSearch={enableSearchFor}
+                searchOn={searchOn}
                 busy={busy}
               />
             ))

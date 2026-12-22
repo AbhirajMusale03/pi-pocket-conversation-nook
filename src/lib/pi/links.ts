@@ -3,6 +3,7 @@
  * so Pi knows what they are. Pure module: pass in fetch; used by the server route.
  */
 import type { LinkContext } from "./convert";
+import { cleanText, readWebPage } from "./search";
 
 const URL_RE = /https?:\/\/[^\s<>"')]+/gi;
 const MAX_LINKS = 3;
@@ -127,15 +128,24 @@ async function describe(url: string, fetchImpl: typeof fetch): Promise<string> {
     }
   }
 
-  const res = await fetchWithTimeout(fetchImpl, url, 6000);
-  if (res?.ok && (res.headers.get("content-type") ?? "").includes("html")) {
-    const meta = readMeta(await readLimited(res));
-    const title = meta["og:title"] ?? meta["twitter:title"] ?? meta["title"];
-    const desc = meta["og:description"] ?? meta["description"] ?? meta["twitter:description"];
-    if (title && !facts.some((f) => f.includes(title))) facts.push(`title "${title}"`);
-    if (desc) facts.push(`description: ${desc.slice(0, 500)}`);
-    const artist = meta["music:musician_description"] ?? meta["music:creator"];
-    if (artist) facts.push(`artist ${artist}`);
+  // Any shared webpage is read as clean Markdown through Jina's zero-key reader.
+  let pageText = "";
+  if (platform.kind === "page") {
+    pageText = await readWebPage(url, fetchImpl, 7000).catch(() => "");
+    if (pageText) facts.push(`page text: ${pageText.slice(0, 900)}`);
+  }
+
+  if (!pageText) {
+    const res = await fetchWithTimeout(fetchImpl, url, 6000);
+    if (res?.ok && (res.headers.get("content-type") ?? "").includes("html")) {
+      const meta = readMeta(await readLimited(res));
+      const title = meta["og:title"] ?? meta["twitter:title"] ?? meta["title"];
+      const desc = meta["og:description"] ?? meta["description"] ?? meta["twitter:description"];
+      if (title && !facts.some((f) => f.includes(title))) facts.push(`title "${cleanText(title)}"`);
+      if (desc) facts.push(`description: ${cleanText(desc).slice(0, 500)}`);
+      const artist = meta["music:musician_description"] ?? meta["music:creator"];
+      if (artist) facts.push(`artist ${cleanText(artist)}`);
+    }
   }
 
   const what = platform.kind === "music" ? "a song/music link" : platform.kind === "video" ? "a video link" : "a link";
