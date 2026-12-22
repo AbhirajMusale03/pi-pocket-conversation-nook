@@ -23,8 +23,8 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-const SPLASH_MS = 800;
-const FADE_MS = 180;
+const SPLASH_MS = 600;
+const FADE_MS = 160;
 
 function latestThreadId(): string {
   const [latest] = [...getThreads()].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -32,7 +32,7 @@ function latestThreadId(): string {
 }
 
 /**
- * The sacred splash rests for just 0.8 seconds, then opens the greeting for the latest chat.
+ * The sacred splash rests for just 0.6 seconds, then opens the greeting for the latest chat.
  * Session restore runs separately in the background; launch never waits on the network.
  */
 function Index() {

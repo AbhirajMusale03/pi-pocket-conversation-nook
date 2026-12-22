@@ -118,6 +118,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         rel: "stylesheet",
         href: appCss,
       },
+      { rel: "preload", href: "/file_00000000d2308211bc0878b95348abf0.png", as: "image" },
+      { rel: "preload", href: "/file_0000000043648211b1edb6aa1523da65.png", as: "image" },
       { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "icon", href: "/icons/pi-icon.svg", type: "image/svg+xml" },
       { rel: "icon", href: "/icons/pi-192.png", type: "image/png", sizes: "192x192" },

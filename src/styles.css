@@ -231,6 +231,7 @@
 
 /* Sacred splash: golden emblem rising on a quiet dark sanctuary */
 .pi-sacred-splash { position: relative; isolation: isolate; overflow: hidden; background: radial-gradient(120% 100% at 50% 0%, #14201B 0%, #0B110E 58%, #070B09 100%); }
+.pi-splash-om { font-family: var(--font-serif); font-size: clamp(1.6rem, 6vw, 2.3rem); line-height: 1; color: color-mix(in oklab, var(--sanctuary-gold) 88%, #fff 12%); text-shadow: 0 0 24px color-mix(in oklab, var(--sanctuary-gold) 55%, transparent); animation: pi-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .pi-splash-emblem { width: clamp(132px, 34vw, 190px); aspect-ratio: 1; border-radius: 9999px; overflow: hidden; box-shadow: 0 0 60px color-mix(in oklab, var(--sanctuary-gold) 38%, transparent), 0 0 140px color-mix(in oklab, var(--sanctuary-gold) 16%, transparent); animation: splash-breathe 3.2s ease-in-out infinite; }
 .pi-splash-emblem img { width: 100%; height: 100%; object-fit: cover; }
 @keyframes splash-breathe { 50% { transform: scale(1.04); } }
@@ -242,7 +243,10 @@
 .pi-greeting-wrap { width: 100%; max-width: 640px; }
 .pi-greeting-emblem { width: 96px; aspect-ratio: 1; border-radius: 9999px; overflow: hidden; box-shadow: 0 0 34px color-mix(in oklab, var(--sanctuary-gold) 34%, transparent); }
 .pi-greeting-emblem img { width: 100%; height: 100%; object-fit: cover; }
-.pi-greeting-card { border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 35%, transparent); background: var(--sanctuary-veil); backdrop-filter: blur(10px); box-shadow: var(--shadow-card-value); padding: 1.6rem; }
+.pi-greeting-card { position: relative; overflow: hidden; border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 35%, transparent); background: var(--sanctuary-veil); backdrop-filter: blur(10px); box-shadow: var(--shadow-card-value), 0 0 46px -18px color-mix(in oklab, var(--sanctuary-gold) 45%, transparent); padding: 1.6rem; }
+.pi-greeting-card > * { position: relative; }
+/* Open-book fold: a soft golden spine down the middle of the card. */
+.pi-open-book::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, transparent 0%, color-mix(in oklab, var(--sanctuary-gold) 8%, transparent) 46%, color-mix(in oklab, var(--sanctuary-gold) 24%, transparent) 50%, color-mix(in oklab, var(--sanctuary-gold) 8%, transparent) 54%, transparent 100%); opacity: 0.7; }
 
 @utility pi-voice {
   font-family: var(--font-serif);

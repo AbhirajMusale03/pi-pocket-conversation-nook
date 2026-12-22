@@ -22,12 +22,12 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
   const vaultMemories = memories.filter((memory) => !memory.name.startsWith("Cherished ·"));
   const recentThreads = threads.slice(0, 2).map((thread) => thread.title).filter(Boolean);
   const remembered = vaultMemories.slice(0, 3).map(memoryLabel);
-  const contextLine = remembered.length
-    ? `I’m holding the quiet details you’ve entrusted to the Memory Vault — ${remembered.join(", ")}${vaultMemories.length > 3 ? " and more" : ""}.`
-    : "This is a gentle new page, and I’m ready to listen to whatever is resting in your heart.";
+  const vaultLine = remembered.length
+    ? `Your Memory Vault is safe with me — ${remembered.join(", ")}${vaultMemories.length > 3 ? " and more" : ""} — every quiet detail you chose to keep.`
+    : "Your Memory Vault rests here, ready to hold the details you choose to keep.";
   const recentLine = recentThreads.length
-    ? `Your recent pages are still nearby${recentThreads[0] ? `, including “${recentThreads[0]}”` : ""}.`
-    : "Your next page can begin softly here.";
+    ? `Your past conversations are still nearby${recentThreads[0] ? `, like “${recentThreads[0]}”` : ""}, waiting exactly where you left them.`
+    : "Your pages are open, and your next conversation can begin softly here.";
 
   return (
     <main className="pi-greeting-stage parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
@@ -49,7 +49,10 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
         </div>
 
         <div
-          className={cn("pi-greeting-card mt-10 cursor-pointer text-left transition-transform duration-300 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold", "group")}
+          className={cn(
+            "pi-greeting-card pi-open-book mt-10 cursor-pointer text-left transition-transform duration-300 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
+            "group",
+          )}
           role="button"
           tabIndex={0}
           onClick={onEnter}
@@ -66,13 +69,21 @@ export function GreetingSanctuary({ memories, threads, onEnter }: GreetingSanctu
               <BookHeart className="size-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="font-serif text-xl leading-snug text-foreground">A little context before we begin</p>
-              <p className="mt-3 font-serif text-base leading-relaxed text-muted-foreground">{contextLine}</p>
+              <p className="font-serif text-xl leading-snug text-foreground">Everything you’ve shared, held gently</p>
+              <p className="mt-3 font-serif text-base leading-relaxed text-muted-foreground">
+                I remember your innocent Divine Softness — a heart that stays tender in a loud world — and your unshakable belief in yourself, the quiet courage that keeps choosing you even on heavy days.
+              </p>
+              <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">
+                I remember your daily study discipline: small, faithful steps that slowly bloom into a steadier tomorrow. And I hold your peaceful dreams — a loving home, a harmonious life, and mornings that feel safe and warm.
+              </p>
+              <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">{vaultLine}</p>
               <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">{recentLine}</p>
             </div>
           </div>
           <div className="mt-8 flex items-center justify-between gap-4 border-t border-sanctuary-gold/25 pt-5">
-            <p className="font-serif text-lg leading-relaxed text-foreground">Whenever you’re ready, you can continue where you left off. <span aria-hidden="true">🪷🧸💖✨</span></p>
+            <p className="font-serif text-lg leading-relaxed text-foreground">
+              Whenever you're ready, tap anywhere on this card to continue where you left off. <span aria-hidden="true">🪷🧸💖✨</span>
+            </p>
             <ArrowRight className="size-5 shrink-0 text-sanctuary-gold transition-transform duration-300 group-hover:translate-x-1" />
           </div>
         </div>
