@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { buildOfflineReply, OpenRouterError, streamWithBackup } from "@/lib/pi/openrouter";
+import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import { liveSearchContext, rememberedResearch, searchNote, searchOffNote, searchQuery, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
@@ -48,7 +48,13 @@ export const Route = createFileRoute("/api/chat")({
           return Response.json({ error: "Invalid chat request." }, { status: 400 });
         }
 
-        const apiKey = process.env["OPENROUTER_API_KEY"]?.trim() || parsed.apiKey?.trim() || "";
+        // Both GEMINI_API_KEY (AQ. or AIza keys) and OPENROUTER_API_KEY are supported.
+        // The same fast 6-second budget applies to Normal and DeepThink modes.
+        const { geminiKey, openRouterKey } = resolveProviderKeys({
+          geminiKey: process.env["GEMINI_API_KEY"],
+          openRouterKey: process.env["OPENROUTER_API_KEY"],
+          clientKey: parsed.apiKey,
+        });
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);
@@ -106,7 +112,8 @@ export const Route = createFileRoute("/api/chat")({
               });
             }
             await streamWithBackup({
-              apiKey,
+              apiKey: openRouterKey,
+              geminiApiKey: geminiKey,
               preferredModel: parsed.model,
               search: doSearch,
               messages: chatMessages,

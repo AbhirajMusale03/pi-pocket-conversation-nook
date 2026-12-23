@@ -6,6 +6,7 @@
 import { searchQuery, synthesizeBrief, type SearchOutcome } from "./search";
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
 export const POLLINATIONS_MODEL = "openai";
 /** Zero-key Pollinations models used as the final live fallback, in order. */
@@ -16,22 +17,21 @@ export const POLLINATIONS_SEARCH_MODELS = ["gemini", "searchgpt", "openai", "mis
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
 
-/** Abhiraj's chosen free models, in fallback order. Google Gemini and Gemma think first. */
+/** Fast active free models on OpenRouter, in fallback order. */
 export const FREE_MODELS = [
-  "google/gemini-2.0-flash-exp:free",
   "google/gemma-3-27b-it:free",
-  "openrouter/free",
   "meta-llama/llama-3.3-70b-instruct:free",
-  "openai/gpt-oss-120b:free",
-  "nousresearch/hermes-3-llama-3.1-405b:free",
-  "deepseek/deepseek-chat-v3-0324:free",
+  "mistralai/mistral-small-3.1-24b-instruct:free",
 ] as const;
+
+/** Fast Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
+export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
 
-/** Newer free models added as extra safety nets (two of the chosen ones were retired by OpenRouter). */
-export const BACKUP_MODELS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3.5-super-vl:free"] as const;
+/** Extra OpenRouter models for normal chat. Kept empty so the three fast free models are the whole chain. */
+export const BACKUP_MODELS: readonly string[] = [];
 
 /** Free models that can hear audio and/or watch video. */
 export const MEDIA_MODELS = [
@@ -42,6 +42,35 @@ export const MEDIA_MODELS = [
 ] as const;
 
 export type Modality = "image" | "audio" | "video";
+
+/** True for Google AI Studio keys, which start with AQ. or AIza. */
+export function isGeminiKey(key: string): boolean {
+  const trimmed = key.trim();
+  return trimmed.startsWith("AQ.") || trimmed.startsWith("AIza");
+}
+
+/** Picks the Gemini and OpenRouter keys from env or client input without mixing them up. */
+export function resolveProviderKeys(input: {
+  geminiKey?: string | undefined;
+  openRouterKey?: string | undefined;
+  clientKey?: string | undefined;
+}): { geminiKey: string; openRouterKey: string } {
+  const geminiRaw = input.geminiKey?.trim() ?? "";
+  const openRouterRaw = input.openRouterKey?.trim() ?? "";
+  const client = input.clientKey?.trim() ?? "";
+  const geminiKey = isGeminiKey(geminiRaw)
+    ? geminiRaw
+    : isGeminiKey(client)
+      ? client
+      : geminiRaw && !geminiRaw.startsWith("sk-")
+        ? geminiRaw
+        : "";
+  const openRouterKey =
+    openRouterRaw ||
+    (geminiRaw.startsWith("sk-or-") ? geminiRaw : "") ||
+    (client && !isGeminiKey(client) ? client : "");
+  return { geminiKey, openRouterKey };
+}
 
 const CAPABILITIES: Record<string, Modality[]> = {
   "openrouter/free": ["image"],
@@ -152,11 +181,22 @@ type StreamOptions = {
   search?: boolean | undefined;
   /** Live facts or a dynamic reflection delivered when every live model is unreachable. */
   offlineReply?: string | undefined;
+  /** Google AI Studio key (starts with AQ. or AIza) for Gemini flash models. */
+  geminiApiKey?: string | undefined;
   /** Deadline only until the first visible token; never interrupts a flowing reply. */
-  firstTokenMs?: number;
+  firstTokenMs?: number | undefined;
+  /** Internal wall-clock deadline shared by every live attempt (ms since epoch). */
+  deadline?: number | undefined;
+  /** Total live time budget before the instant local reply (ms). */
+  totalTimeoutMs?: number | undefined;
 };
 
-export const FIRST_TOKEN_MS = 15_000;
+/** Fast 6-second deadline until the first visible token. */
+export const FIRST_TOKEN_MS = 6_000;
+/** Normal and DeepThink both get one fast 6-second live budget, then an instant local reply. */
+export const RESPONSE_TIMEOUT_MS = 6_000;
+/** When both keys exist, Gemini gets at most half the budget so OpenRouter still gets a turn. */
+const GEMINI_SHARE_MS = 3_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -166,7 +206,12 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
   const abort = () => controller.abort(opts.signal?.reason);
   if (opts.signal?.aborted) throw opts.signal.reason;
   opts.signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(() => controller.abort(), opts.firstTokenMs ?? FIRST_TOKEN_MS);
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener('abort', abort);
+    return { ok: false, status: 504, reason: 'deadline' };
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let gotText = false;
   try {
@@ -251,6 +296,167 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
   }
 }
 
+type GeminiPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
+type GeminiBody = {
+  contents: { role: "user" | "model"; parts: GeminiPart[] }[];
+  systemInstruction?: { parts: { text: string }[] };
+  generationConfig: { maxOutputTokens: number };
+};
+
+/** Converts the chat messages into Gemini's native request shape. */
+export function toGeminiBody(messages: ChatMessage[]): GeminiBody {
+  const systemText: string[] = [];
+  const contents: GeminiBody["contents"] = [];
+  for (const message of messages) {
+    if (message.role === "system") {
+      const text =
+        typeof message.content === "string"
+          ? message.content
+          : message.content
+              .filter((part): part is { type: "text"; text: string } => part.type === "text")
+              .map((part) => part.text)
+              .join("\n");
+      if (text.trim()) systemText.push(text);
+      continue;
+    }
+    const parts: GeminiPart[] = [];
+    if (typeof message.content === "string") {
+      if (message.content.trim()) parts.push({ text: message.content });
+    } else {
+      for (const part of message.content) {
+        if (part.type === "text") {
+          if (part.text.trim()) parts.push({ text: part.text });
+          continue;
+        }
+        if (part.type === "input_audio") {
+          parts.push({ inlineData: { mimeType: `audio/${part.input_audio.format || "wav"}`, data: part.input_audio.data } });
+          continue;
+        }
+        const url = part.type === "image_url" ? part.image_url.url : part.video_url.url;
+        const match = /^data:([^;]+);base64,(.*)$/.exec(url);
+        if (match) parts.push({ inlineData: { mimeType: match[1] ?? "application/octet-stream", data: match[2] ?? "" } });
+      }
+    }
+    if (parts.length) contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
+  }
+  const body: GeminiBody = { contents, generationConfig: { maxOutputTokens: MAX_TOKENS } };
+  if (systemText.length) body.systemInstruction = { parts: [{ text: systemText.join("\n\n") }] };
+  return body;
+}
+
+export function geminiUrl(model: string): string {
+  return `${GEMINI_API_BASE}/${model}:streamGenerateContent?alt=sse`;
+}
+
+type GeminiChunk = {
+  error?: { message?: string; code?: number };
+  candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+  promptFeedback?: { blockReason?: string };
+};
+
+async function tryGemini(model: string, key: string, opts: StreamOptions): Promise<Attempt> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    return { ok: false, status: 504, reason: "deadline" };
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let gotText = false;
+  try {
+    const res = await fetchImpl(geminiUrl(model), {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": key,
+      },
+      body: JSON.stringify(toGeminiBody(opts.messages)),
+    });
+    if (!res.ok || !res.body) {
+      const body = await res.text().catch(() => "");
+      return { ok: false, status: res.status, reason: body.slice(0, 300) };
+    }
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const cancelReader = () => { void reader?.cancel().catch(() => {}); };
+    controller.signal.addEventListener("abort", cancelReader, { once: true });
+    while (true) {
+      const { done, value } = await reader.read();
+      if (controller.signal.aborted) throw new Error("Request stopped");
+      buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        let chunk: GeminiChunk;
+        try {
+          chunk = JSON.parse(data) as GeminiChunk;
+        } catch {
+          continue;
+        }
+        if (chunk.error) {
+          if (gotText) throw new OpenRouterError("Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.", chunk.error.code ?? 502, true);
+          await reader.cancel().catch(() => {});
+          return { ok: false, status: chunk.error.code ?? 502, reason: chunk.error.message ?? "stream error" };
+        }
+        const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+        const delta = parts
+          .filter((part) => !part.thought && typeof part.text === "string")
+          .map((part) => part.text ?? "")
+          .join("");
+        if (delta) {
+          clearTimeout(timer);
+          gotText = true;
+          opts.onDelta(delta);
+        }
+      }
+      if (done) break;
+    }
+    if (!gotText) return { ok: false, status: 204, reason: chunkReason(buffer) };
+    return { ok: true, model };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
+    return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? "first-token deadline" : "network" };
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+    await reader?.cancel().catch(() => {});
+  }
+}
+
+function chunkReason(buffer: string): string {
+  return buffer.trim().slice(0, 100) || "empty reply";
+}
+
+/** Tries the fast Gemini flash models in order, stopping early on a rejected key. */
+async function streamGemini(opts: StreamOptions, geminiKey: string): Promise<{ model: string }> {
+  let last: Attempt | undefined;
+  for (const model of GEMINI_MODELS) {
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
+    const attempt = await tryGemini(model, geminiKey, opts);
+    if (attempt.ok) return { model: attempt.model };
+    last = attempt;
+    console.warn(`[pi] gemini ${model} failed (${attempt.status}): ${attempt.reason}`);
+    if (attempt.status === 401 || attempt.status === 403) break;
+  }
+  const status = last && !last.ok ? last.status : 503;
+  throw new OpenRouterError("Gemini was unavailable.", status);
+}
+
 /**
  * Streams a reply, trying each free model in turn until one answers.
  * One bounded second pass runs when every model was busy (429/5xx/empty).
@@ -261,6 +467,12 @@ async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<
   const abort = () => controller.abort(opts.signal?.reason);
   if (opts.signal?.aborted) throw opts.signal.reason;
   opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("Free backup timed out.", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let gotText = false;
   try {
@@ -296,6 +508,7 @@ async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<
           const chunk = JSON.parse(data) as { choices?: { delta?: { content?: string | null } }[] };
           const delta = chunk.choices?.[0]?.delta?.content;
           if (delta) {
+            clearTimeout(timer);
             gotText = true;
             opts.onDelta(delta);
           }
@@ -307,7 +520,12 @@ async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<
     }
     if (!gotText) throw new OpenRouterError("Free backup returned an empty reply.", 204);
     return { model };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (gotText) throw new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
+    throw error instanceof OpenRouterError ? error : new OpenRouterError(controller.signal.aborted ? "Free backup timed out." : "Free backup was unavailable.", controller.signal.aborted ? 504 : 503);
   } finally {
+    clearTimeout(timer);
     opts.signal?.removeEventListener("abort", abort);
     await reader?.cancel().catch(() => {});
   }
@@ -318,10 +536,12 @@ async function streamPollinations(opts: StreamOptions): Promise<{ model: string 
   const models: readonly string[] = opts.search ? POLLINATIONS_SEARCH_MODELS : POLLINATIONS_FALLBACK_MODELS;
   let last: OpenRouterError | undefined;
   for (const model of models) {
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
     try {
       return await pollinationsAttempt(model, opts);
     } catch (error) {
       if (opts.signal?.aborted) throw error;
+      if (error instanceof OpenRouterError && error.partial) throw error;
       last = error instanceof OpenRouterError ? error : new OpenRouterError("Free backup was unavailable.", 503);
       console.warn(`[pi] pollinations ${model} failed (${last.status})`);
     }
@@ -341,10 +561,22 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
     if (pass === 1) {
       const retryable = last && !last.ok && (last.status === 429 || last.status >= 500 || last.status === 0 || last.status === 204);
       if (!retryable) break;
-      await new Promise((resolve) => setTimeout(resolve, opts.retryDelayMs ?? 1500));
+      const wait = opts.retryDelayMs ?? 1500;
+      if (opts.deadline !== undefined && opts.deadline - Date.now() <= wait + 250) break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
     }
-    for (const model of models) {
-      const attempt = await tryModel(model, opts);
+    for (let index = 0; index < models.length; index += 1) {
+      const model = models[index] as string;
+      let attemptOpts = opts;
+      if (opts.deadline !== undefined) {
+        const remaining = opts.deadline - Date.now();
+        if (remaining <= 250) break;
+        // Share the fast budget across the remaining models so one slow model cannot eat it all.
+        const left = Math.max(1, models.length - index);
+        const slice = pass === 0 ? Math.max(700, Math.floor(remaining / left)) : remaining;
+        attemptOpts = { ...opts, firstTokenMs: Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining, slice)) };
+      }
+      const attempt = await tryModel(model, attemptOpts);
       if (attempt.ok) return { model: attempt.model };
       last = attempt;
       console.warn(`[pi] ${model} failed (${attempt.status}): ${attempt.reason}`);
@@ -516,24 +748,44 @@ export function buildOfflineReply(userText: string, search?: SearchOutcome | nul
 }
 
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
-  if (opts.apiKey.trim()) {
+  const start = Date.now();
+  const deadline = start + Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
+  const liveOpts: StreamOptions = { ...opts, deadline };
+  const openRouterKey = opts.apiKey.trim();
+  const geminiKey = opts.geminiApiKey?.trim() ?? "";
+
+  if (geminiKey) {
+    // With both keys, share the fast 6-second budget so OpenRouter still gets a turn.
+    const geminiDeadline = openRouterKey ? Math.min(deadline, start + Math.max(500, Math.floor((deadline - start) / 2))) : deadline;
     try {
-      return await streamWithFallback(opts);
+      return await streamGemini({ ...liveOpts, deadline: Math.min(geminiDeadline, start + GEMINI_SHARE_MS) }, geminiKey);
     } catch (error) {
       if (opts.signal?.aborted) throw error;
       if (error instanceof OpenRouterError && error.partial) throw error;
-      // Any OpenRouter limit or error falls back silently to the zero-key live AI.
+      console.warn(`[pi] Gemini fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+  if (openRouterKey && Date.now() < deadline) {
+    try {
+      return await streamWithFallback(liveOpts);
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      if (error instanceof OpenRouterError && error.partial) throw error;
+      // Any OpenRouter limit or error falls back silently to the next live AI.
       console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  try {
-    return await streamPollinations(opts);
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    if (error instanceof OpenRouterError && error.partial) throw error;
-    // Every live endpoint failed or timed out: deliver real fetched facts or a dynamic reflection.
-    const reply = opts.offlineReply?.trim() || buildOfflineReply(latestUserMessage(opts.messages));
-    opts.onDelta(reply);
-    return { model: "local-warm-fallback" };
+  if (Date.now() < deadline - 100) {
+    try {
+      return await streamPollinations(liveOpts);
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      if (error instanceof OpenRouterError && error.partial) throw error;
+      console.warn(`[pi] Pollinations fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
   }
+  // Every live endpoint failed or timed out: deliver real fetched facts or a dynamic reflection.
+  const reply = opts.offlineReply?.trim() || buildOfflineReply(latestUserMessage(opts.messages));
+  opts.onDelta(reply);
+  return { model: "local-warm-fallback" };
 }

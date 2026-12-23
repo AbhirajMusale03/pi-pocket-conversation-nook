@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, buildOfflineReply, canHandle, FREE_MODELS, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, buildOfflineReply, canHandle, FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, GEMINI_MODELS, geminiUrl, isGeminiKey, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, resolveProviderKeys, RESPONSE_TIMEOUT_MS, streamWithBackup, streamWithFallback, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
@@ -30,40 +30,35 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses the requested fast models before the remaining free fallbacks", () => {
+  it("uses the three fast active free models in fallback order", () => {
     expect(FREE_MODELS).toEqual([
-      "google/gemini-2.0-flash-exp:free",
       "google/gemma-3-27b-it:free",
-      "openrouter/free",
       "meta-llama/llama-3.3-70b-instruct:free",
-      "openai/gpt-oss-120b:free",
-      "nousresearch/hermes-3-llama-3.1-405b:free",
-      "deepseek/deepseek-chat-v3-0324:free",
+      "mistralai/mistral-small-3.1-24b-instruct:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
   });
 
   it("falls back to the next model when the first one is rate limited", async () => {
     const { impl, calls } = mockFetch({
-      "google/gemma-3-27b-it:free": () => sse(["Hey ", "Abhiraj 🤍"]),
+      [FREE_MODELS[1]]: () => sse(["Hey ", "Abhiraj 🤍"]),
     });
     let text = "";
     const result = await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(result.model).toBe("google/gemma-3-27b-it:free");
-    expect(calls).toEqual(["google/gemini-2.0-flash-exp:free", "google/gemma-3-27b-it:free"]);
+    expect(result.model).toBe(FREE_MODELS[1]);
+    expect(calls).toEqual([FREE_MODELS[0], FREE_MODELS[1]]);
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
   it("treats an empty reply as a failure and tries the next model", async () => {
     const { impl, calls } = mockFetch({
-      "google/gemini-2.0-flash-exp:free": () => sse([]),
-      "google/gemma-3-27b-it:free": () => sse([]),
-      "openrouter/free": () => sse([]),
-      "meta-llama/llama-3.3-70b-instruct:free": () => sse(["I'm here 🌿"]),
+      [FREE_MODELS[0]]: () => sse([]),
+      [FREE_MODELS[1]]: () => sse([]),
+      [FREE_MODELS[2]]: () => sse(["I'm here 🌿"]),
     });
     let text = "";
     await streamWithFallback({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(3);
     expect(text).toBe("I'm here 🌿");
   });
 
@@ -75,12 +70,12 @@ describe("Pi model fallback", () => {
     expect(calls).toHaveLength(modelOrder(false).length * 2);
   });
 
-  it("stops immediately when the key is rejected", async () => {
-    const { impl, calls } = mockFetch({ "google/gemini-2.0-flash-exp:free": () => new Response("no", { status: 401 }) });
+  it("stops immediately when the OpenRouter key is rejected", async () => {
+    const { impl, calls } = mockFetch({ [FREE_MODELS[0]]: () => new Response("no", { status: 401 }) });
     await expect(streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toMatchObject({
       status: 401,
     });
-    expect(calls).toEqual(["google/gemini-2.0-flash-exp:free"]);
+    expect(calls).toEqual([FREE_MODELS[0]]);
   });
 
   it("rotates past a 402 daily free limit and reflects on the message when all backups fail", async () => {
@@ -231,6 +226,97 @@ describe("Pi model fallback", () => {
     );
     expect(typeof adapted[0]?.content).toBe("string");
     expect(String(adapted[0]?.content)).toContain("can't listen");
+  });
+
+  it("accepts AQ. and AIza Gemini keys and resolves both providers", () => {
+    expect(isGeminiKey("AQ.test-key")).toBe(true);
+    expect(isGeminiKey("AIzaSyExampleKey")).toBe(true);
+    expect(isGeminiKey("sk-or-v1-test")).toBe(false);
+    expect(
+      resolveProviderKeys({ geminiKey: "AQ.test", openRouterKey: "sk-or-v1-test" }),
+    ).toEqual({ geminiKey: "AQ.test", openRouterKey: "sk-or-v1-test" });
+    expect(resolveProviderKeys({ geminiKey: "AIzaSyExampleKey" })).toEqual({
+      geminiKey: "AIzaSyExampleKey",
+      openRouterKey: "",
+    });
+    expect(resolveProviderKeys({ clientKey: "AIzaSyClientKey" })).toEqual({
+      geminiKey: "AIzaSyClientKey",
+      openRouterKey: "",
+    });
+  });
+
+  it("uses a fast 6-second timeout for Normal and DeepThink replies", () => {
+    expect(FIRST_TOKEN_MS).toBe(6000);
+    expect(RESPONSE_TIMEOUT_MS).toBe(6000);
+  });
+
+  it("streams Gemini replies with x-goog-api-key and the googleapis endpoint", async () => {
+    const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      calls.push({
+        url: String(url),
+        key: new Headers(init?.headers).get("x-goog-api-key"),
+        body: JSON.parse(String(init?.body)) as ReturnType<typeof toGeminiBody>,
+      });
+      const body =
+        `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Hey " }] } }] })}\n\n` +
+        `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Abhiraj 🤍" }] } }] })}\n\n`;
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({
+      ...base,
+      apiKey: "",
+      geminiApiKey: "AIzaTestKey123",
+      messages: [
+        { role: "system", content: "You are Pi." },
+        { role: "user", content: "hi" },
+      ],
+      fetchImpl: impl,
+      onDelta: (d) => (text += d),
+    });
+    expect(result.model).toBe(GEMINI_MODELS[0]);
+    expect(calls[0]?.url).toBe(geminiUrl(GEMINI_MODELS[0]));
+    expect(calls[0]?.url.startsWith(GEMINI_API_BASE)).toBe(true);
+    expect(calls[0]?.key).toBe("AIzaTestKey123");
+    expect(calls[0]?.body.systemInstruction?.parts[0]?.text).toBeTruthy();
+    expect(calls[0]?.body.generationConfig.maxOutputTokens).toBe(3000);
+    expect(text).toBe("Hey Abhiraj 🤍");
+  });
+
+  it("falls back from Gemini to OpenRouter when Gemini fails", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: unknown) => {
+      urls.push(String(url));
+      if (String(url).startsWith(GEMINI_API_BASE)) return new Response("busy", { status: 503 });
+      return sse(["OpenRouter warm 🤍"]);
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({
+      ...base,
+      geminiApiKey: "AQ.testKey",
+      fetchImpl: impl,
+      onDelta: (d) => (text += d),
+    });
+    expect(result.model).toBe(FREE_MODELS[0]);
+    expect(text).toBe("OpenRouter warm 🤍");
+    expect(urls.some((url) => url.startsWith(GEMINI_API_BASE))).toBe(true);
+    expect(urls.at(-1)).toBe(OPENROUTER_URL);
+  });
+
+  it("maps chat messages and images into Gemini's request shape", () => {
+    const body = toGeminiBody([
+      { role: "system", content: "Be kind." },
+      { role: "user", content: [{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } }] },
+      { role: "assistant", content: "A photo." },
+    ]);
+    expect(body.systemInstruction?.parts[0]?.text).toBe("Be kind.");
+    expect(body.contents[0]?.role).toBe("user");
+    expect(body.contents[0]?.parts).toEqual([
+      { text: "What is this?" },
+      { inlineData: { mimeType: "image/png", data: "AAA" } },
+    ]);
+    expect(body.contents[1]?.role).toBe("model");
   });
 });
 
@@ -484,7 +570,7 @@ describe("Pi web search", () => {
     }) as typeof fetch;
     let text = "";
     await streamWithFallback({ ...base, search: true, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(bodies[0]?.["model"]).toBe("google/gemini-2.0-flash-exp:free");
+    expect(bodies[0]?.["model"]).toBe(FREE_MODELS[0]);
     expect(String(bodies[0]?.["model"])).not.toContain(":online");
     expect(bodies[0]?.["plugins"]).toBeUndefined();
     expect(text).toBe("Live answer 🌐");
