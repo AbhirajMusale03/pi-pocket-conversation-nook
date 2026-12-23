@@ -83,12 +83,39 @@ describe("Pi model fallback", () => {
     expect(calls).toEqual(["google/gemini-2.0-flash-exp:free"]);
   });
 
-  it("never sends the static pause reply when a key is saved", async () => {
-    const impl = (async (url: unknown) =>
-      String(url) === OPENROUTER_URL ? new Response("busy", { status: 429 }) : new Response("down", { status: 503 })) as typeof fetch;
+  it("rotates past a 402 daily free limit and answers warmly when all backups fail", async () => {
+    const calls: string[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      if (String(url) === OPENROUTER_URL) {
+        calls.push(JSON.parse(String(init?.body)).model as string);
+        return new Response("limit", { status: 402 });
+      }
+      return new Response("down", { status: 503 });
+    }) as typeof fetch;
     let text = "";
-    await expect(streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) })).rejects.toMatchObject({ status: 429 });
-    expect(text).toBe("");
+    const result = await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(calls).toEqual(modelOrder(false));
+    expect(result).toEqual({ model: "local-warm-fallback" });
+    expect(text).toContain("I’m still here with you");
+    expect(text).not.toContain("All free models are busy");
+  });
+
+  it("falls back to Pollinations mistral after openai is unavailable", async () => {
+    const models: string[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      if (String(url) === POLLINATIONS_URL) {
+        const body = JSON.parse(String(init?.body));
+        models.push(body.model as string);
+        if (body.model === POLLINATIONS_MODEL) return new Response("busy", { status: 429 });
+        return sse(["Mistral warmth 🤍"]);
+      }
+      return new Response("busy", { status: 429 });
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({ ...base, apiKey: "", fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(models).toEqual(["openai", "mistral"]);
+    expect(result).toEqual({ model: "mistral" });
+    expect(text).toBe("Mistral warmth 🤍");
   });
 
   it("uses key-free Pollinations after every OpenRouter model is busy", async () => {
@@ -275,6 +302,8 @@ describe("Pi web search", () => {
     const q = searchQuery("Hey Pi, can you search on google about Ladakh in winter please? ❄️");
     expect(q).toBe("Ladakh in winter");
     expect(searchQuery("Who is Dyrroth in Mobile Legends lore?")).toBe("Dyrroth in Mobile Legends lore");
+    expect(searchQuery("Please research of this again about buer the demon")).toBe("Buer demon Ars Goetia");
+    expect(searchQuery("Hey Pi, please tell me the full history of the ancient city of Rome in Italy").split(" ").length).toBeLessThanOrEqual(5);
   });
 
   it("turns Marathi and Hinglish voice typing into a clean English query", () => {

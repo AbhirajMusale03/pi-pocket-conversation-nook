@@ -6,8 +6,10 @@
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
 export const POLLINATIONS_MODEL = "openai";
+/** Zero-key Pollinations models used as the final live fallback, in order. */
+export const POLLINATIONS_FALLBACK_MODELS = ["openai", "mistral"] as const;
 /** Zero-key Pollinations models that use live web / Google-grounded search. */
-export const POLLINATIONS_SEARCH_MODELS = ["gemini", "searchgpt", POLLINATIONS_MODEL] as const;
+export const POLLINATIONS_SEARCH_MODELS = ["gemini", "searchgpt", "openai", "mistral"] as const;
 
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
@@ -309,7 +311,7 @@ async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<
 
 /** Key-free fallback: tries grounded search models when search is on, then the warm default. Never replays a partial reply. */
 async function streamPollinations(opts: StreamOptions): Promise<{ model: string }> {
-  const models: readonly string[] = opts.search ? POLLINATIONS_SEARCH_MODELS : [POLLINATIONS_MODEL];
+  const models: readonly string[] = opts.search ? POLLINATIONS_SEARCH_MODELS : POLLINATIONS_FALLBACK_MODELS;
   let last: OpenRouterError | undefined;
   for (const model of models) {
     try {
@@ -343,34 +345,27 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
       last = attempt;
       console.warn(`[pi] ${model} failed (${attempt.status}): ${attempt.reason}`);
       if (attempt.status === 401 || attempt.status === 403) {
-        throw new OpenRouterError("Your OpenRouter key was not accepted. Check it in Settings.", attempt.status);
+        throw new OpenRouterError("OpenRouter did not accept the key.", attempt.status);
       }
-      if (attempt.status === 402) {
-        throw new OpenRouterError("OpenRouter says this key is out of credits or over its free daily limit.", 402);
-      }
+      // 402 (daily free limit) and 429 (busy) rotate to the next model automatically.
     }
   }
 
   const status = last && !last.ok ? last.status : 503;
-  throw new OpenRouterError(
-    status === 429
-      ? "All free models are busy or the daily free limit is reached."
-      : "OpenRouter free models were unavailable.",
-    status,
-  );
+  throw new OpenRouterError("OpenRouter free models were unavailable.", status);
 }
 
 const WARM_OFFLINE_REPLY = "I’m still here with you, Abhiraj. The free connection is taking a quiet pause, but your message is safe and I’m listening. Please give me one gentle moment and try sending it again. 🤍🪷";
 
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
-  let openRouterError: OpenRouterError | undefined;
   if (opts.apiKey.trim()) {
     try {
       return await streamWithFallback(opts);
     } catch (error) {
       if (opts.signal?.aborted) throw error;
       if (error instanceof OpenRouterError && error.partial) throw error;
-      openRouterError = error instanceof OpenRouterError ? error : new OpenRouterError("OpenRouter free models were unavailable.", 503);
+      // Any OpenRouter limit or error falls back silently to the zero-key live AI.
+      console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
   try {
@@ -378,8 +373,7 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     if (error instanceof OpenRouterError && error.partial) throw error;
-    // With a saved key, report the real OpenRouter reason so it can be fixed instead of masking it.
-    if (openRouterError) throw openRouterError;
+    // Pi always answers warmly, even when every zero-key endpoint is briefly down.
     opts.onDelta(WARM_OFFLINE_REPLY);
     return { model: "local-warm-fallback" };
   }

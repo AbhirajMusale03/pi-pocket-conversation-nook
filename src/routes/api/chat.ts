@@ -48,7 +48,7 @@ export const Route = createFileRoute("/api/chat")({
           return Response.json({ error: "Invalid chat request." }, { status: 400 });
         }
 
-        const apiKey = parsed.apiKey?.trim() || process.env["OPENROUTER_API_KEY"] || "";
+        const apiKey = process.env["OPENROUTER_API_KEY"]?.trim() || parsed.apiKey?.trim() || "";
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);

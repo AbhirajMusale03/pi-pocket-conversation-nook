@@ -30,7 +30,6 @@ import { FREE_MODELS, OPTIONAL_MODELS } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import {
   addMemories,
-  clearAllData,
   importBackup,
   removeMemory,
   updateSettings,
@@ -43,7 +42,6 @@ import { cn } from "@/lib/utils";
 import { AccountCard } from "./AccountCard";
 import { CustomInstructionsEditor } from "./CustomInstructionsEditor";
 import { InstallCard } from "./InstallCard";
-import { OpenRouterKeyCard } from "./OpenRouterKeyCard";
 import { ReadingControls } from "./ReadingControls";
 import { DailyReminders } from "./DailyReminders";
 import { CherishedMoments } from "./CherishedMoments";
@@ -259,8 +257,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
           </Section>
 
           <Section title="Conversation Model" icon={<Brain className="size-4" />}>
-            <OpenRouterKeyCard />
-            <div className="my-4 border-t border-border" />
             <p className="mb-3 text-sm text-muted-foreground">
               Automatic tries your free models in order. Paid choices work when your OpenRouter account has credits.
             </p>
@@ -362,17 +358,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
             />
           </Section>
 
-          <Button
-            variant="quiet"
-            className="w-full rounded-xl text-destructive hover:text-destructive"
-            onClick={() => {
-              if (!window.confirm("Erase chats, memories and settings from this device only? Your signed-in cloud backup is not erased.")) return;
-              clearAllData();
-              toast("Everything on this device was erased.");
-            }}
-          >
-            <Trash2 /> Erase local data
-          </Button>
         </div>
       </SheetContent>
     </Sheet>
