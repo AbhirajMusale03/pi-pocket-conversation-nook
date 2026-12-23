@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, buildOfflineReply, canHandle, FREE_MODELS, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, streamWithBackup, streamWithFallback } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
@@ -83,7 +83,7 @@ describe("Pi model fallback", () => {
     expect(calls).toEqual(["google/gemini-2.0-flash-exp:free"]);
   });
 
-  it("rotates past a 402 daily free limit and answers warmly when all backups fail", async () => {
+  it("rotates past a 402 daily free limit and reflects on the message when all backups fail", async () => {
     const calls: string[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
       if (String(url) === OPENROUTER_URL) {
@@ -96,8 +96,42 @@ describe("Pi model fallback", () => {
     const result = await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
     expect(calls).toEqual(modelOrder(false));
     expect(result).toEqual({ model: "local-warm-fallback" });
-    expect(text).toContain("I’m still here with you");
+    expect(text).toContain("“hi”");
     expect(text).not.toContain("All free models are busy");
+    expect(text).not.toContain("quiet pause");
+  });
+
+  it("delivers live search facts when every external model fails", async () => {
+    const impl = (async () => new Response("down", { status: 503 })) as typeof fetch;
+    const search = {
+      query: "Buer demon Ars Goetia",
+      brief: "Buer is a Great President of Hell who appears in the form of a wheel.",
+      results: [
+        {
+          title: "Buer",
+          url: "https://en.wikipedia.org/wiki/Buer",
+          snippet: "Buer is a Great President of Hell who appears in the form of a wheel.",
+          source: "Wikipedia",
+        },
+      ],
+    };
+    const reply = buildOfflineReply("Please research about buer the demon", search);
+    expect(reply).toContain("Buer is a Great President of Hell");
+    expect(reply).toContain("Please research about buer the demon");
+    let text = "";
+    await streamWithBackup({ ...base, apiKey: "", offlineReply: reply, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(text).toBe(reply);
+    expect(text).not.toContain("quiet pause");
+  });
+
+  it("builds a dynamic reflection from Abhiraj's exact message, never a canned notice", () => {
+    const first = buildOfflineReply("I feel really tired and worried about my exam tomorrow");
+    const second = buildOfflineReply("Who won the cricket match today?");
+    expect(first).toContain("I feel really tired and worried about my exam tomorrow");
+    expect(second).toContain("Who won the cricket match today?");
+    expect(first).not.toBe(second);
+    expect(first).not.toContain("quiet pause");
+    expect(second).not.toContain("quiet pause");
   });
 
   it("falls back to Pollinations mistral after openai is unavailable", async () => {

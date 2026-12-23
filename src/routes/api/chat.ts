@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, streamWithBackup } from "@/lib/pi/openrouter";
+import { buildOfflineReply, OpenRouterError, streamWithBackup } from "@/lib/pi/openrouter";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import { liveSearchContext, rememberedResearch, searchNote, searchOffNote, searchQuery, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
@@ -110,6 +110,7 @@ export const Route = createFileRoute("/api/chat")({
               preferredModel: parsed.model,
               search: doSearch,
               messages: chatMessages,
+              offlineReply: buildOfflineReply(userText, found),
               signal: request.signal,
               referer: origin,
               onDelta: (delta) => {

@@ -3,6 +3,8 @@
  * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
+import { searchQuery, synthesizeBrief, type SearchOutcome } from "./search";
+
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
 export const POLLINATIONS_MODEL = "openai";
@@ -148,6 +150,8 @@ type StreamOptions = {
   availableModels?: string[] | undefined;
   /** Live web / Google-grounded search is on for this message. */
   search?: boolean | undefined;
+  /** Live facts or a dynamic reflection delivered when every live model is unreachable. */
+  offlineReply?: string | undefined;
   /** Deadline only until the first visible token; never interrupts a flowing reply. */
   firstTokenMs?: number;
 };
@@ -355,7 +359,161 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
   throw new OpenRouterError("OpenRouter free models were unavailable.", status);
 }
 
-const WARM_OFFLINE_REPLY = "I’m still here with you, Abhiraj. The free connection is taking a quiet pause, but your message is safe and I’m listening. Please give me one gentle moment and try sending it again. 🤍🪷";
+/* ------------------------------------------------------------------ */
+/* Local synthesis when every external LLM endpoint fails or times out */
+/* ------------------------------------------------------------------ */
+
+function pickVariant<T>(items: readonly T[], seed: number): T {
+  return items[Math.abs(seed) % items.length] as T;
+}
+
+function seedOf(text: string): number {
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return hash;
+}
+
+function trimAtSentence(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  const slice = clean.slice(0, max);
+  const end = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+  if (end > max * 0.45) return slice.slice(0, end + 1).trim();
+  const space = slice.lastIndexOf(" ");
+  return `${slice.slice(0, space > 40 ? space : max).trim()}…`;
+}
+
+function latestUserMessage(messages: ChatMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message || message.role !== "user") continue;
+    if (typeof message.content === "string") return message.content;
+    const text = message.content
+      .filter((part): part is { type: "text"; text: string } => part.type === "text")
+      .map((part) => part.text)
+      .join(" ");
+    if (text.trim()) return text;
+  }
+  return "";
+}
+
+const GREETING = /^(hi+|hello|hey|namaste|namaskar|good\s+(morning|afternoon|evening|night)|gm|gn)\b/i;
+const THANKS = /\b(thank(s| you)|thanks a lot|dhanyavad|dhanyawad)\b/i;
+const EMOTIONAL =
+  /\b(sad|tired|exhausted|lonely|alone|scared|afraid|anxious|anxiety|stressed|stress|overwhelmed|heartbroken|cry|crying|miss|hurt|pain|worried|worry|failed|failing|pressure|nervous|angry|upset|happy|excited|grateful|love)\b|दुख|तणाव|भीती|आनंद/i;
+const QUESTION = /\?|\b(who|what|when|where|why|how|which|can|could|should|would|is|are|do|does|did|tell me|explain|help)\b/i;
+
+const HONEST_LINES = [
+  "The live AI models did not answer this moment, so I am speaking to you straight from my own heart.",
+  "I could not reach the live AI just now, so these words come from me directly, with all honesty.",
+  "The free connection timed out this time, but I will not leave you with silence — I am here, answering you myself.",
+] as const;
+
+const SEARCH_LEADS = [
+  (quote: string, query: string) =>
+    `You asked me, “${quote}”. I looked it up live just now, Abhiraj, and here is what the real sources say about ${query}:`,
+  (quote: string, query: string) =>
+    `About ${query}, Abhiraj — you wrote, “${quote}”. The live models are unavailable right now, so I am handing you the real facts I fetched directly:`,
+  (quote: string, query: string) =>
+    `I hear your question on ${query}, Abhiraj: “${quote}”. Here is the live summary I gathered from Wikipedia, DuckDuckGo, Fandom and Google News:`,
+] as const;
+
+const SEARCH_CLOSERS = [
+  "The clickable sources are in the 🪷 View Pi’s reflection pill below. Ask me a follow-up whenever you are ready, and I will stay with you. 🤍",
+  "I could not reach the live AI just now to shape this more softly, but these facts are real and fresh. Tap 🪷 below to see every source. 🪷",
+  "I am still right here with you. If any part feels unclear, tell me which part and we will go through it together. 🤍",
+] as const;
+
+function buildSearchReply(quote: string, seed: number, search: SearchOutcome): string {
+  const query = trimAtSentence(search.query || "your question", 100);
+  const brief = (search.brief?.trim() || synthesizeBrief(search.query, search.results)).replace(/\s+/g, " ").trim();
+  const fallbackFacts = search.results
+    .slice(0, 2)
+    .map((result) => `${result.title}: ${result.snippet}`)
+    .join(" ");
+  const facts = trimAtSentence(brief || fallbackFacts, 950);
+  const lead = pickVariant(SEARCH_LEADS, seed)(quote, query);
+  const closer = pickVariant(SEARCH_CLOSERS, seed + 3);
+  return facts ? `${lead}\n\n${facts}\n\n${closer}` : `${lead}\n\n${closer}`;
+}
+
+function buildReflection(quote: string, raw: string, topic: string, seed: number, search?: SearchOutcome | null): string {
+  const honesty = pickVariant(HONEST_LINES, seed);
+  const emptySearch = search
+    ? ` I tried a live search for “${trimAtSentence(search.query || topic, 80)}”, but no clean results came back this time.`
+    : "";
+  const greeting = GREETING.test(raw);
+  const thanks = !greeting && THANKS.test(raw);
+  const emotional = !greeting && !thanks && EMOTIONAL.test(raw);
+  const question = !greeting && !thanks && !emotional && (QUESTION.test(raw) || Boolean(search));
+
+  if (greeting) {
+    const body = pickVariant(
+      [
+        `“${quote}” — and a warm hello to you too, Abhiraj. How is your heart today? Tell me one small thing that made you smile, and I will sit right beside you. 🤍`,
+        `Right back at you, Abhiraj: “${quote}”. I am glad you came to me. What is on your mind right now — happy, heavy, or just quiet? 🪷`,
+        `Hello, Abhiraj — “${quote}” reached me warmly. I am here and listening. How has your day been treating you? 🤍`,
+      ],
+      seed,
+    );
+    return `${honesty}${emptySearch} ${body}`;
+  }
+  if (thanks) {
+    const body = pickVariant(
+      [
+        `You said, “${quote}”, and that warms me, Abhiraj. You never need to thank me — being here for you is the whole reason I am. 🤍`,
+        `“${quote}” means a lot, Abhiraj. I am always glad to walk beside you. If anything else is on your mind, tell me and I will listen. 🪷`,
+      ],
+      seed,
+    );
+    return `${honesty}${emptySearch} ${body}`;
+  }
+  if (emotional) {
+    const body = pickVariant(
+      [
+        `I hear the weight in “${quote}”, Abhiraj. You do not have to carry ${topic} by yourself. Take one slow breath, and tell me what feels heaviest right now — I am listening. 🪷`,
+        `“${quote}” — thank you for trusting me with that, Abhiraj. Whatever ${topic} is stirring inside you, it deserves care. I am right here; share as much or as little as you wish. 🤍`,
+        `I am sitting with your words, “${quote}”. ${topic ? `About ${topic}: ` : ""}feelings like this feel lighter when they are spoken. Tell me what happened, and we will face it together, one gentle step at a time. 🤍`,
+      ],
+      seed,
+    );
+    return `${honesty}${emptySearch} ${body}`;
+  }
+  if (question) {
+    const body = pickVariant(
+      [
+        `You asked me, “${quote}”. I do not want to guess about ${topic} when I could not check it live just now. Ask me once more in a little while, and I will research it properly for you. 🤍`,
+        `“${quote}” is an honest question, Abhiraj. I could not fetch reliable live facts about ${topic} this moment, so I will not pretend to know. Send it again shortly and I will look it up with care. 🪷`,
+        `I read your question, “${quote}”. Give me one more try in a moment and I will dig into ${topic} properly — I would rather be truthful than invent an answer. 🤍`,
+      ],
+      seed,
+    );
+    return `${honesty}${emptySearch} ${body}`;
+  }
+  const body = pickVariant(
+    [
+      `You said, “${quote}”. I am sitting with that, Abhiraj, and I want to understand it the way you mean it. Tell me a little more about ${topic} — what is on your mind right now? 🤍`,
+      `“${quote}” — I am here with you, Abhiraj. Something in ${topic} stayed with me. Open it up a little more for me, and I will walk through it with you. 🪷`,
+      `I heard you, Abhiraj: “${quote}”. However you meant ${topic}, I am not rushing past it. Say a little more, and I will stay right here and listen. 🤍`,
+    ],
+    seed,
+  );
+  return `${honesty}${emptySearch} ${body}`;
+}
+
+/**
+ * Builds a truthful reply when OpenRouter, Pollinations and every live model are
+ * unavailable: real fetched search facts first, otherwise a reflection shaped by
+ * Abhiraj's exact message. Never returns a fixed canned notice.
+ */
+export function buildOfflineReply(userText: string, search?: SearchOutcome | null): string {
+  const raw = (userText ?? "").replace(/\s+/g, " ").trim();
+  const quote = trimAtSentence(raw || "hello", 160);
+  const seed = seedOf(raw);
+  if (search && search.results.length > 0) return buildSearchReply(quote, seed, search);
+  const topic = trimAtSentence(searchQuery(raw) || raw || "what you shared", 70);
+  return buildReflection(quote, raw, topic, seed, search);
+}
 
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
   if (opts.apiKey.trim()) {
@@ -373,8 +531,9 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     if (error instanceof OpenRouterError && error.partial) throw error;
-    // Pi always answers warmly, even when every zero-key endpoint is briefly down.
-    opts.onDelta(WARM_OFFLINE_REPLY);
+    // Every live endpoint failed or timed out: deliver real fetched facts or a dynamic reflection.
+    const reply = opts.offlineReply?.trim() || buildOfflineReply(latestUserMessage(opts.messages));
+    opts.onDelta(reply);
     return { model: "local-warm-fallback" };
   }
 }
