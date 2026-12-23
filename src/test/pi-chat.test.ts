@@ -6,7 +6,7 @@ import { adaptForModel, BACKUP_MODELS, canHandle, FREE_MODELS, modelOrder, OPENR
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
-import { bingSearchUrl, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
+import { bingSearchUrl, cleanReplyText, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -560,6 +560,9 @@ describe("Pi web search", () => {
     expect(stripRawHtml("<!doctype html><html><body>Hello</body></html>")).toBe("");
     expect(stripRawHtml("Hello Abhiraj 🤍\n\n<!doctype html><html><body>Oops</body></html>")).toBe("Hello Abhiraj 🤍");
     expect(stripRawHtml("Warm reply from Pi 🌿")).toBe("Warm reply from Pi 🌿");
+    expect(cleanReplyText("Check https://example.com/page for more.")).toBe("Check for more.");
+    expect(cleanReplyText("Read [the guide](https://example.com/guide) and [https://x.com](https://x.com).")).toBe("Read the guide and.");
+    expect(cleanReplyText("Warm reply from Pi 🌿")).toBe("Warm reply from Pi 🌿");
     const fetchImpl = (async (url: unknown) => {
       if (String(url).startsWith("https://r.jina.ai/")) {
         return new Response("<!doctype html><html><body>Google blocked us</body></html>", { status: 200 });

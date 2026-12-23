@@ -13,8 +13,8 @@ export function ReminderClock() {
       if ('Notification' in window && Notification.permission === 'granted') {
         try {
           const registration = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
-          if (registration) await registration.showNotification('A warm moment with Pi', { body: REMINDER_TEXT, icon: '/icons/pi-icon.svg', tag: `pi-reminder-${localDay(now)}` });
-          else new Notification('A warm moment with Pi', { body: REMINDER_TEXT, icon: '/icons/pi-icon.svg' });
+          if (registration) await registration.showNotification('A warm moment with Pi', { body: REMINDER_TEXT, icon: '/icons/pi-192.png', tag: `pi-reminder-${localDay(now)}` });
+          else new Notification('A warm moment with Pi', { body: REMINDER_TEXT, icon: '/icons/pi-192.png' });
           return;
         } catch { /* Android requires a registered worker; preserve the open-app reminder. */ }
       }

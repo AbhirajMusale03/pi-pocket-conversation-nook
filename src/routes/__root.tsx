@@ -21,7 +21,7 @@ import { useSettings } from "../lib/pi/storage";
 
 // Runs before first paint so the saved theme shows without a flash. Night mode is the default.
 const THEME_BOOT = `try{var s=JSON.parse(localStorage.getItem('pi.settings.v1')||'{}');if(s.theme==='light'){document.documentElement.classList.remove('dark');}}catch(e){}`;
-const THEME_COLORS = { dark: "#121B17", light: "#163329" } as const;
+const THEME_COLORS = { dark: "#060918", light: "#163329" } as const;
 
 function NotFoundComponent() {
   return (
@@ -121,9 +121,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "preload", href: "/file_00000000d2308211bc0878b95348abf0.png", as: "image" },
       { rel: "preload", href: "/pi-cosmic-om.png", as: "image" },
       { rel: "manifest", href: "/manifest.webmanifest" },
-      { rel: "icon", href: "/icons/pi-icon.svg", type: "image/svg+xml" },
+      { rel: "icon", href: "/favicon.ico", sizes: "any" },
       { rel: "icon", href: "/icons/pi-192.png", type: "image/png", sizes: "192x192" },
-      { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png" },
+      { rel: "icon", href: "/icons/pi-512.png", type: "image/png", sizes: "512x512" },
+      { rel: "apple-touch-icon", href: "/icons/apple-touch-icon.png", sizes: "180x180" },
     ],
   }),
   shellComponent: RootShell,

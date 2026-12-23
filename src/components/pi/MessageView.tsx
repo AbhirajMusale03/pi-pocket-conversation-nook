@@ -21,7 +21,7 @@ import {
   MessageResponse,
 } from "@/components/ai-elements/message";
 import { canSpeak, speak } from "@/lib/pi/speech";
-import { stripRawHtml } from "@/lib/pi/search";
+import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
 import { PiReflectionPill } from "./PiReflectionPill";
@@ -149,14 +149,18 @@ export const MessageView = memo(function MessageView({
     );
   }
 
-  const text = stripRawHtml(textOf(message));
+  const rawText = stripRawHtml(textOf(message));
+  const text = cleanReplyText(rawText);
+  const hasSources = message.parts.some(
+    (p) => p.type === "data-sources" && p.data.results.length > 0,
+  );
   const searchHint = message.parts.find((p) => p.type === "data-searchHint");
-  if (!text && !searchHint) return null;
+  if (!text && !searchHint && !hasSources) return null;
 
   return (
     <Message from="assistant" className="pi-message w-full max-w-full">
       <MessageContent className="w-full overflow-visible">
-        {text && <PiReflectionPill message={message} />}
+        {(text || hasSources) && <PiReflectionPill message={message} />}
         {text && (
           <div className="pi-prose pi-voice text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
             <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
