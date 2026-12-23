@@ -19,6 +19,8 @@ export default defineConfig({
   vite: {
     // Accept every preview/proxy hostname so sandboxed previews never show "Blocked request".
     server: { allowedHosts: true },
+    // Syntax-highlighting language packs (shiki) are large by design.
+    build: { chunkSizeWarningLimit: 2000 },
     preview: { allowedHosts: true },
     plugins: [
       // Generates /sw.js only. The manifest is the static public/manifest.webmanifest, and
@@ -33,7 +35,9 @@ export default defineConfig({
         workbox: {
           // Server-rendered app: no index.html shell to fall back to.
           navigateFallback: null,
-          globPatterns: ["**/*.{js,css,svg,png,ico,webmanifest,woff2}"],
+          // Public files are served by the host, not emitted into dist, so do not precache a
+          // missing glob (runtime caching below handles pages, assets and fonts).
+          globPatterns: [],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
