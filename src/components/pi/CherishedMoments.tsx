@@ -1,11 +1,9 @@
-import { ArrowRight, Download, Search, Trash2 } from 'lucide-react';
+import { ArrowRight, Download, Search } from 'lucide-react';
 import { useState } from 'react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { deleteCloudItem } from '@/lib/pi/cloud-sync';
 import { MOMENT_PREFIX, momentBody, momentTags } from '@/lib/pi/moments';
-import { removeMemory, useMemories } from '@/lib/pi/storage';
+import { useMemories } from '@/lib/pi/storage';
 import { downloadBlob } from '@/lib/pi/studio';
 export function CherishedMoments({ onClose, onContinue }: { onClose: () => void; onContinue: (thread: string, text: string) => void }) {
   const [query, setQuery] = useState('');
@@ -17,5 +15,5 @@ export function CherishedMoments({ onClose, onContinue }: { onClose: () => void;
     <ol className="space-y-5 border-l border-sanctuary-gold/40 pl-4">{filtered.map(m => <li key={m.id} className="space-y-2"><time className="text-xs text-muted-foreground">{new Date(m.addedAt).toLocaleDateString()}</time><h4 className="font-serif font-semibold">{m.name.slice(MOMENT_PREFIX.length)}</h4><div className="flex flex-wrap gap-2">{momentTags(m).map(tag => <span key={tag} className="text-xs text-forest-soft">#{tag}</span>)}</div><p className="max-h-48 overflow-y-auto whitespace-pre-wrap font-serif text-sm leading-relaxed">{momentBody(m)}</p><div className="flex gap-1"><Button variant="soft" size="sm" onClick={() => {
       const thread = m.text.match(/\nChat: (.+)/)?.[1]; if (!thread) return;
       onContinue(thread, `Continue this cherished scene with me:\n\n${momentBody(m)}`); onClose();
-    }}><ArrowRight/>Continue scene</Button><Button variant="quiet" size="icon-sm" aria-label={`Download ${m.name}`} onClick={() => downloadBlob(new Blob([m.text], { type: 'text/markdown' }), 'pi-cherished-scene.md')}><Download/></Button><Button variant="quiet" size="icon-sm" aria-label={`Delete ${m.name}`} onClick={async () => { if (!confirm('Remove this cherished moment?')) return; try { await deleteCloudItem('memories', m.id); await removeMemory(m.id); } catch { toast.error('Could not remove the moment. Please retry.'); } }}><Trash2/></Button></div></li>)}</ol></div>;
+    }}><ArrowRight/>Continue scene</Button><Button variant="quiet" size="icon-sm" aria-label={`Download ${m.name}`} onClick={() => downloadBlob(new Blob([m.text], { type: 'text/markdown' }), 'pi-cherished-scene.md')}><Download/></Button></div></li>)}</ol></div>;
 }
