@@ -223,7 +223,7 @@
 /* Locked sacred backdrop: fixed to 100lvh so the mobile keyboard never resizes or shifts it. */
 .pi-sanctuary-backdrop { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; z-index: -1; pointer-events: none; overflow: hidden; transform: translateZ(0); background: radial-gradient(90% 70% at 50% 40%, #0a1740 0%, #050b1e 55%, #03060f 100%); background-attachment: fixed; }
 /* Exact sacred Om artwork: fixed to 100lvh, gently dimmed, contained and centered so the whole Om, crescent and lotus mandalas stay in frame on phones and tablets. */
-.pi-cosmic-om { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: center center; background-repeat: no-repeat; background-attachment: fixed; image-rendering: auto; filter: brightness(0.55); transform: translateZ(0); pointer-events: none; }
+.pi-cosmic-om { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: center center; background-repeat: no-repeat; background-attachment: fixed; image-rendering: auto; filter: brightness(0.55); transform: translateZ(0); object-position: center center; pointer-events: none; }
 /* Deep midnight-cosmic readability veil over the reading area. */
 .pi-sacred-veil { position: absolute; inset: 0; background: rgba(6, 9, 24, 0.52); }
 /* Crisp cream-white text with a subtle dark shadow, like an open sacred book. */
@@ -231,7 +231,7 @@
 .pi-sanctuary .pi-message .pi-prose { color: #FFFDF7; }
 .pi-greeting-hero { border-radius: 1.75rem; padding: 1.1rem 1.25rem 1.25rem; background: radial-gradient(75% 100% at 50% 45%, rgba(5, 9, 22, 0.6) 0%, rgba(5, 9, 22, 0.3) 62%, transparent 100%); }
 /* Floating composer: fixed at the bottom of the layout viewport, lifted by the keyboard height from visualViewport. */
-.pi-sacred-composer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); background: rgba(7, 11, 24, 0.88); }
+.pi-sacred-composer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); background: rgba(7, 11, 24, 0.96); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); }
 /* Pi's Mind & Research: live thinking card with a soft breathing golden lotus, and its collapsed reflection pill. */
 .pi-mind-card { position: relative; overflow: hidden; border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 40%, transparent); background: linear-gradient(180deg, rgba(9, 14, 32, 0.84) 0%, rgba(5, 9, 22, 0.92) 100%); box-shadow: 0 0 42px -18px color-mix(in oklab, var(--sanctuary-gold) 55%, transparent), 0 12px 30px -20px rgba(0, 0, 0, 0.75); padding: 0.95rem 1.05rem; contain: layout paint; }
 .pi-mind-glow { position: absolute; inset: -1px; pointer-events: none; background: radial-gradient(62% 120% at 14% 0%, color-mix(in oklab, var(--sanctuary-gold) 22%, transparent) 0%, transparent 70%); animation: pi-mind-glow 4.4s ease-in-out infinite; }
