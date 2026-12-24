@@ -45,11 +45,6 @@ export function PiReflectionPill({ message }: { message: PiUIMessage }) {
       >
         <span aria-hidden="true">🪷</span>
         <span>{REFLECTION_PILL_LABEL}</span>
-        {hasLinks && (
-          <span className="rounded-full bg-sanctuary-gold/20 px-1.5 py-px text-[0.62rem] not-italic font-medium text-[#fdf4dd]/85">
-            {sourceCount} {sourceCount === 1 ? "source" : "sources"}
-          </span>
-        )}
         <ChevronDown
           className={cn("size-3.5 transition-transform duration-300", open && "rotate-180")}
           aria-hidden="true"
@@ -74,15 +69,14 @@ export function PiReflectionPill({ message }: { message: PiUIMessage }) {
             </ul>
             {query && (
               <p className="mt-2 text-[0.7rem] italic text-[#f5ead2]/55">
-                Researched “{query}” across {sourceCount} real{" "}
-                {sourceCount === 1 ? "source" : "sources"}.
+                I looked into “{query}” for you.
               </p>
             )}
             {hasLinks && (
               <div className="mt-3 border-t border-sanctuary-gold/20 pt-2.5">
                 <p className="flex items-center gap-1.5 font-serif text-[0.68rem] uppercase tracking-[0.16em] text-sanctuary-gold/85">
                   <Globe className="size-3" aria-hidden="true" />
-                  Sources from Google Search
+                  From the web
                 </p>
                 <ol className="mt-2 flex flex-col gap-1.5">
                   {results.map((result, index) => {

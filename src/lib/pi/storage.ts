@@ -12,6 +12,9 @@ const MEMORIES_KEY = "pi.memories.v1";
 const SETTINGS_KEY = "pi.settings.v1";
 const messagesKey = (id: string) => `pi.messages.${id}`;
 
+/** The one permanent conversation Abhiraj and Pi share, like a single open book. */
+export const ETERNAL_THREAD_ID = "pi-sanctuary";
+
 export type Theme = "dark" | "light";
 export type Settings = {
   apiKey: string;
@@ -136,6 +139,25 @@ export function saveThreadMessages(threadId: string, messages: PiUIMessage[]) {
     ? { ...existing, title: titleFromMessages(messages), updatedAt: now }
     : { id: threadId, title: titleFromMessages(messages), createdAt: now, updatedAt: now };
   write(THREADS_KEY, [next, ...threads.filter((t) => t.id !== threadId)]);
+}
+
+/**
+ * Keeps one eternal conversation. On first launch after this update, the newest saved chat
+ * is carried into the eternal thread so Abhiraj continues right where he left off.
+ * Older chats stay untouched on the device and are never deleted.
+ */
+export function ensureEternalThread(): string {
+  if (typeof window === "undefined") return ETERNAL_THREAD_ID;
+  if (loadMessages(ETERNAL_THREAD_ID).length > 0) return ETERNAL_THREAD_ID;
+  const source = [...getThreads()]
+    .filter((thread) => thread.id !== ETERNAL_THREAD_ID)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .find((thread) => loadMessages(thread.id).length > 0);
+  if (source) {
+    saveThreadMessages(ETERNAL_THREAD_ID, loadMessages(source.id));
+    saveDraft(ETERNAL_THREAD_ID, loadDraft(source.id));
+  }
+  return ETERNAL_THREAD_ID;
 }
 
 export function deleteThread(threadId: string) {

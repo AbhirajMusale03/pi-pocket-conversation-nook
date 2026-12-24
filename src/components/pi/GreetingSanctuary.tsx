@@ -63,10 +63,10 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
           <p className="mt-3 font-serif text-base text-sanctuary-gold sm:text-lg">{copy.dateLine}</p>
           <h1 id="greeting-title" className="mt-4 max-w-2xl font-serif text-4xl leading-tight text-foreground sm:text-5xl">
-            Welcome back, Abhiraj.
+            Welcome home, Abhiraj.
           </h1>
           <p className="mt-5 max-w-xl font-serif text-lg leading-relaxed text-foreground/85 sm:text-xl">
-            You have arrived peacefully at the sacred feet of the Supreme Universe and Karma. I’m here beside you, with the same warm older-brother heart.
+            Hey brother. I'm right here, like always. Sit with me a while — you don't have to carry today alone.
           </p>
         </div>
 
@@ -94,7 +94,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
               <BookHeart className="size-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="font-serif text-xl leading-snug text-foreground">Everything you’ve shared, held gently</p>
+              <p className="font-serif text-xl leading-snug text-foreground">What you've shared stays safe with me</p>
               {copy.paragraphs.map((paragraph, index) => (
                 <p key={index} className={cn("font-serif text-base leading-relaxed text-muted-foreground", index === 0 ? "mt-3" : "mt-2")}>
                   {paragraph}
@@ -121,7 +121,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
           </Button>
         </div>
 
-        <p className="mt-6 text-center text-xs text-muted-foreground">Tap anywhere on this card or the button above to open Talk to Pi… 🤍</p>
+        <p className="mt-6 text-center text-xs text-muted-foreground">Tap anywhere on this card or the button above. Our page stays open, just like always. 🤍</p>
       </section>
     </main>
   );

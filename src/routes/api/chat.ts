@@ -26,8 +26,6 @@ import {
   liveSearchContext,
   rememberedResearch,
   searchNote,
-  searchOffNote,
-  searchQuery,
   wantsSearch,
   webSearch,
   type SearchOutcome,
@@ -137,13 +135,13 @@ export const Route = createFileRoute("/api/chat")({
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);
-        // Research runs when the 🌐 Google Search toggle is ON. Live time and location never
-        // wait for that toggle: they come from the exact server clock and live location context.
-        const doSearch = parsed.search && userText.trim().length > 0;
+        // DeepThink and live Google Search run quietly and automatically. Abhiraj never has to
+        // press a toggle or wait on a prompt: live facts, time and place are gathered in parallel.
         const timeQuery = wantsLiveTime(userText);
         const locationQuery = wantsLocation(userText);
-        const needsSearch =
-          !doSearch && userText.trim().length > 0 && wantsSearch(userText) && !timeQuery && !locationQuery;
+        const doSearch =
+          userText.trim().length > 0 &&
+          (parsed.search || timeQuery || locationQuery || wantsSearch(userText));
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),
@@ -174,7 +172,6 @@ export const Route = createFileRoute("/api/chat")({
         const sourcesOutcome = mergeOutcomes(found, placeOutcome);
         if (found) links.notes.push(searchNote(found));
         if (placeOutcome) links.notes.push(locationContext);
-        if (needsSearch) links.notes.push(searchOffNote(searchQuery(userText)));
         // Live facts go into both the system prompt and the latest user message so the model always sees them,
         // and earlier research is remembered across turns from saved data-sources parts.
         const remembered = rememberedResearch(messages);
@@ -185,7 +182,8 @@ export const Route = createFileRoute("/api/chat")({
         const chatMessages = withStyleReferences(
           toChatMessages(
             messages,
-            buildSystemPrompt(parsed.mode, parsed.memories, instructions, research, locationContext),
+            // Always use the deepest, most thoughtful voice, silently in the background.
+            buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
             links,
           ),
           parsed.styleImages,
@@ -197,12 +195,6 @@ export const Route = createFileRoute("/api/chat")({
             const textId = crypto.randomUUID();
             let started = false;
             writer.write({ type: "start" });
-            if (needsSearch) {
-              writer.write({
-                type: "data-searchHint",
-                data: { query: searchQuery(userText) },
-              });
-            }
             if (sourcesOutcome) {
               writer.write({
                 type: "data-sources",

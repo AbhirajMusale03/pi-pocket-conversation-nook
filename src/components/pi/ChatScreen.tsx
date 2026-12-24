@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Palette, Plus, RotateCcw, Settings } from "lucide-react";
+import { RotateCcw, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 
@@ -13,11 +13,9 @@ import {
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
-  PromptInputButton,
   PromptInputFooter,
   PromptInputSubmit,
   PromptInputTextarea,
-  PromptInputTools,
   usePromptInputAttachments,
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
@@ -26,7 +24,6 @@ import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/
 import { latestUserText, trimForRequest } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { memoryContext } from "@/lib/pi/memory-client";
-import { stripRawHtml } from "@/lib/pi/search";
 import {
   addMemories,
   getMemories,
@@ -35,45 +32,22 @@ import {
   loadMessages,
   saveDraft,
   saveThreadMessages,
-  updateSettings,
   useSettings,
 } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
-import { ChatsDrawer } from "./ChatsDrawer";
 import { CosmicStarfall } from "./CosmicStarfall";
 import { MessageView } from "./MessageView";
-import { PiMindCard } from "./PiMindCard";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
-import { VoiceInput } from "./VoiceInput";
 import { Welcome } from "./Welcome";
-import { CreativeStudio } from "./CreativeStudio";
 import { LiveCall } from "./LiveCall";
 import { MessageEditor } from "./MessageEditor";
 import { BookmarkMoment } from "./BookmarkMoment";
 import { ReminderClock } from "./DailyReminders";
 import { editedConversation, makeMoment, messageText } from "@/lib/pi/moments";
-
-const PILL_ON =
-  "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground";
-const PILL_OFF = "bg-surface text-foreground hover:bg-accent";
-
-function AddAttachmentButton() {
-  const { openFileDialog } = usePromptInputAttachments();
-  return (
-    <PromptInputButton
-      size="icon-sm"
-      onClick={openFileDialog}
-      aria-label="Attach photos, audio, videos, PDFs or notes"
-      className="rounded-full bg-surface text-foreground hover:bg-accent"
-    >
-      <Plus className="size-4" />
-    </PromptInputButton>
-  );
-}
 
 function SubmitButton({
   text,
@@ -114,17 +88,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
   const settings = useSettings();
   const [initialMessages] = useState(() => loadMessages(threadId));
-  const [chatsOpen, setChatsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [studioOpen, setStudioOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
   const [bookmark, setBookmark] = useState<PiUIMessage | null>(null);
   const [text, setText] = useState(() => loadDraft(threadId));
   const [preparing, setPreparing] = useState(false);
-  const [searchOn, setSearchOn] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const searchNext = useRef(false);
   const dirty = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const locationRef = useRef<LiveLocation | null>(null);
@@ -156,13 +125,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             body: {
               id,
               messages: wireMessages,
-              mode: current.mode,
+              mode: "thinking",
               memories: relevantMemories,
               instructions: current.instructions,
               model: current.model,
               styleImages,
               ...(current.apiKey ? { apiKey: current.apiKey } : {}),
-              search: searchNext.current,
               ...(locationRef.current ? { location: locationRef.current } : {}),
             },
           };
@@ -193,7 +161,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     if (status === "ready" || status === "error") {
-      setSearching(false);
       textareaRef.current?.focus({ preventScroll: true });
     }
   }, [status, threadId]);
@@ -232,26 +199,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     return () => { cancelled = true; };
   }, []);
 
-  const newChat = () => navigate({ to: "/chat/$threadId", params: { threadId: nanoid(10) } });
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
     void regenerate();
   }, [regenerate]);
-
-  const enableSearchFor = useCallback(
-    (messageId: string) => {
-      setSearchOn(true);
-      searchNext.current = true;
-      if (messages.at(-1)?.id === messageId) {
-        setSearching(true);
-        toast.success("🌐 Google Search is on. Researching for you now…");
-        handleRegenerate();
-      } else {
-        toast.success("🌐 Google Search is on. Ask again and Pi will research it for you.");
-      }
-    },
-    [handleRegenerate, messages],
-  );
 
   const send = async ({ text: raw, files }: PromptInputMessage) => {
     const message = raw.trim();
@@ -268,9 +219,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       }
       if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return;
       dirty.current = true;
-      searchNext.current = searchOn;
-      setSearching(searchOn);
-      setSearchOn(false);
       setText("");
       saveDraft(threadId, "");
       void sendMessage({
@@ -292,7 +240,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     }
   };
 
-  const thinking = settings.mode === "thinking";
   const busy = status === "submitted" || status === "streaming" || preparing;
   const lastReply = messages.findLast(message => message.role === "assistant");
   const saveEdit = async (value: string) => {
@@ -302,29 +249,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     if (editing.role === "assistant") await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
     saveThreadMessages(threadId, next);
     dirty.current = true; setMessages(next);
-    if (editing.role === "user") { searchNext.current = false; void regenerate({ messageId: editing.id }); }
+    if (editing.role === "user") { void regenerate({ messageId: editing.id }); }
     else toast.success("Reply and cherished scene saved on this device. Signed-in backup follows in the background.");
   };
-  const last = messages.at(-1);
-  const lastUser = [...messages].reverse().find((message) => message.role === "user");
-  const sharedMedia = lastUser?.parts.find(
-    (part) => part.type === "file" && !part.mediaType.startsWith("image/"),
-  );
-  const mediaKind =
-    sharedMedia && sharedMedia.type === "file"
-      ? sharedMedia.mediaType.startsWith("video/")
-        ? "video" as const
-        : sharedMedia.mediaType.startsWith("audio/")
-          ? "audio" as const
-          : null
-      : null;
-  // Keep Pi's Mind & Research visible from the moment of sending until the first real word of the reply shows.
-  const pendingAssistant = last?.role === "assistant" ? last : null;
-  const pendingText = pendingAssistant ? stripRawHtml(messageText(pendingAssistant)).trim() : "";
-  const replyStarted = status === "streaming" && Boolean(pendingAssistant) && pendingText.length > 0;
-  const showThinking = busy && !replyStarted;
-  const hasSources = pendingAssistant?.parts.some((part) => part.type === "data-sources") ?? false;
-  const hasSearchHint = pendingAssistant?.parts.some((part) => part.type === "data-searchHint") ?? false;
 
   return (
     <div
@@ -339,7 +266,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           scrollClassName="pi-scroll-surface"
           className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8"
         >
-          {messages.length === 0 && !showThinking ? (
+          {messages.length === 0 && !busy ? (
             <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
           ) : (
             messages.map((message, index) => (
@@ -351,21 +278,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 onRegenerate={handleRegenerate}
                 onEdit={setEditing}
                 onBookmark={setBookmark}
-                onEnableSearch={enableSearchFor}
-                searchOn={searchOn}
                 busy={busy}
               />
             ))
-          )}
-
-          {showThinking && (
-            <PiMindCard
-              searchOn={searching || searchOn}
-              hasSources={hasSources}
-              hasSearchHint={hasSearchHint}
-              preparing={preparing}
-              media={mediaKind}
-            />
           )}
 
           {status === "error" && error && (
@@ -398,44 +313,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               onChange={(event) => setText(event.currentTarget.value)}
               className="min-h-12 px-4 text-[0.95rem]"
             />
-            <PromptInputFooter className="px-2 pb-2">
-              <PromptInputTools className="gap-1 sm:gap-2">
-                <AddAttachmentButton />
-                <PromptInputButton size="icon-sm" tooltip="Image & Video Studio" aria-label="Image & Video Studio" onClick={() => setStudioOpen(true)}><Palette className="size-4" /></PromptInputButton>
-                <PromptInputButton
-                  size="sm"
-                  onClick={() => updateSettings({ mode: thinking ? "normal" : "thinking" })}
-                  aria-pressed={thinking}
-                  aria-label={
-                    thinking
-                      ? "DeepThink is on, tap for Normal mode"
-                      : "Normal mode, tap for DeepThink"
-                  }
-                  className={cn("rounded-full px-3", thinking ? PILL_ON : PILL_OFF)}
-                >
-                  {thinking ? "🧠 DeepThink" : "🌿 Normal"}
-                </PromptInputButton>
-                <PromptInputButton
-                  size="sm"
-                  onClick={() => setSearchOn((value) => !value)}
-                  aria-pressed={searchOn}
-                  aria-label={
-                    searchOn
-                      ? "Google Search is on, tap to turn it off"
-                      : "Google Search is off, tap to search the web for this message"
-                  }
-                  tooltip="🌐 Google Search — live web results for this message"
-                  className={cn("rounded-full px-3", searchOn ? PILL_ON : PILL_OFF)}
-                >
-                  🌐 Google Search
-                </PromptInputButton>
-                <VoiceInput
-                  disabled={busy}
-                  onText={(spoken) =>
-                    setText((current) => `${current}${current.trim() ? " " : ""}${spoken}`)
-                  }
-                />
-              </PromptInputTools>
+            <PromptInputFooter className="justify-end px-2 pb-2">
               <SubmitButton
                 text={text}
                 status={busy && status === "ready" ? "submitted" : status}
@@ -456,20 +334,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         </div>
       </div>
 
-      <ChatsDrawer
-        open={chatsOpen}
-        onOpenChange={setChatsOpen}
-        activeId={threadId}
-        onNewChat={newChat}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
       <SettingsDrawer
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
-        onOpenChats={() => {
-          setSettingsOpen(false);
-          setChatsOpen(true);
-        }}
         onLiveCall={() => {
           setSettingsOpen(false);
           setCallOpen(true);
@@ -480,7 +347,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
         }}
       />
-      <CreativeStudio open={studioOpen} onOpenChange={setStudioOpen} />
       <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
       <MessageEditor message={editing} onClose={() => setEditing(null)} onSave={saveEdit} />
       <BookmarkMoment message={bookmark} threadId={threadId} onClose={() => setBookmark(null)} />
