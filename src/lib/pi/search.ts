@@ -180,7 +180,23 @@ const QUESTION_FILLER =
   /\b(who is|who was|who are|what is|what are|what was|where is|where was|when is|when was|when will|which is|how is|how are|how many|how much|how old|tell me about|explain|define|meaning of|difference between|compare)\b/gi;
 
 const FILLER =
-  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|research(ing)?|google|look\s*(it\s*)?up|find\s*out|find|on (the )?(google|internet|web)|online|internet|tell me|let me know|again|regarding|regd|of|the|this|that|these|those|show|give|send|share|info|more|know|bhai|bro|yaar|zara|karo|kar do|kardo|kar|de do|dedo|dya|batao|bata do|bata de|bata|sanga|sang|cha|chi|che|chya|ahe|aahe|ahet|mala|majha|majhi|thoda|thodi|krupaya|na|about|for|and|then)\b/gi;
+  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|research(ing)?|google|look\s*(it\s*)?up|find\s*out|find|on (the )?(google|internet|web)|online|internet|tell me|tell|let me know|again|regarding|regd|of|the|a|an|this|that|these|those|it|show|give|send|share|info|more|know|bhai|bro|yaar|zara|karo|kar do|kardo|kar|de do|dedo|dya|batao|bata do|bata de|bata|sanga|sang|cha|chi|che|chya|ahe|aahe|ahet|mala|majha|majhi|thoda|thodi|krupaya|na|about|for|and|then)\b/gi;
+
+/** Chatty request frames that never belong in a research query. */
+const CONVERSATIONAL_FRAME: RegExp[] = [
+  // "will you like to tell about", "can you please research...", "could you explain..."
+  /\b(?:will|would|could|can|do|did|may)\s+you\s+(?:please\s+|kindly\s+)?(?:like|love|want|mind|help\s+me)?\s*(?:to\s+)?(?:please\s+)?/gi,
+  // "please research", "can you please search for"
+  /\b(?:please\s+|kindly\s+)?(?:research|search|look\s*up|find\s*out)\s+(?:for\s+|on\s+|about\s+)?(?:me\s+)?/gi,
+  // "i want you to", "i'd like you to", "i am curious about"
+  /\b(?:i\s+(?:want|need|wish|would\s+like|'d\s+like)\s+you\s+to|i\s*(?:'m|am)\s+(?:curious|wondering)\s+(?:about|if|whether)?|i\s+wonder(?:ed)?\s+(?:if|whether|about)?)\b/gi,
+  // "so you can explain", "so that i can understand"
+  /\b(?:so|that|then)\s+(?:that\s+)?(?:you|i)\s+(?:can|could|will|would|may|might|to)\s+(?:explain|tell|understand|know|learn|get|see|read|research|share|describe|answer|say)\b/gi,
+  // "explain a scene of it", "tell me the story about it"
+  /\b(?:explain|tell|describe|show|teach|discuss|share|research|search|search\s+for)\s+(?:me\s+)?(?:all\s+)?(?:a\s+|the\s+|some\s+)?(?:scene|scenes|part|parts|bit|piece|story|plot|details?|information|info|more|everything|full|complete|history|lore|backstory|biography|background)\s+(?:of\s+it|about\s+it|of\s+that|about\s+that|of\s+him|of\s+her|of\s+them)\b/gi,
+  // leftover "a scene of it" / "the lore about him"
+  /\b(?:a\s+|the\s+|some\s+)?(?:scene|scenes|part|bit|story|plot|lore|details?|info(?:rmation)?)\s+(?:of|about)\s+(?:it|this|that|him|her|them)\b/gi,
+];
 
 /** Phonetic/voice-typing spellings mapped to the real English name. */
 const DYRROTH_VARIANTS = new Set([
@@ -241,9 +257,10 @@ export function searchQuery(text: string): string {
   let prepared = latinSource;
   for (const [pattern, replacement] of LATIN_PHRASES) prepared = prepared.replace(pattern, replacement);
 
-  // 2. Strip emojis, question fillers and chatty words.
+  // 2. Strip emojis, conversational frames, question fillers and chatty words.
+  prepared = prepared.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, " ");
+  for (const frame of CONVERSATIONAL_FRAME) prepared = prepared.replace(frame, " ");
   prepared = prepared
-    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, " ")
     .replace(QUESTION_FILLER, " ")
     .replace(FILLER, " ")
     .replace(/[^A-Za-z0-9\s'-]/g, " ")
@@ -902,18 +919,42 @@ const QUERY_STOP = new Set([
   "in", "on", "of", "for", "to", "from", "with", "about", "into", "at", "by",
   "latest", "news", "today", "current", "currently", "right", "now", "recent",
   "explain", "define", "meaning", "difference", "between", "tell", "information", "details",
+  // Generic topic wrappers: matching only these never proves the result is on-topic.
+  "lore", "story", "stories", "plot", "scene", "scenes", "backstory", "biography",
+  "background", "history", "summary", "overview", "review", "guide", "full", "complete",
+  "ancient", "research", "knowledge", "facts", "explained", "character", "characters",
 ]);
 
 function queryTokens(query: string): string[] {
   return (query.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((t) => t.length >= 3 && !QUERY_STOP.has(t));
 }
 
-/** Keeps only results that clearly talk about the user's actual topic. */
+/** Keeps only results that clearly talk about the user's actual anchor topic. */
 export function isRelevantResult(result: Pick<SearchResult, "title" | "url" | "snippet">, query: string): boolean {
   const tokens = queryTokens(query);
   if (tokens.length === 0) return true;
   const haystack = `${result.title} ${result.snippet} ${result.url}`.toLowerCase();
-  return tokens.some((token) => haystack.includes(token));
+  const matched = tokens.filter((token) => haystack.includes(token)).length;
+  if (matched === 0) return false;
+  // A single anchor word must hit, and longer queries must match at least half the anchors
+  // so results that only brush a generic word are dropped.
+  return matched >= Math.ceil(tokens.length / 2);
+}
+
+const COMMERCIAL_HOST =
+  /(?:^|\.)(amazon|flipkart|ebay|alibaba|aliexpress|temu|wish|meesho|myntra|ajio|snapdeal|etsy|shopclues)\./i;
+const COMMERCIAL_TEXT =
+  /\b(buy now|add to cart|free shipping|coupon code|discount code|flat \d+% off|% off|on sale|in stock|order now|shop now|best price|lowest price|cash on delivery|limited time offer)\b/i;
+const OFFTOPIC_NOISE =
+  /\b(ringtone|mp3 download|song download|lyrics download|coloring page|puzzle game|hack generator|free robux|mod apk|download apk)\b/i;
+const SHOPPING_QUERY = /\b(buy|price|prices|cost|cheap|shop|shopping|order|purchase|sale|discount|deal|deals|offer|coupon|store|amazon|flipkart)\b/i;
+
+/** Discards unrelated commercial/shopping pages and content-farm noise for research queries. */
+export function isCommercialNoise(result: Pick<SearchResult, "title" | "url" | "snippet">, query: string): boolean {
+  if (SHOPPING_QUERY.test(query)) return false;
+  if (COMMERCIAL_HOST.test(result.url)) return true;
+  const text = `${result.title} ${result.snippet}`;
+  return COMMERCIAL_TEXT.test(text) || OFFTOPIC_NOISE.test(text);
 }
 
 const SENTENCE_SPLIT = /(?<=[.!?])\s+/;
@@ -1014,6 +1055,7 @@ export async function webSearch(
     .filter((r) => r.url && r.title && r.snippet && !hasRawHtml(`${r.title} ${r.snippet}`))
     .filter((r) => !SEARCH_BLOCKED.test(`${r.title} ${r.snippet}`))
     .filter((r) => !isSpamResult(r))
+    .filter((r) => !isCommercialNoise(r, query))
     .filter((r) => isRelevantResult(r, query))
     .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
     .slice(0, MAX_RESULTS);

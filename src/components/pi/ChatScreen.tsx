@@ -327,6 +327,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
+  // Latest edit state for event listeners that outlive one render (keyboard sync, scroll lock).
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const editInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [bookmark, setBookmark] = useState<PiUIMessage | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
@@ -349,6 +353,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     openingTargetRef.current = null;
     autoScrollLockedRef.current = false;
     openedReplyIdRef.current = null;
+  }, []);
+
+  const centerEditBox = useCallback(() => {
+    const input = editInputRef.current;
+    if (!input) return;
+    const box = input.closest<HTMLElement>(".pi-inline-editor") ?? input;
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    input.focus({ preventScroll: true });
   }, []);
 
   const openSettings = useCallback(() => setSettingsOpen(true), []);
@@ -465,9 +477,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         const keyboardOffset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
         setKeyboardOffset((current) => (Math.abs(current - keyboardOffset) > 1 ? keyboardOffset : current));
         // A real visual viewport height change (keyboard open or close) re-anchors
-        // the chat smoothly. Message widths and font sizes stay exactly the same.
+        // the chat smoothly. While a message is being edited, keep the edit box centered
+        // and never jump to the bottom. Message widths and font sizes stay exactly the same.
         if (settled && Math.abs(viewport.height - lastViewportHeight) > 1) {
-          requestPiScrollToBottom();
+          if (editingRef.current) centerEditBox();
+          else requestPiScrollToBottom();
         }
         lastViewportHeight = viewport.height;
         settled = true;
@@ -481,7 +495,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       viewport.removeEventListener("resize", syncKeyboard);
       viewport.removeEventListener("scroll", syncKeyboard);
     };
-  }, []);
+  }, [centerEditBox]);
 
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
@@ -604,8 +618,24 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       scrollReady.current = true;
       return;
     }
+    // Never scroll to the bottom while a message is being edited.
+    if (editingRef.current) return;
     requestPiScrollToBottom();
-  }, [keyboardOffset, messages.length, editingId]);
+  }, [keyboardOffset, messages.length]);
+
+  // Tapping the edit pencil locks auto-scroll and smoothly centers the inline edit box,
+  // then focuses its textarea so the box and keyboard sit cleanly in view.
+  useEffect(() => {
+    if (editingId === null) return;
+    autoScrollLockedRef.current = true;
+    openingTargetRef.current = null;
+    if (openingFrameRef.current !== null) {
+      window.cancelAnimationFrame(openingFrameRef.current);
+      openingFrameRef.current = null;
+    }
+    const frame = window.requestAnimationFrame(() => centerEditBox());
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingId, centerEditBox]);
 
   // Sacred Golden Grantha reading: follow Pi's reply smoothly only until the layout is about
   // 180px tall (the opening 8-10 lines). At that exact moment, finish the short glide and freeze
@@ -691,8 +721,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
 
   const resetStuckReply = useCallback(() => {
     if (holdTimerRef.current !== null) {
@@ -704,13 +732,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     if (status === "submitted" || status === "streaming") stop();
   }, [status, stop]);
 
-  // Tapping the edit pencil always works: stop any stuck reply and open the inline box.
+  // Tapping the edit pencil always works: stop any stuck reply, lock the bottom auto-scroll
+  // and open the inline box in place (never jump to the bottom of the chat).
   const beginEdit = useCallback(
     (message: PiUIMessage) => {
       resetStuckReply();
-      setEditing(message);
       releaseAutoScroll();
-      requestPiScrollToBottom();
+      autoScrollLockedRef.current = true;
+      setEditing(message);
     },
     [resetStuckReply, releaseAutoScroll],
   );
@@ -792,6 +821,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   onEditCancel={cancelEdit}
                   onBookmark={setBookmark}
                   busy={busy}
+                  editInputRef={editInputRef}
                 />
                 {showTyping && index === lastUserIndex && message.role === "user" && (
                   <TypingIndicator leaving={!waitingForPi} />

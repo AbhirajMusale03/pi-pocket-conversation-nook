@@ -11,7 +11,7 @@ import {
   Square,
   Volume2,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 
 import {
   Message,
@@ -37,16 +37,19 @@ function InlineMessageEditor({
   role,
   onSave,
   onCancel,
+  editInputRef,
 }: {
   initialText: string;
   role: "user" | "assistant";
   onSave: (text: string) => Promise<void>;
   onCancel: () => void;
+  editInputRef?: RefObject<HTMLTextAreaElement | null> | undefined;
 }) {
   const [draft, setDraft] = useState(initialText);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const localInputRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = editInputRef ?? localInputRef;
 
   useEffect(() => {
     setDraft(initialText);
@@ -144,6 +147,7 @@ export const MessageView = memo(function MessageView({
   onBookmark,
   busy,
   unfold = false,
+  editInputRef,
 }: {
   message: PiUIMessage;
   streaming: boolean;
@@ -156,6 +160,7 @@ export const MessageView = memo(function MessageView({
   onBookmark: (message: PiUIMessage) => void;
   busy: boolean;
   unfold?: boolean;
+  editInputRef?: RefObject<HTMLTextAreaElement | null> | undefined;
 }) {
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -255,6 +260,7 @@ export const MessageView = memo(function MessageView({
               role="user"
               onSave={(value) => onEditSave(message.id, value)}
               onCancel={onEditCancel}
+              editInputRef={editInputRef}
             />
           </MessageContent>
         </Message>
@@ -292,6 +298,7 @@ export const MessageView = memo(function MessageView({
             role="assistant"
             onSave={(value) => onEditSave(message.id, value)}
             onCancel={onEditCancel}
+            editInputRef={editInputRef}
           />
         </MessageContent>
       </Message>
