@@ -220,9 +220,10 @@
 
 /* Pi's literary voice */
 .pi-sanctuary { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; }
-.pi-sanctuary-backdrop { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; background: radial-gradient(90% 70% at 50% 40%, #0a1740 0%, #050b1e 55%, #03060f 100%); }
-/* Exact sacred Om artwork: gently dimmed, contained and centered so the whole Om, crescent and lotus mandalas stay in frame on phones and tablets. */
-.pi-cosmic-om { position: absolute; inset: 0; background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: center center; background-repeat: no-repeat; image-rendering: auto; filter: brightness(0.55); }
+/* Locked sacred backdrop: fixed to the large viewport so the mobile keyboard never resizes or shifts it. */
+.pi-sanctuary-backdrop { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; height: var(--pi-backdrop-height, 100lvh); min-height: 100vh; min-height: 100svh; z-index: -1; pointer-events: none; overflow: hidden; transform: translateZ(0); background: radial-gradient(90% 70% at 50% 40%, #0a1740 0%, #050b1e 55%, #03060f 100%); background-attachment: fixed; }
+/* Exact sacred Om artwork: fixed, gently dimmed, contained and centered so the whole Om, crescent and lotus mandalas stay in frame on phones and tablets. */
+.pi-cosmic-om { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; height: var(--pi-backdrop-height, 100lvh); min-height: 100vh; min-height: 100svh; background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: center center; background-repeat: no-repeat; background-attachment: fixed; image-rendering: auto; filter: brightness(0.55); transform: translateZ(0); object-fit: cover; pointer-events: none; }
 /* Deep midnight-cosmic readability veil over the reading area. */
 .pi-sacred-veil { position: absolute; inset: 0; background: rgba(6, 9, 24, 0.52); }
 /* Crisp cream-white text with a subtle dark shadow, like an open sacred book. */
@@ -293,7 +294,6 @@
 
 /* Greeting sanctuary: welcome card over the fixed, veiled cosmic Om backdrop. */
 .pi-greeting-stage { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; }
-.pi-greeting-stage .pi-sanctuary-backdrop { position: fixed; }
 .pi-greeting-orbit { position: absolute; inset: -20%; z-index: -1; pointer-events: none; background: radial-gradient(60% 42% at 50% 26%, color-mix(in oklab, var(--sanctuary-gold) 15%, transparent), transparent 70%); }
 .pi-greeting-wrap { width: 100%; max-width: 640px; }
 /* Solid soft-glass card without borders or divider lines, so no line artifact can appear on mobile. */
