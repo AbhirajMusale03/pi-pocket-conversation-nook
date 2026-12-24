@@ -220,10 +220,10 @@
 
 /* Pi's literary voice */
 .pi-sanctuary { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; }
-/* Locked sacred backdrop: fixed to the large viewport so the mobile keyboard never resizes or shifts it. */
-.pi-sanctuary-backdrop { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; height: var(--pi-backdrop-height, 100lvh); min-height: 100vh; min-height: 100svh; z-index: -1; pointer-events: none; overflow: hidden; transform: translateZ(0); background: radial-gradient(90% 70% at 50% 40%, #0a1740 0%, #050b1e 55%, #03060f 100%); background-attachment: fixed; }
-/* Exact sacred Om artwork: fixed, gently dimmed, contained and centered so the whole Om, crescent and lotus mandalas stay in frame on phones and tablets. */
-.pi-cosmic-om { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; height: var(--pi-backdrop-height, 100lvh); min-height: 100vh; min-height: 100svh; background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: center center; background-repeat: no-repeat; background-attachment: fixed; image-rendering: auto; filter: brightness(0.55); transform: translateZ(0); object-fit: cover; pointer-events: none; }
+/* Locked sacred backdrop: fixed to 100lvh so the mobile keyboard never resizes or shifts it. */
+.pi-sanctuary-backdrop { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; z-index: -1; pointer-events: none; overflow: hidden; transform: translateZ(0); background: radial-gradient(90% 70% at 50% 40%, #0a1740 0%, #050b1e 55%, #03060f 100%); background-attachment: fixed; }
+/* Exact sacred Om artwork: fixed to 100lvh, gently dimmed, contained and centered so the whole Om, crescent and lotus mandalas stay in frame on phones and tablets. */
+.pi-cosmic-om { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: center center; background-repeat: no-repeat; background-attachment: fixed; image-rendering: auto; filter: brightness(0.55); transform: translateZ(0); pointer-events: none; }
 /* Deep midnight-cosmic readability veil over the reading area. */
 .pi-sacred-veil { position: absolute; inset: 0; background: rgba(6, 9, 24, 0.52); }
 /* Crisp cream-white text with a subtle dark shadow, like an open sacred book. */
@@ -273,7 +273,8 @@
 
 /* Gentle golden 4-point and 5-point starfall: pure CSS GPU transforms, no canvas loop, no lines or trails. */
 .pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; overflow: hidden; contain: strict; }
-.pi-starfall-backdrop { z-index: 1; }
+/* Backdrop stars share the locked 100lvh frame, so the keyboard never moves or squishes them. */
+.pi-starfall-backdrop { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100lvh; z-index: 1; pointer-events: none; transform: translateZ(0); }
 .pi-starfall-layer { z-index: 2; }
 .pi-star { position: absolute; top: 0; display: block; opacity: var(--pi-star-alpha, 0.6); will-change: transform, opacity; transform: translate3d(0, -12vh, 0); animation: pi-star-fall var(--pi-star-duration, 24s) linear var(--pi-star-delay, 0s) infinite both, pi-star-breathe var(--pi-star-breathe-duration, 5.5s) ease-in-out var(--pi-star-breathe-delay, 0s) infinite; }
 /* Soft warm aura around each star, kept separate from the clipped star shape. */

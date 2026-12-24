@@ -10,6 +10,7 @@ import {
   Conversation,
   ConversationContent,
   ConversationScrollButton,
+  ScrollToBottomOnSignal,
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
@@ -110,6 +111,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [bookmark, setBookmark] = useState<PiUIMessage | null>(null);
   const [text, setText] = useState(() => loadDraft(threadId));
   const [preparing, setPreparing] = useState(false);
+  const [sendScrollTick, setSendScrollTick] = useState(0);
   const dirty = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const locationRef = useRef<LiveLocation | null>(null);
@@ -237,6 +239,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       dirty.current = true;
       setText("");
       saveDraft(threadId, "");
+      setSendScrollTick((tick) => tick + 1);
       void sendMessage({
         role: "user",
         parts: [
@@ -294,6 +297,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       <SanctuaryBackdrop />
 
       <Conversation className="min-h-0 flex-1">
+        <ScrollToBottomOnSignal signal={sendScrollTick} />
         <ConversationContent
           scrollClassName="pi-scroll-surface"
           className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8"

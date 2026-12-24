@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import type { UIMessage } from "ai";
 import { ArrowDownIcon, DownloadIcon } from "lucide-react";
 import type { ComponentProps } from "react";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
 
 export type ConversationProps = ComponentProps<typeof StickToBottom>;
@@ -68,6 +68,27 @@ export const ConversationEmptyState = ({
     )}
   </div>
 );
+
+/** Smoothly scrolls the chat to the very bottom each time `signal` changes (for example on Send). */
+export const ScrollToBottomOnSignal = ({ signal }: { signal: number }) => {
+  const { scrollToBottom } = useStickToBottomContext();
+
+  useEffect(() => {
+    if (signal === 0) return;
+    let inner = 0;
+    const outer = window.requestAnimationFrame(() => {
+      inner = window.requestAnimationFrame(() => {
+        void scrollToBottom({ animation: "smooth", wait: true });
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outer);
+      window.cancelAnimationFrame(inner);
+    };
+  }, [signal, scrollToBottom]);
+
+  return null;
+};
 
 export type ConversationScrollButtonProps = ComponentProps<typeof Button>;
 
