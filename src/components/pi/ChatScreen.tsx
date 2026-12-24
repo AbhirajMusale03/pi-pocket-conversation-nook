@@ -224,11 +224,20 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     const viewport = window.visualViewport;
     if (!viewport) return;
     let frame = 0;
+    let lastViewportHeight = viewport.height;
+    let settled = false;
     const syncKeyboard = () => {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         const keyboardOffset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
         setKeyboardOffset((current) => (Math.abs(current - keyboardOffset) > 1 ? keyboardOffset : current));
+        // A real visual viewport height change (keyboard open or close) re-anchors
+        // the chat smoothly. Message widths and font sizes stay exactly the same.
+        if (settled && Math.abs(viewport.height - lastViewportHeight) > 1) {
+          setSendScrollTick((tick) => tick + 1);
+        }
+        lastViewportHeight = viewport.height;
+        settled = true;
       });
     };
     syncKeyboard();
