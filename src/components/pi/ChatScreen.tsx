@@ -339,10 +339,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const holdTimerRef = useRef<number | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
   const locationRef = useRef<LiveLocation | null>(null);
-  // Auto-scroll state: locked means the view stays exactly where it is, openingTargetRef is the
-  // single gentle glide that shows the opening lines of a new reply before the lock holds.
+  // Auto-scroll state: locked means the view stays exactly where it is. The only motion is one
+  // smooth eased glide that reveals the opening lines of a new reply, then holds still.
   const autoScrollLockedRef = useRef(false);
-  const openingTargetRef = useRef<number | null>(null);
   const openingFrameRef = useRef<number | null>(null);
   const openedReplyIdRef = useRef<string | null>(null);
   const releaseAutoScroll = useCallback(() => {
@@ -350,7 +349,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       window.cancelAnimationFrame(openingFrameRef.current);
       openingFrameRef.current = null;
     }
-    openingTargetRef.current = null;
     autoScrollLockedRef.current = false;
     openedReplyIdRef.current = null;
   }, []);
@@ -628,7 +626,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   useEffect(() => {
     if (editingId === null) return;
     autoScrollLockedRef.current = true;
-    openingTargetRef.current = null;
     if (openingFrameRef.current !== null) {
       window.cancelAnimationFrame(openingFrameRef.current);
       openingFrameRef.current = null;
@@ -637,11 +634,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     return () => window.cancelAnimationFrame(frame);
   }, [editingId, centerEditBox]);
 
-  // Sacred Golden Grantha reading: follow Pi's reply smoothly only until the layout is about
-  // 180px tall (the opening 8-10 lines). At that exact moment, finish the short glide and freeze
-  // the view. While locked, the scroll target is the current position, so the rest of the reply,
-  // final words and action icons never move the viewport, and the lock never releases when
-  // typing finishes (onFinish / done). It releases only when Abhiraj sends, edits or regenerates.
+  // Sacred Golden Grantha reading: glide Pi's reply into view only until the opening ten lines
+  // (~240px) are clearly visible, using one smooth eased requestAnimationFrame motion with no
+  // sudden jumps. As soon as those opening lines sit in view, every auto-scroll stops and the
+  // view holds perfectly still for the rest of the message and after streaming finishes
+  // (onFinish / done). The lock releases only when Abhiraj sends, edits or regenerates.
   const replyStreaming = status === "streaming" && !holdReply;
   const streamingReplyId = lastMessage?.id ?? null;
   const hasVisibleReplyText = smoothedStreamText.length > 0;
@@ -649,48 +646,59 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     if (!replyStreaming || !hasVisibleReplyText || !streamingReplyId) return;
     if (openedReplyIdRef.current === streamingReplyId) return;
     openedReplyIdRef.current = streamingReplyId;
-    autoScrollLockedRef.current = false;
-    openingTargetRef.current = null;
-    requestPiScrollToBottom();
+    // Our eased glide owns the scroll position from here on; stick-to-bottom holds still.
+    autoScrollLockedRef.current = true;
     let cancelled = false;
-    const OPENING_REPLY_PX = 180;
-    const lockAtCurrentPosition = () => {
-      openingTargetRef.current = null;
-      openingFrameRef.current = null;
-      autoScrollLockedRef.current = true;
-    };
-    const followOpening = () => {
-      if (cancelled) return;
+    const OPENING_REPLY_PX = 240;
+    const OPENING_MARGIN_PX = 24;
+    const GLIDE_MS = 620;
+    const findSurface = () => {
       const scrollElement = document.querySelector<HTMLElement>(".pi-scroll-surface");
       const replies = scrollElement?.querySelectorAll<HTMLElement>('[data-pi-role="assistant"]');
       const reply = replies?.[replies.length - 1];
-      if (!scrollElement || !reply) {
+      return scrollElement && reply ? { scrollElement, reply } : null;
+    };
+    const followOpening = () => {
+      if (cancelled) return;
+      const found = findSurface();
+      if (!found || found.reply.getBoundingClientRect().height < OPENING_REPLY_PX) {
         openingFrameRef.current = window.requestAnimationFrame(followOpening);
         return;
       }
-      if (reply.getBoundingClientRect().height < OPENING_REPLY_PX) {
-        openingFrameRef.current = window.requestAnimationFrame(followOpening);
+      const { scrollElement, reply } = found;
+      const surfaceRect = scrollElement.getBoundingClientRect();
+      const replyRect = reply.getBoundingClientRect();
+      const replyTop = replyRect.top - surfaceRect.top + scrollElement.scrollTop;
+      const sliceBottom = replyTop + OPENING_REPLY_PX + OPENING_MARGIN_PX;
+      const maxScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+      const desired = Math.min(maxScroll, sliceBottom - scrollElement.clientHeight);
+      // Glide gently downward only if the opening ten lines are not fully in view yet.
+      const start = scrollElement.scrollTop;
+      const target = Math.max(start, desired);
+      const distance = target - start;
+      if (distance <= 1) {
+        openingFrameRef.current = null;
         return;
       }
-      // The opening 8-10 lines are now laid out. Finish the glide to show them, then freeze.
-      const target = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
-      openingTargetRef.current = target;
-      requestPiScrollToBottom();
       const startedAt = performance.now();
-      const settle = () => {
+      const glide = (now: number) => {
         if (cancelled) return;
         const element = document.querySelector<HTMLElement>(".pi-scroll-surface");
         if (!element) {
-          lockAtCurrentPosition();
+          openingFrameRef.current = null;
           return;
         }
-        if (Math.abs(element.scrollTop - target) <= 2 || performance.now() - startedAt > 900) {
-          lockAtCurrentPosition();
-          return;
+        const progress = Math.min(1, (now - startedAt) / GLIDE_MS);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        element.scrollTop = start + distance * eased;
+        if (progress < 1) {
+          openingFrameRef.current = window.requestAnimationFrame(glide);
+        } else {
+          element.scrollTop = target;
+          openingFrameRef.current = null;
         }
-        openingFrameRef.current = window.requestAnimationFrame(settle);
       };
-      openingFrameRef.current = window.requestAnimationFrame(settle);
+      openingFrameRef.current = window.requestAnimationFrame(glide);
     };
     openingFrameRef.current = window.requestAnimationFrame(followOpening);
     return () => {
@@ -701,10 +709,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       }
     };
   }, [replyStreaming, hasVisibleReplyText, streamingReplyId]);
-  // Short replies that finish before 180px, or a stopped reply, lock at once when streaming ends.
+  // Short replies that finish before 240px, or a stopped reply, hold still at once when done.
   useEffect(() => {
     if (replyStreaming || !openedReplyIdRef.current) return;
-    openingTargetRef.current = null;
     if (openingFrameRef.current !== null) {
       window.cancelAnimationFrame(openingFrameRef.current);
       openingFrameRef.current = null;
@@ -712,10 +719,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     autoScrollLockedRef.current = true;
   }, [replyStreaming]);
   const holdStreamScroll = useCallback(
-    (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) => {
-      if (openingTargetRef.current !== null) return openingTargetRef.current;
-      return autoScrollLockedRef.current ? scrollElement.scrollTop : target;
-    },
+    (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) =>
+      autoScrollLockedRef.current ? scrollElement.scrollTop : target,
     [],
   );
 
