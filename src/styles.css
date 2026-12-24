@@ -338,9 +338,10 @@
 .pi-splash-tagline { margin-bottom: max(3rem, env(safe-area-inset-bottom)); text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65); }
 
 /* Greeting sanctuary: welcome card over the fixed, veiled cosmic Om backdrop. */
-.pi-greeting-stage { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; overscroll-behavior-y: contain; }
+/* Smooth 120 FPS vertical scroll on the welcome screen; the fixed backdrop stays put because this stage has no transform. */
+.pi-greeting-stage { position: relative; isolation: isolate; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; min-height: 100svh; height: 100dvh; padding-bottom: 44px; background-color: #050916; overscroll-behavior-y: contain; touch-action: pan-y; will-change: scroll-position; }
 .pi-greeting-orbit { position: absolute; inset: -20%; z-index: -1; pointer-events: none; background: radial-gradient(60% 42% at 50% 26%, color-mix(in oklab, var(--sanctuary-gold) 15%, transparent), transparent 70%); }
-.pi-greeting-wrap { width: 100%; max-width: 640px; }
+.pi-greeting-wrap { width: 100%; max-width: 640px; margin-inline: auto; margin-block: auto; }
 /* Solid soft-glass card without borders or divider lines, so no line artifact can appear on mobile. */
 .pi-greeting-card { position: relative; overflow: hidden; border: 0; border-radius: 1.5rem; background: linear-gradient(180deg, rgba(7, 11, 24, 0.72) 0%, rgba(5, 9, 22, 0.8) 100%); box-shadow: var(--shadow-card-value), 0 0 46px -18px color-mix(in oklab, var(--sanctuary-gold) 45%, transparent); padding: 1.6rem; }
 .pi-greeting-logo { filter: drop-shadow(0 0 14px rgba(255, 214, 128, 0.35)); }

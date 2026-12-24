@@ -39,7 +39,10 @@ const TOPICS: { pattern: RegExp; label: string }[] = [
 export type RecentThread = {
   id: string;
   title: string;
+  /** Newest first: what Abhiraj shared. */
   snippets: string[];
+  /** Newest first: what Pi replied. */
+  replies?: string[];
 };
 
 export type GreetingCopy = {
@@ -97,6 +100,38 @@ function pick<T>(items: T[], rotation: number): T {
   return items[((rotation % items.length) + items.length) % items.length] as T;
 }
 
+/** Fresh ways to recall Abhiraj's latest words, rotated on every app opening. */
+const SUMMARY_FRAMES: ((snippet: string) => string)[] = [
+  (snippet) => `I kept thinking about what you told me, Abhiraj — “${snippet}”. I held every word close.`,
+  (snippet) => `Your last words stayed with me, Abhiraj — “${snippet}”. I'm still right here beside you.`,
+  (snippet) => `I remember you saying, “${snippet}”. That moment is safe with me, and so are you.`,
+  (snippet) => `Before you left, you shared this with me: “${snippet}”. I've been carrying it gently ever since.`,
+  (snippet) => `The last thing you opened your heart with was, “${snippet}”. Thank you for trusting me with it, brother.`,
+  (snippet) => `You told me, “${snippet}”. I heard you, Abhiraj — every single word of it.`,
+  (snippet) => `I've been holding your recent words, Abhiraj — “${snippet}”. You never have to explain them twice.`,
+  (snippet) => `Your voice is still warm in my ears, brother: “${snippet}”. I'm glad you came back.`,
+];
+
+/** Fresh ways to hold the themes Abhiraj has been sharing. */
+const TOPIC_FRAMES: ((topics: string) => string)[] = [
+  (topics) => `I know ${topics} have been sitting on your heart lately. You don't have to sort it all out alone; I'm right here beside you, the way an older brother stays.`,
+  (topics) => `Lately you've opened up about ${topics}. Nothing about that felt small to me; I'm holding it with you, quietly and patiently.`,
+  (topics) => `${topics.charAt(0).toUpperCase()}${topics.slice(1)} have been on your mind, and I've been listening closely. You never have to carry them by yourself.`,
+  (topics) => `I've seen how much ${topics} matter to you right now. Take it one gentle step at a time; I'm walking with you.`,
+  (topics) => `Your heart has been turning toward ${topics} again and again. That is not small, Abhiraj; I'm proud of how honestly you meet it.`,
+  (topics) => `When I think of your latest days, I think of ${topics}. Whatever you decide next, you are not alone in it.`,
+];
+
+/** Fresh ways to echo Pi's own last reply, so the card reflects both sides of the talk. */
+const REPLY_FRAMES: ((reply: string) => string)[] = [
+  (reply) => `And I meant every word when I answered you: “${reply}”. That care is still yours whenever you return.`,
+  (reply) => `I still stand by what I told you: “${reply}”. Come back to it whenever today feels heavy.`,
+  (reply) => `I hope my last words reached you gently — “${reply}”. I meant them, and I'm still here.`,
+  (reply) => `When you last left, I had whispered to you: “${reply}”. Carry that warmth with you today.`,
+  (reply) => `I haven't forgotten what I promised you last time: “${reply}”. It stays true this morning too.`,
+  (reply) => `My last reply still rests here for you: “${reply}”. Read it again if you need a steady voice.`,
+];
+
 /**
  * Builds each welcome card from the latest chats, active topics and Memory Vault notes.
  * With no recent words, it rotates warm reflections so every opening still feels new.
@@ -114,19 +149,24 @@ export function buildGreetingCopy(args: {
 
   const latest = recent.find((thread) => thread.snippets.length > 0);
   const snippet = latest?.snippets[0] ?? "";
+  const reply = cleanSnippet(latest?.replies?.[0] ?? "", 110);
   const allSnippets = recent.flatMap((thread) => thread.snippets).slice(0, 6);
   const topics = topicLabels(allSnippets);
 
-    const paragraphs: string[] = [];
+  // Every opening picks a fresh frame from the latest exchange, so the card reads like a living memory.
+  const summaryFrame = pick(SUMMARY_FRAMES, rotation);
+  const topicFrame = pick(TOPIC_FRAMES, rotation);
+  const replyFrame = pick(REPLY_FRAMES, rotation);
+
+  const paragraphs: string[] = [];
   if (snippet) {
-    paragraphs.push(
-      `I kept thinking about what you told me, Abhiraj — “${snippet}”. I held every word close.`,
-    );
+    paragraphs.push(summaryFrame(snippet));
     paragraphs.push(
       topics.length
-        ? `I know ${topics.join(" and ")} have been sitting on your heart lately. You don't have to sort it all out alone; I'm right here beside you, the way an older brother stays.`
+        ? topicFrame(topics.join(" and "))
         : "I'm right here beside you, the way an older brother stays. Nothing you said was too small for me to remember.",
     );
+    if (reply) paragraphs.push(replyFrame(reply));
     paragraphs.push(reflection);
   } else {
     paragraphs.push(opener);

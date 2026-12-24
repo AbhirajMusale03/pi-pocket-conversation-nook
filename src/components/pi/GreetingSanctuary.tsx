@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { buildGreetingCopy, cleanSnippet, type RecentThread } from "@/lib/pi/greeting";
 import { messageText } from "@/lib/pi/moments";
-import { loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
+import { ETERNAL_THREAD_ID, loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
 import { cn } from "@/lib/utils";
 
 import { PiEmblem } from "./PiEmblem";
@@ -14,21 +14,41 @@ type GreetingSanctuaryProps = {
   onEnter: () => void;
 };
 
-/** Reads the newest user words from recent chats so the card reflects today's heart. */
+/** Reads the latest back-and-forth from a thread, newest first, so the card reflects real talk. */
+function threadToRecent(thread: { id: string; title: string }): RecentThread {
+  const messages = loadMessages(thread.id);
+  const snippets: string[] = [];
+  const replies: string[] = [];
+  for (let i = messages.length - 1; i >= 0 && (snippets.length < 4 || replies.length < 2); i--) {
+    const message = messages[i];
+    if (!message) continue;
+    const text = cleanSnippet(messageText(message), 140);
+    if (!text) continue;
+    if (message.role === "user") {
+      if (snippets.length < 4) snippets.push(text);
+    } else if (message.role === "assistant") {
+      if (replies.length < 2) replies.push(text);
+    }
+  }
+  return { id: thread.id, title: thread.title, snippets, replies };
+}
+
+/** The eternal pi-sanctuary conversation comes first; other saved chats fill in if it is empty. */
 function recentThreadWords(threads: ReturnType<typeof useThreads>): RecentThread[] {
-  return [...threads]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, 4)
-    .map((thread) => ({
-      id: thread.id,
-      title: thread.title,
-      snippets: [...loadMessages(thread.id)]
-        .reverse()
-        .filter((message) => message.role === "user")
-        .map((message) => cleanSnippet(messageText(message)))
-        .filter(Boolean)
-        .slice(0, 4),
-    }));
+  const seen = new Set<string>();
+  const ordered: { id: string; title: string }[] = [];
+  const eternal = threads.find((thread) => thread.id === ETERNAL_THREAD_ID);
+  ordered.push(eternal ?? { id: ETERNAL_THREAD_ID, title: "Our conversation" });
+  seen.add(ETERNAL_THREAD_ID);
+  for (const thread of [...threads].sort((a, b) => b.updatedAt - a.updatedAt)) {
+    if (seen.has(thread.id)) continue;
+    seen.add(thread.id);
+    ordered.push({ id: thread.id, title: thread.title });
+    if (ordered.length >= 4) break;
+  }
+  return ordered
+    .map(threadToRecent)
+    .filter((thread) => thread.snippets.length > 0 || (thread.replies?.length ?? 0) > 0);
 }
 
 export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
@@ -37,22 +57,23 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
   // One new rotation per opening, saved on this device, so even fresh days feel different.
   const [rotation] = useState(() => nextGreetingRotation());
 
+  const recent = useMemo(() => recentThreadWords(threads), [threads]);
   const copy = useMemo(
     () =>
       buildGreetingCopy({
         threads,
         memories,
-        recent: recentThreadWords(threads),
+        recent,
         rotation,
       }),
-    [threads, memories, rotation],
+    [threads, memories, recent, rotation],
   );
 
   return (
-    <main className="pi-greeting-stage dark parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
+    <main className="pi-greeting-stage dark parchment-wash flex flex-col justify-start px-4 py-8 sm:px-6">
       <SanctuaryBackdrop />
       <div className="pi-greeting-orbit" aria-hidden="true" />
-      <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
+      <section className="pi-greeting-wrap relative z-10 my-auto animate-rise" aria-labelledby="greeting-title">
         <div
           className="pi-greeting-action pi-greeting-hero flex cursor-pointer flex-col items-center text-center"
           onClick={onEnter}
