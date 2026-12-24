@@ -91,18 +91,11 @@ function TypingIndicator({ leaving }: { leaving: boolean }) {
     <div
       role="status"
       aria-live="polite"
-      aria-label="Pi is thinking and typing"
+      aria-label="Pi is typing"
       className={cn("pi-typing", leaving && "pi-typing-leaving")}
     >
       <PiLogo className="pi-typing-logo" />
-      <p className="pi-typing-text">
-        <span>Pi is thinking &amp; typing</span>
-        <span className="pi-typing-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-      </p>
+      <p className="pi-typing-text">Pi is typing</p>
     </div>
   );
 }
@@ -286,7 +279,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const saveEdit = async (value: string) => {
     if (!editing || busy) throw new Error("Wait until Pi finishes replying.");
     const next = editedConversation(messages, editing.id, value);
-    if (editing.role === "user" && messages.length > next.length && !window.confirm("Replace all replies after this message with a fresh response?")) return;
     if (editing.role === "assistant") await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
     saveThreadMessages(threadId, next);
     dirty.current = true; setMessages(next);
@@ -296,7 +288,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   return (
     <div
-      className={cn("pi-sanctuary dark parchment-wash flex h-dvh flex-col", settings.performance && "pi-performance")}
+      className="pi-sanctuary dark parchment-wash flex h-dvh flex-col"
       style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
       <SanctuaryBackdrop />

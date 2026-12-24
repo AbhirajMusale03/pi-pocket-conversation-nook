@@ -22,7 +22,7 @@ export type Settings = {
   theme: Theme;
   /** Reading size of Pi's replies, in px. */
   textSize: number;
-  /** ⚡ Ultra performance mode (GPU layers, lighter rendering). */
+  /** Smooth GPU rendering is always on; kept so old saved settings still load. */
   performance: boolean;
   /** Optional preferred OpenRouter model tried first ("" = Pi's own blend). */
   model: string;

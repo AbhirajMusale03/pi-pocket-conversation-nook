@@ -171,7 +171,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <div className="pi-scroll-surface flex-1 space-y-4 overflow-y-auto px-4 py-4">
           {(onOpenChats || onLiveCall) && (
             <Section title="Chats & Talk Live" icon={<MessageCircleHeart className="size-4" />}>
               {onOpenChats && (
@@ -191,7 +191,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
             <AccountCard />
           </Section>
 
-          <Section title="Reading & Performance" icon={<BookOpen className="size-4" />}>
+          <Section title="Reading" icon={<BookOpen className="size-4" />}>
             <ReadingControls />
           </Section>
           <Section title="Daily Warm Reminders" icon={<Sparkles className="size-4" />}><DailyReminders /></Section>
