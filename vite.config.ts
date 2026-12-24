@@ -34,7 +34,7 @@ export default defineConfig({
         devOptions: { enabled: false },
         workbox: {
           // Bump this cache version so installed app updates drop old cached assets and pages.
-          cacheId: "pi-cosmos-v2",
+          cacheId: "pi-cosmos-v3",
           // Server-rendered app: no index.html shell to fall back to.
           navigateFallback: null,
           // Public files are served by the host, not emitted into dist, so do not precache a
@@ -53,7 +53,7 @@ export default defineConfig({
                 !url.pathname.startsWith("/api/"),
               handler: "NetworkFirst",
               options: {
-                cacheName: "pi-pages-v2",
+                cacheName: "pi-pages-v3",
                 networkTimeoutSeconds: 4,
               },
             },
@@ -61,13 +61,13 @@ export default defineConfig({
               // Hashed build assets never change.
               urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/assets/"),
               handler: "CacheFirst",
-              options: { cacheName: "pi-assets-v2", expiration: { maxEntries: 200 } },
+              options: { cacheName: "pi-assets-v3", expiration: { maxEntries: 200 } },
             },
             {
               urlPattern: ({ url }) =>
                 url.origin === "https://fonts.googleapis.com" || url.origin === "https://fonts.gstatic.com",
               handler: "StaleWhileRevalidate",
-              options: { cacheName: "pi-fonts-v2", expiration: { maxEntries: 20 } },
+              options: { cacheName: "pi-fonts-v3", expiration: { maxEntries: 20 } },
             },
           ],
         },

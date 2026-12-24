@@ -259,10 +259,21 @@
 @keyframes pi-mind-sweep { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
 @media (prefers-reduced-motion: reduce) { .pi-mind-lotus, .pi-mind-glow, .pi-mind-step-dot, .pi-mind-step-text, .pi-mind-dots i, .pi-mind-progress::after { animation: none; } .pi-reflection-panel { transition: none; } }
 
-/* Still golden 4-point and 5-point stars: one pointer-inert canvas drawn once, no motion, lines or trails. */
-.pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; contain: strict; }
+/* Gentle golden 4-point and 5-point starfall: pure CSS GPU transforms, no canvas loop, no lines or trails. */
+.pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; overflow: hidden; contain: strict; }
 .pi-starfall-backdrop { z-index: 1; }
 .pi-starfall-layer { z-index: 2; }
+.pi-star { position: absolute; top: 0; display: block; opacity: var(--pi-star-alpha, 0.6); will-change: transform, opacity; transform: translate3d(0, -12vh, 0); animation: pi-star-fall var(--pi-star-duration, 24s) linear var(--pi-star-delay, 0s) infinite both, pi-star-breathe var(--pi-star-breathe-duration, 5.5s) ease-in-out var(--pi-star-breathe-delay, 0s) infinite; }
+/* Soft warm aura around each star, kept separate from the clipped star shape. */
+.pi-star::before { content: ""; position: absolute; inset: -70%; border-radius: 9999px; pointer-events: none; background: radial-gradient(closest-side, rgba(255, 200, 70, 0.48) 0%, rgba(255, 200, 70, 0.16) 46%, rgba(255, 200, 70, 0) 100%); }
+.pi-star[data-tone="1"]::before { background: radial-gradient(closest-side, rgba(245, 192, 92, 0.48) 0%, rgba(245, 192, 92, 0.16) 46%, rgba(245, 192, 92, 0) 100%); }
+.pi-star-body { position: absolute; inset: 0; display: block; background: linear-gradient(135deg, #FFD700 0%, #F5C767 100%); }
+.pi-star[data-tone="1"] .pi-star-body { background: linear-gradient(135deg, #F5C767 0%, #FFD700 100%); }
+.pi-star[data-kind="four"] .pi-star-body { clip-path: polygon(50% 0%, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0% 50%, 40% 40%); }
+.pi-star[data-kind="five"] .pi-star-body { clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+@keyframes pi-star-fall { from { transform: translate3d(0, -12vh, 0); } to { transform: translate3d(var(--pi-star-drift, 0px), 112vh, 0); } }
+@keyframes pi-star-breathe { 0%, 100% { opacity: calc(var(--pi-star-alpha, 0.6) * 0.45); } 50% { opacity: var(--pi-star-alpha, 0.6); } }
+@media (prefers-reduced-motion: reduce) { .pi-star { animation-play-state: paused; } }
 
 /* Sacred splash: deep cosmic dark with the golden lotus Pi logo shining like a guiding beacon of light. */
 .pi-sacred-splash { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; background-image: radial-gradient(70% 46% at 50% 34%, rgba(255, 196, 92, 0.2) 0%, rgba(120, 80, 200, 0.1) 34%, transparent 68%), radial-gradient(120% 90% at 50% 42%, #0b1a44 0%, #060d24 48%, #03060f 100%); background-size: cover; background-position: center center; background-repeat: no-repeat; }
