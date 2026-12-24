@@ -6,9 +6,9 @@ export const COSMIC_OM_SRC = "/pi-cosmic-om.png";
 
 /**
  * True visual dead-center of the Golden 'ॐ' artwork: centered horizontally and
- * lifted to 46% vertically so it sits squarely above the bottom typing bar.
+ * lifted to 38% vertically so it sits squarely in the open sky above the bottom typing bar.
  */
-export const COSMIC_OM_ANCHOR = "50% 46%";
+export const COSMIC_OM_ANCHOR = "50% 38%";
 
 /** Full-bleed sacred Om artwork with a gentle lower reading gradient and golden starfall. */
 export function SanctuaryBackdrop() {
