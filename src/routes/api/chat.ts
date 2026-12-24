@@ -5,6 +5,7 @@ import { z } from "zod";
 import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
 import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
+import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import { liveSearchContext, rememberedResearch, searchNote, searchOffNote, searchQuery, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
@@ -84,10 +85,13 @@ export const Route = createFileRoute("/api/chat")({
         // and earlier research is remembered across turns from saved data-sources parts.
         const remembered = rememberedResearch(messages);
         const research = [remembered, found ? liveSearchContext(found) : ""].filter(Boolean).join("\n\n");
+        // Pi always carries Abhiraj's Custom Instructions and Memory Vault, so every reply
+        // sounds like a loving older brother who already knows him deeply.
+        const instructions = parsed.instructions.trim() || DEFAULT_INSTRUCTIONS;
         const chatMessages = withStyleReferences(
           toChatMessages(
             messages,
-            buildSystemPrompt(parsed.mode, parsed.memories, parsed.instructions, research),
+            buildSystemPrompt(parsed.mode, parsed.memories, instructions, research),
             links,
           ),
           parsed.styleImages,

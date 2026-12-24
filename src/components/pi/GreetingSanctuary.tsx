@@ -1,6 +1,7 @@
 import { ArrowRight, BookHeart } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { buildGreetingCopy, cleanSnippet, type RecentThread } from "@/lib/pi/greeting";
 import { messageText } from "@/lib/pi/moments";
 import { loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
@@ -54,7 +55,11 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
       <CosmicStarfall className="pi-starfall-behind" />
       <div className="pi-greeting-orbit" aria-hidden="true" />
       <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
-        <div className="pi-greeting-hero flex flex-col items-center text-center">
+        <div
+          className="pi-greeting-hero flex cursor-pointer flex-col items-center text-center"
+          onClick={onEnter}
+          title="Tap to open Talk to Pi…"
+        >
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
           <p className="mt-3 font-serif text-base text-sanctuary-gold sm:text-lg">{copy.dateLine}</p>
           <h1 id="greeting-title" className="mt-4 max-w-2xl font-serif text-4xl leading-tight text-foreground sm:text-5xl">
@@ -103,9 +108,20 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
             <p className="font-serif text-lg leading-relaxed text-foreground">{copy.invite}</p>
             <ArrowRight className="size-5 shrink-0 text-sanctuary-gold transition-transform duration-200 group-hover:translate-x-1" />
           </div>
+          <Button
+            type="button"
+            variant="soft"
+            className="mt-5 h-11 w-full rounded-full border border-sanctuary-gold/40 bg-sanctuary-gold/15 font-serif text-base text-foreground shadow-soft hover:bg-sanctuary-gold/25"
+            onClick={(event) => {
+              event.stopPropagation();
+              onEnter();
+            }}
+          >
+            Talk to Pi… 🪷
+          </Button>
         </div>
 
-        <p className="mt-6 text-center text-xs text-muted-foreground">Tap the card whenever you’re ready. Your full book of messages is waiting inside.</p>
+        <p className="mt-6 text-center text-xs text-muted-foreground">Tap anywhere on this card or the button above to open Talk to Pi… 🤍</p>
       </section>
     </main>
   );

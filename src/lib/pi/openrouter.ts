@@ -36,7 +36,6 @@ export const MAX_TOKENS = 3000;
 /** OpenRouter's smart free router first, then warm human-like free models. */
 export const FREE_MODELS = [
   "openrouter/free",
-  "nousresearch/hermes-3-llama-3.1-405b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
   "mistralai/mistral-small-3.1-24b-instruct:free",

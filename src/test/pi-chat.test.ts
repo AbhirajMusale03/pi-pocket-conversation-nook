@@ -33,7 +33,6 @@ describe("Pi model fallback", () => {
   it("uses openrouter/free first, then the human-like free models", () => {
     expect(FREE_MODELS).toEqual([
       "openrouter/free",
-      "nousresearch/hermes-3-llama-3.1-405b:free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
       "mistralai/mistral-small-3.1-24b-instruct:free",

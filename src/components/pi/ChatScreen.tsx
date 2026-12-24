@@ -195,6 +195,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     }
   }, [status, threadId]);
 
+  // Entering from the Welcome card lands straight in the Talk to Pi… box.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
   const newChat = () => navigate({ to: "/chat/$threadId", params: { threadId: nanoid(10) } });
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
