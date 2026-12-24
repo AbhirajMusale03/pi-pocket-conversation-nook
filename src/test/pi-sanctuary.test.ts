@@ -13,9 +13,9 @@ const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 
 const response = () => new Response('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n');
 
 describe('Sanctuary streaming', () => {
-  it('fails over at exactly 6000ms without a first token', async () => {
+  it('fails over at exactly 10000ms without a first token', async () => {
     vi.useFakeTimers();
-    expect(FIRST_TOKEN_MS).toBe(6000);
+    expect(FIRST_TOKEN_MS).toBe(10_000);
     const calls: string[] = [];
     const fetchImpl: typeof fetch = async (_url, init) => {
       calls.push(JSON.parse(String(init?.body)).model);
@@ -24,7 +24,7 @@ describe('Sanctuary streaming', () => {
     };
     let text = '';
     const result = streamWithFallback({ ...base, fetchImpl, onDelta: delta => { text += delta; } });
-    await vi.advanceTimersByTimeAsync(5999);
+    await vi.advanceTimersByTimeAsync(9999);
     expect(calls).toEqual([FREE_MODELS[0]]);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toEqual({ model: FREE_MODELS[1] });

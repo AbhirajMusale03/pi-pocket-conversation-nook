@@ -1,10 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { nanoid } from "nanoid";
 import { useEffect, useState } from "react";
 
 import { PiSplash } from "@/components/pi/PiSplash";
 import { preloadChatScreen } from "@/lib/pi/chat-screen-loader";
-import { getThreads } from "@/lib/pi/storage";
+import { ensureEternalThread } from "@/lib/pi/storage";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -26,13 +25,8 @@ export const Route = createFileRoute("/")({
 const SPLASH_MS = 600;
 const FADE_MS = 160;
 
-function latestThreadId(): string {
-  const [latest] = [...getThreads()].sort((a, b) => b.updatedAt - a.updatedAt);
-  return latest?.id ?? nanoid(10);
-}
-
 /**
- * The sacred splash rests for just 0.6 seconds, then opens the greeting for the latest chat.
+ * The sacred splash rests for just 0.6 seconds, then opens the greeting for the one eternal thread.
  * Session restore runs separately in the background; launch never waits on the network.
  */
 function Index() {
@@ -43,7 +37,7 @@ function Index() {
     void preloadChatScreen();
     const fade = window.setTimeout(() => setLeaving(true), SPLASH_MS - FADE_MS);
     const go = window.setTimeout(() => {
-      void navigate({ to: "/chat/$threadId", params: { threadId: latestThreadId() }, replace: true });
+      void navigate({ to: "/chat/$threadId", params: { threadId: ensureEternalThread() }, replace: true });
     }, SPLASH_MS);
     return () => {
       window.clearTimeout(fade);

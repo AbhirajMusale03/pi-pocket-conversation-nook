@@ -13,7 +13,6 @@ import {
   Smartphone,
   Sparkles,
   Sun,
-  Trash2,
   Upload,
 } from "lucide-react";
 import { useRef, useState } from "react";
@@ -22,14 +21,13 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { documentsToMemories, processFiles } from "@/lib/pi/attachments";
-import { deleteCloudItem, useAccount } from "@/lib/pi/cloud-sync";
+import { useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
 import { downloadMemoriesPdf } from "@/lib/pi/export-pdf";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import {
   addMemories,
   importBackup,
-  removeMemory,
   updateSettings,
   useMemories,
   useSettings,
@@ -139,16 +137,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
       toast.error(error instanceof Error ? error.message : "Couldn't save that file.");
     } finally {
       setSavingFiles(false);
-    }
-  };
-
-  const forget = async (id: string, name: string) => {
-    try {
-      await removeMemory(id);
-      await deleteCloudItem("memories", id);
-      toast(`Removed ${name} from this device and your backup.`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't remove that memory.");
     }
   };
 
@@ -287,9 +275,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
                         </span>
                       )}
                     </span>
-                    <Button variant="quiet" size="icon-sm" aria-label={`Forget ${memory.name}`} onClick={() => void forget(memory.id, memory.name)}>
-                      <Trash2 />
-                    </Button>
                   </li>
                 ))}
               </ul>

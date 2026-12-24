@@ -15,6 +15,8 @@
  * one cohesive brief that Pi keeps in mind across the conversation.
  */
 
+import { istTimeSnapshot, wantsLiveTime } from "./awareness";
+
 export type SearchResult = { title: string; url: string; snippet: string; source: string };
 export type SearchOutcome = { query: string; results: SearchResult[]; brief?: string };
 export type FirecrawlConfig = { apiKey: string; lovableKey?: string | undefined };
@@ -37,7 +39,7 @@ const TRIGGER =
 
 /** Real-time facts and current events: Pi needs live research for these. */
 const REALTIME =
-  /\b(current|currently|right now|today's|tonight|breaking|live|recent|recently|this (week|month|year)|update|updates|score|scores|match|matches|weather|temperature|forecast|price|prices|cost|rate|rates|stock|stocks|market|result|results|schedule|timetable|exam|exams|syllabus|admission|cutoff|merit list|release date|launch date|2025|2026|2027)\b|आज|आताच|सध्याच|हवामान|बातमी|खबर|निकाल/i;
+  /\b(current|currently|right now|today's|tonight|breaking|live|recent|recently|this (week|month|year)|update|updates|score|scores|match|matches|weather|temperature|forecast|price|prices|cost|rate|rates|stock|stocks|market|result|results|schedule|timetable|exam|exams|syllabus|admission|cutoff|merit list|release date|launch date|2025|2026|2027)\b|\b(?:what\s+(?:time|date|day)|which\s+day|current\s+(?:time|date)|today'?s?\s+(?:date|time)|time\s+now|date\s+today|day\s+today|clock)\b|आज|आताच|सध्याच|हवामान|बातमी|खबर|निकाल/i;
 
 /** Study topics and specific factual queries. */
 const FACTUAL =
@@ -957,12 +959,24 @@ export function synthesizeBrief(query: string, results: SearchResult[]): string 
 /* Parallel multi-source collection                                    */
 /* ------------------------------------------------------------------ */
 
+/** Authoritative zero-key clock result so Google Search queries for live IST time and date stay exact. */
+function liveIstSearchResult(): SearchResult {
+  const t = istTimeSnapshot();
+  return {
+    title: "Live IST clock & calendar (verified now)",
+    url: googleSearchUrl("current time in India IST"),
+    snippet: `Exact current time in India (IST): ${t.time} IST on ${t.weekday}, ${t.date}. Exact day of the week: ${t.weekday}. Today's date: ${t.date}. Current month: ${t.month}. Current year: ${t.year}.`,
+    source: "Live IST Clock",
+  };
+}
+
 export async function webSearch(
   text: string,
   opts: { fetchImpl?: typeof fetch; firecrawl?: FirecrawlConfig | undefined } = {},
 ): Promise<SearchOutcome> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const query = searchQuery(text);
+  const timeResults = wantsLiveTime(text) ? [liveIstSearchResult()] : [];
 
   // Every zero-key source runs in parallel so live facts arrive before the model is called.
   const [google, bing, wiki, fandomResults, duckWeb, duck, newsJina, newsRss, full] = await Promise.all([
@@ -990,7 +1004,7 @@ export async function webSearch(
   );
 
   const seen = new Set<string>();
-  const results = [...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...news]
+  const results = [...timeResults, ...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...news]
     .map((r) => ({
       title: cleanText(r.title).slice(0, 180),
       url: /^https?:\/\//i.test(r.url) ? r.url : "",

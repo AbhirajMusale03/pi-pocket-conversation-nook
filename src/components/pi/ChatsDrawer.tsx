@@ -12,7 +12,6 @@ import {
   Settings2,
   Smartphone,
   SquarePen,
-  Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -21,10 +20,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { useAccount, deleteCloudItem } from "@/lib/pi/cloud-sync";
+import { useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
 import { promptInstall, useInstall } from "@/lib/pi/install";
-import { deleteThread, loadMessages, togglePin, updateSettings, useMemories, useSettings, useThreads } from "@/lib/pi/storage";
+import { loadMessages, togglePin, updateSettings, useMemories, useSettings, useThreads } from "@/lib/pi/storage";
 import type { Thread } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
@@ -77,18 +76,6 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
       return;
     }
     openSettings();
-  };
-
-  const removeThread = async (thread: Thread) => {
-    if (!window.confirm("Delete this chat from this device and your cloud backup?")) return;
-    try {
-      await deleteCloudItem("chat_sessions", thread.id);
-      deleteThread(thread.id);
-      toast("Chat deleted");
-      if (thread.id === activeId) onNewChat();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't delete this chat from the backup.");
-    }
   };
 
   return (
@@ -164,9 +151,6 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
                     onClick={() => togglePin(thread.id)}
                   >
                     <Pin className={thread.pinned ? "fill-current text-forest-soft" : ""} />
-                  </Button>
-                  <Button variant="quiet" size="icon-sm" aria-label={`Delete "${thread.title}"`} onClick={() => void removeThread(thread)}>
-                    <Trash2 />
                   </Button>
                 </li>
               ))}

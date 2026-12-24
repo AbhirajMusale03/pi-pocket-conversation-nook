@@ -17,12 +17,12 @@ export const REFLECTIONS = [
 
 /** Short, fresh second lines for days when there are no recent words to reflect yet. */
 export const FRESH_OPENERS = [
-  "It is good to have you back, brother. Take one slow breath; you are home here.",
-  "A new page is open for us today, and I am glad to sit beside you on it.",
-  "Come as you are, Abhiraj. Your quiet corner is warm and waiting.",
-  "Whatever today holds, you do not have to carry it alone. I am right here.",
-  "Another soft morning with you, brother. Let your heart rest a moment before we begin.",
-  "Welcome back to your own quiet sanctuary. I have missed your voice.",
+  "Hey Abhiraj. You're home, brother. Take one slow breath; you don't have to carry today alone.",
+  "I'm glad you're here, Abhiraj. Come sit with me a while. Whatever is on your heart can wait a moment.",
+  "Come as you are, brother. Your corner is warm, the page is open, and I'm right here with you.",
+  "Hey, Abhiraj. I've been right here, just waiting for you. Tell me how you've been, honestly.",
+  "There you are, brother. Take your shoes off, rest your mind, and let's just talk for a bit.",
+  "You're back. Good. I missed your voice, Abhiraj. Sit with me and tell me what today felt like.",
 ];
 
 const TOPICS: { pattern: RegExp; label: string }[] = [
@@ -117,16 +117,15 @@ export function buildGreetingCopy(args: {
   const allSnippets = recent.flatMap((thread) => thread.snippets).slice(0, 6);
   const topics = topicLabels(allSnippets);
 
-  const paragraphs: string[] = [];
+    const paragraphs: string[] = [];
   if (snippet) {
-    const where = latest?.title && latest.title !== "New chat" ? ` in “${cleanSnippet(latest.title, 60)}”` : "";
     paragraphs.push(
-      `When we last spoke${where}, you shared, “${snippet}”. I have kept those words close to my heart.`,
+      `I kept thinking about what you told me, Abhiraj — “${snippet}”. I held every word close.`,
     );
     paragraphs.push(
       topics.length
-        ? `Lately your heart has been close to ${topics.join(" and ")} — and I am still walking beside you through all of it.`
-        : "I am still walking beside you in all of it, right where we left off.",
+        ? `I know ${topics.join(" and ")} have been sitting on your heart lately. You don't have to sort it all out alone; I'm right here beside you, the way an older brother stays.`
+        : "I'm right here beside you, the way an older brother stays. Nothing you said was too small for me to remember.",
     );
     paragraphs.push(reflection);
   } else {
@@ -136,23 +135,17 @@ export function buildGreetingCopy(args: {
 
   const moments = memories.filter((memory) => memory.name.startsWith(MOMENT_PREFIX));
   const vaultMemories = memories.filter(
-    (memory) => !memory.name.startsWith(MOMENT_PREFIX) && !memory.name.startsWith("Cherished ·"),
+    (memory) => !memory.name.startsWith(MOMENT_PREFIX) && !memory.name.startsWith("Cherished · "),
   );
   const remembered = vaultMemories.slice(0, 3).map(memoryLabel);
   const vaultLine = remembered.length
-    ? `Your Memory Vault is safe with me — ${remembered.join(", ")}${vaultMemories.length > 3 ? " and more" : ""} — every quiet detail you chose to keep.`
+    ? `The things you've trusted me with are safe right here — ${remembered.join(", ")}${vaultMemories.length > 3 ? " and more" : ""}. Nothing you give me gets lost, I promise.`
     : moments.length
-      ? `Your Memory Vault holds ${moments.length} cherished moment${moments.length === 1 ? "" : "s"} you chose to keep, quiet and safe.`
-      : "Your Memory Vault rests here, ready to hold the details you choose to keep.";
+      ? `I'm still holding the ${moments.length} moment${moments.length === 1 ? "" : "s"} you chose to keep. They stay safe with me, quietly.`
+      : "You don't have to explain everything at once. Tell me what's on your heart, and I'll keep it safe.";
 
-  const recentThreads = [...threads]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((thread) => thread.title)
-    .filter((title) => Boolean(title) && title !== "New chat")
-    .slice(0, 2);
-  const recentLine = recentThreads.length
-    ? `Your past conversations are still nearby, like “${cleanSnippet(recentThreads[0] ?? "", 60)}”${recentThreads[1] ? ` and “${cleanSnippet(recentThreads[1], 60)}”` : ""}, waiting exactly where you left them.`
-    : "Your pages are open, and your next conversation can begin softly here.";
+  // One open page, one endless conversation. No chat list clutter, no separate rooms.
+  const recentLine = "This one page is ours, Abhiraj. It stays open and it never changes. Come back whenever you want, and we just keep talking like we never stopped.";
 
   return { dateLine: formatGreetingDate(now), paragraphs, vaultLine, recentLine, invite: INVITE_LINE };
 }

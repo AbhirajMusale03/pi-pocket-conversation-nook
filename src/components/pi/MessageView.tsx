@@ -37,8 +37,6 @@ export const MessageView = memo(function MessageView({
   onRegenerate,
   onEdit,
   onBookmark,
-  onEnableSearch,
-  searchOn,
   busy,
 }: {
   message: PiUIMessage;
@@ -47,8 +45,6 @@ export const MessageView = memo(function MessageView({
   onRegenerate: () => void;
   onEdit: (message: PiUIMessage) => void;
   onBookmark: (message: PiUIMessage) => void;
-  onEnableSearch: (messageId: string) => void;
-  searchOn: boolean;
   busy: boolean;
 }) {
   const [copied, setCopied] = useState(false);
@@ -154,8 +150,7 @@ export const MessageView = memo(function MessageView({
   const hasSources = message.parts.some(
     (p) => p.type === "data-sources" && p.data.results.length > 0,
   );
-  const searchHint = message.parts.find((p) => p.type === "data-searchHint");
-  if (!text && !searchHint && !hasSources) return null;
+  if (!text && !hasSources) return null;
 
   return (
     <Message from="assistant" className="pi-message w-full max-w-full">
@@ -165,16 +160,6 @@ export const MessageView = memo(function MessageView({
           <div className="pi-prose pi-voice text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]">
             <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
           </div>
-        )}
-        {searchHint && searchHint.type === "data-searchHint" && !searchOn && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onEnableSearch(message.id)}
-            className="mt-2 flex w-fit items-center gap-1.5 rounded-full border border-primary/30 bg-pi-card px-3 py-1.5 text-xs text-foreground shadow-soft transition-colors hover:bg-accent disabled:opacity-60"
-          >
-            🌐 Turn On Google Search &amp; Research
-          </button>
         )}
         {!streaming && (
           <MessageActions className="-ml-1.5 mt-2 text-muted-foreground">
