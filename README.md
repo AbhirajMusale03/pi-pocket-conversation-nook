@@ -12,7 +12,7 @@ Create a deeply personalized, standalone mobile-first Android PWA / APK-ready we
 
 - Typography: Use 'Lora' (warm literary serif) for all of Pi's messages and greetings, paired with 'Inter' (clean sans-serif) for Abhiraj's chat bubbles and interface controls.
 
-- Full-Screen Native APK Feel: Configure a complete Web App Manifest (name: "Pi, Your Personal Ai", short_name: "Personal Pi", display: "standalone", orientation: "portrait", theme_color: "#163329", background_color: "#FAF7F2") with an embedded SVG app icon and Service Worker so it packages seamlessly into an Android APK via PWABuilder and runs full-screen with zero browser bars.
+- Full-Screen Native APK Feel: Configure a complete Web App Manifest (name: "Pi, Your Personal Ai", short_name: "Pi, Your Personal Ai", display: "standalone", orientation: "portrait", theme_color: "#163329", background_color: "#FAF7F2") with an embedded SVG app icon and Service Worker so it packages seamlessly into an Android APK via PWABuilder and runs full-screen with zero browser bars.
 
 
 

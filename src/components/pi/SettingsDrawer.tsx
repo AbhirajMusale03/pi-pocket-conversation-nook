@@ -20,13 +20,11 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { documentsToMemories, processFiles } from "@/lib/pi/attachments";
 import { deleteCloudItem, useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
 import { downloadMemoriesPdf } from "@/lib/pi/export-pdf";
-import { FREE_MODELS, OPTIONAL_MODELS } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import {
   addMemories,
@@ -254,26 +252,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
                 </Button>
               ))}
             </div>
-          </Section>
-
-          <Section title="Conversation Model" icon={<Brain className="size-4" />}>
-            <p className="mb-3 text-sm text-muted-foreground">
-              Automatic tries your free models in order. Paid choices work when your OpenRouter account has credits.
-            </p>
-            <Select value={settings.model || "automatic"} onValueChange={(model) => updateSettings({ model: model === "automatic" ? "" : model })}>
-              <SelectTrigger aria-label="Preferred conversation model" className="rounded-xl bg-background">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="automatic">Pi's automatic free-model blend</SelectItem>
-                {FREE_MODELS.map((model) => (
-                  <SelectItem key={model} value={model}>{model.split("/")[1] ?? model}</SelectItem>
-                ))}
-                {OPTIONAL_MODELS.map((model) => (
-                  <SelectItem key={model} value={model}>{model.split("/")[1] ?? model} · paid</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </Section>
 
           <Section title="Install Pi on your phone" icon={<Smartphone className="size-4" />}>

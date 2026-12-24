@@ -14,9 +14,9 @@ const LazyChatScreen = lazy(async () => {
 export const Route = createFileRoute("/chat/$threadId")({
   head: () => ({
     meta: [
-      { title: "Chat with Pi — Pi, Your Personal Ai" },
+      { title: "Pi, Your Personal Ai" },
       { name: "description", content: "A private, heart-to-heart conversation between Abhiraj and Pi." },
-      { property: "og:title", content: "Chat with Pi" },
+      { property: "og:title", content: "Pi, Your Personal Ai" },
       { property: "og:description", content: "A private, heart-to-heart conversation between Abhiraj and Pi 🤍" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
