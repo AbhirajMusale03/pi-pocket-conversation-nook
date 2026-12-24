@@ -565,19 +565,22 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     requestPiScrollToBottom();
   }, [keyboardOffset, messages.length, editingId]);
 
-  // Freeze auto-scrolling during streaming: while locked, the scroll target is the current
-  // position, so neither composer events nor content growth (resize) can move the viewport.
-  // The lock stays a moment longer after the reply ends, so final words and action icons
-  // never push the screen down either.
+  // Freeze auto-scrolling once Pi's reply is visible and streaming: while locked, the scroll
+  // target is the current position, so neither composer events nor content growth (resize) can
+  // move the viewport. The lock stays a moment longer after the reply ends, so final words and
+  // action icons never push the screen down either. During the "Pi is typing" pause the lock is
+  // off, so the one smooth Send scroll can bring Abhiraj's message and the typing indicator into
+  // clear view; after that the screen stays still while Pi types.
+  const replyStreaming = status === "streaming" && !holdReply;
   const autoScrollLockedRef = useRef(false);
   const streamUnlockTimerRef = useRef<number | null>(null);
-  if (status === "streaming") autoScrollLockedRef.current = true;
+  if (replyStreaming) autoScrollLockedRef.current = true;
   useEffect(() => {
     if (streamUnlockTimerRef.current !== null) {
       window.clearTimeout(streamUnlockTimerRef.current);
       streamUnlockTimerRef.current = null;
     }
-    if (status === "streaming") {
+    if (replyStreaming) {
       autoScrollLockedRef.current = true;
       return;
     }
@@ -591,7 +594,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         streamUnlockTimerRef.current = null;
       }
     };
-  }, [status]);
+  }, [replyStreaming]);
   const holdStreamScroll = useCallback(
     (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) =>
       autoScrollLockedRef.current ? scrollElement.scrollTop : target,

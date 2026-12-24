@@ -375,8 +375,20 @@
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   overscroll-behavior-y: contain;
   overflow-anchor: none;
+  contain: layout style;
+}
+
+/* No shadow or filter recalculation on scroll-surface children during touch scrolling. */
+.pi-scroll-surface .pi-message,
+.pi-scroll-surface .pi-message *,
+.pi-scroll-surface .pi-typing,
+.pi-scroll-surface .pi-typing * {
+  filter: none !important;
+  -webkit-filter: none !important;
+  transition: none !important;
 }
 
 .pi-message {
