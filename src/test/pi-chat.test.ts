@@ -30,11 +30,13 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses openrouter/free first, then the human-like free models", () => {
+  it("uses the top large high-intelligence free models first", () => {
     expect(FREE_MODELS).toEqual([
-      "openrouter/free",
       "meta-llama/llama-3.3-70b-instruct:free",
+      "qwen/qwen-2.5-72b-instruct:free",
       "google/gemma-3-27b-it:free",
+      "deepseek/deepseek-r1-0528:free",
+      "openrouter/free",
       "mistralai/mistral-small-3.1-24b-instruct:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
@@ -343,7 +345,7 @@ describe("Pi model fallback", () => {
     expect(text).toBe("Warm 🌿");
   });
 
-  it("falls through GitHub Models, Gemini, OpenRouter, then the key-free routes in order", async () => {
+  it("falls through Gemini, GitHub Models, OpenRouter, then the key-free routes in order", async () => {
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -358,9 +360,9 @@ describe("Pi model fallback", () => {
       fetchImpl: impl,
       onDelta: (d) => (text += d),
     });
-    expect(urls[0]).toBe(GITHUB_MODELS_URL);
-    expect(urls.some((u) => u.startsWith(GEMINI_API_BASE))).toBe(true);
-    expect(urls.indexOf(GEMINI_API_BASE) === -1 && urls.findIndex((u) => u.startsWith(GEMINI_API_BASE)) < urls.indexOf(OPENROUTER_URL)).toBe(true);
+    expect(urls[0]?.startsWith(GEMINI_API_BASE)).toBe(true);
+    expect(urls.indexOf(GITHUB_MODELS_URL)).toBeGreaterThan(-1);
+    expect(urls.indexOf(GITHUB_MODELS_URL)).toBeLessThan(urls.indexOf(OPENROUTER_URL));
     expect(urls.at(-1)).toBe(OVH_AI_URL);
     expect(result).toEqual({ model: OVH_FREE_MODELS[0] });
     expect(text).toBe("Warm 🌿");

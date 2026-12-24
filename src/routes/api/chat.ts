@@ -121,8 +121,9 @@ export const Route = createFileRoute("/api/chat")({
           return Response.json({ error: "Invalid chat request." }, { status: 400 });
         }
 
-        // GITHUB_TOKEN (GitHub Models) is tried first, then GEMINI_API_KEY (AQ. or AIza keys),
-        // OPENROUTER_API_KEY (openrouter/free + human-like free models), then the key-free
+        // GEMINI_API_KEY (AQ. or AIza keys, gemini-2.5-flash first) is tried first, then
+        // GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (top large high-intelligence free
+        // models: Llama 3.3 70B, Qwen 2.5 72B, Gemma 3 27B, DeepSeek R1), then the key-free
         // Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo AI Gateway.
         // Each model gets 10s inside a 20s live budget.
         const { geminiKey, openRouterKey } = resolveProviderKeys({

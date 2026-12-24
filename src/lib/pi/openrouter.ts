@@ -34,11 +34,13 @@ export const KILO_MODEL = "kilo-auto/free";
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
 
-/** OpenRouter's smart free router first, then warm human-like free models. */
+/** Top large, high-intelligence free models first, then the smart free router and a light backup. */
 export const FREE_MODELS = [
-  "openrouter/free",
   "meta-llama/llama-3.3-70b-instruct:free",
+  "qwen/qwen-2.5-72b-instruct:free",
   "google/gemma-3-27b-it:free",
+  "deepseek/deepseek-r1-0528:free",
+  "openrouter/free",
   "mistralai/mistral-small-3.1-24b-instruct:free",
 ] as const;
 
@@ -65,6 +67,16 @@ export const MEDIA_MODELS = [
   "google/gemma-4-26b-a4b-it:free",
   "nvidia/nemotron-3.5-super-vl:free",
 ] as const;
+
+/** True when a response header says the body is an HTML page, not an AI stream. */
+export function isHtmlContentType(value: string | null | undefined): boolean {
+  return /\btext\/html\b/i.test(value ?? "");
+}
+
+/** True when text starts with an HTML document marker (allowing leading whitespace/BOM). */
+export function startsWithHtmlMarkup(value: string): boolean {
+  return /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i.test(value ?? "");
+}
 
 export type Modality = "image" | "audio" | "video";
 
@@ -264,6 +276,10 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
       }),
     });
+  if (isHtmlContentType(res.headers.get("content-type"))) {
+    await res.body?.cancel().catch(() => {});
+    return { ok: false, status: 502, reason: "html response" };
+  }
   if (!res.ok || !res.body) {
     const body = await res.text().catch(() => "");
     return { ok: false, status: res.status, reason: body.slice(0, 300) };
@@ -279,6 +295,10 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
     const { done, value } = await reader.read();
     if (controller.signal.aborted) throw new Error('Request stopped');
     buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
+    if (!gotText && startsWithHtmlMarkup(buffer)) {
+      await reader.cancel().catch(() => {});
+      return { ok: false, status: 502, reason: "html response" };
+    }
     let newline: number;
     while ((newline = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, newline).trim();
@@ -412,6 +432,10 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
       },
       body: JSON.stringify(toGeminiBody(opts.messages)),
     });
+    if (isHtmlContentType(res.headers.get("content-type"))) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, status: 502, reason: "html response" };
+    }
     if (!res.ok || !res.body) {
       const body = await res.text().catch(() => "");
       return { ok: false, status: res.status, reason: body.slice(0, 300) };
@@ -425,6 +449,10 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
       const { done, value } = await reader.read();
       if (controller.signal.aborted) throw new Error("Request stopped");
       buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+      if (!gotText && startsWithHtmlMarkup(buffer)) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 502, reason: "html response" };
+      }
       let newline: number;
       while ((newline = buffer.indexOf("\n")) !== -1) {
         const line = buffer.slice(0, newline).trim();
@@ -660,12 +688,17 @@ async function keyFreeAttempt(route: KeyFreeRoute, opts: StreamOptions): Promise
       throw new OpenRouterError("Key-free chat was unavailable.", response.status || 503);
     }
     const type = response.headers.get("content-type") ?? "";
+    if (isHtmlContentType(type)) {
+      await response.body?.cancel().catch(() => {});
+      throw new OpenRouterError("Key-free chat returned an HTML page.", 502);
+    }
     // Some routes answer with one plain JSON message instead of a stream.
     if (type.includes("application/json")) {
       const data = (await response.json().catch(() => null)) as {
         choices?: { message?: { content?: string | null } }[];
       } | null;
       const text = data?.choices?.[0]?.message?.content ?? "";
+      if (startsWithHtmlMarkup(text)) throw new OpenRouterError("Key-free chat returned an HTML page.", 502);
       if (!text.trim()) throw new OpenRouterError("Key-free chat returned an empty reply.", 204);
       emit(text);
       return { model: route.model };
@@ -681,6 +714,10 @@ async function keyFreeAttempt(route: KeyFreeRoute, opts: StreamOptions): Promise
       const { done, value } = await reader.read();
       if (controller.signal.aborted) throw new OpenRouterError("Key-free chat was stopped.", 504);
       buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+      if (!gotText && startsWithHtmlMarkup(buffer)) {
+        await reader.cancel().catch(() => {});
+        throw new OpenRouterError("Key-free chat returned an HTML page.", 502);
+      }
       let newline: number;
       while ((newline = buffer.indexOf("\n")) !== -1) {
         const line = buffer.slice(0, newline).trim();
@@ -961,6 +998,18 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   const githubToken = opts.githubToken?.trim() ?? "";
   const hfToken = opts.hfToken?.trim() ?? "";
 
+  if (geminiKey) {
+    // Top smart model first when GEMINI_API_KEY is set. With both keys, share the live
+    // budget so OpenRouter still gets a turn.
+    const geminiDeadline = openRouterKey || githubToken ? Math.min(deadline, start + Math.max(500, Math.floor((deadline - start) / 2))) : deadline;
+    try {
+      return await streamGemini({ ...liveOpts, deadline: Math.min(geminiDeadline, start + GEMINI_SHARE_MS) }, geminiKey);
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      if (error instanceof OpenRouterError && error.partial) throw error;
+      console.warn(`[pi] Gemini fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
   if (githubToken) {
     try {
       return await streamGithub(liveOpts, githubToken);
@@ -968,17 +1017,6 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       if (opts.signal?.aborted) throw error;
       if (error instanceof OpenRouterError && error.partial) throw error;
       console.warn(`[pi] GitHub Models fallback: ${error instanceof Error ? error.message : "unavailable"}`);
-    }
-  }
-  if (geminiKey) {
-    // With both keys, share the live budget so OpenRouter still gets a turn.
-    const geminiDeadline = openRouterKey ? Math.min(deadline, start + Math.max(500, Math.floor((deadline - start) / 2))) : deadline;
-    try {
-      return await streamGemini({ ...liveOpts, deadline: Math.min(geminiDeadline, start + GEMINI_SHARE_MS) }, geminiKey);
-    } catch (error) {
-      if (opts.signal?.aborted) throw error;
-      if (error instanceof OpenRouterError && error.partial) throw error;
-      console.warn(`[pi] Gemini fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
   if (openRouterKey && Date.now() < deadline) {

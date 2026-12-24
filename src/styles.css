@@ -219,7 +219,9 @@
 }
 
 /* Pi's literary voice */
-.pi-sanctuary { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; }
+.pi-sanctuary { position: relative; isolation: isolate; overflow: hidden; background-color: #050916; overscroll-behavior-y: contain; }
+/* 120 FPS taps and drags: no double-tap delay, no tap flash, no scroll chaining. */
+.pi-sanctuary button, .pi-sanctuary [role="button"], .pi-sanctuary a, .pi-sanctuary textarea { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 /* Locked sacred backdrop: fixed to the one-time full screen pixel height so the mobile keyboard never resizes or shifts it. */
 .pi-sanctuary-backdrop { --pi-om-anchor: 50% 20%; position: fixed; top: 0; left: 0; width: 100vw; height: 100lvh; height: var(--pi-full-h, 100lvh); z-index: -1; pointer-events: none; overflow: hidden; transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0); backface-visibility: hidden; -webkit-backface-visibility: hidden; background: radial-gradient(90% 70% at 50% 20%, #0a1740 0%, #050b1e 55%, #03060f 100%); background-position: var(--pi-om-anchor, 50% 20%); background-attachment: fixed; }
 /* Exact sacred Om artwork: locked to the full screen pixel height, gently dimmed, and framed at 50% 20% (true visual dead-center above the typing bar) on every phone and tablet. Its size and position never change when the keyboard opens or closes. */
