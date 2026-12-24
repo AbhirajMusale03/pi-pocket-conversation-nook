@@ -124,8 +124,16 @@ function sanitizeReplyMessage(message: PiUIMessage): PiUIMessage {
 function nextWordEnd(text: string, from: number): number {
   let index = from;
   const length = text.length;
-  while (index < length && /\s/.test(text.charAt(index))) index++;
-  while (index < length && !/\s/.test(text.charAt(index))) index++;
+  while (index < length) {
+    const code = text.charCodeAt(index);
+    if (code > 32 && code !== 160 && code !== 0x200b && code !== 0xfeff) break;
+    index++;
+  }
+  while (index < length) {
+    const code = text.charCodeAt(index);
+    if (code <= 32 || code === 160 || code === 0x200b || code === 0xfeff) break;
+    index++;
+  }
   return index;
 }
 
@@ -226,6 +234,7 @@ const ChatComposer = memo(
     const textRef = useRef(text);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const lastHeightRef = useRef(0);
+    const measureFrameRef = useRef<number | null>(null);
 
     const updateText = useCallback((value: string) => {
       textRef.current = value;
@@ -238,6 +247,10 @@ const ChatComposer = memo(
       const timer = window.setTimeout(() => saveDraft(threadId, text), 250);
       return () => window.clearTimeout(timer);
     }, [text, threadId]);
+
+    useEffect(() => () => {
+      if (measureFrameRef.current !== null) window.cancelAnimationFrame(measureFrameRef.current);
+    }, []);
 
     // Never auto-focus or reopen the mobile keyboard: the box stays inert until Abhiraj taps it.
     const handleSubmit = useCallback(
@@ -277,13 +290,20 @@ const ChatComposer = memo(
               placeholder="Talk to Pi…"
               value={text}
               onChange={(event) => {
-                const input = event.currentTarget;
-                updateText(input.value);
-                // Only re-anchor the chat when the box grows taller, never on every keystroke.
-                const height = input.scrollHeight;
-                if (height !== lastHeightRef.current) {
-                  lastHeightRef.current = height;
-                  requestPiScrollToBottom();
+                updateText(event.currentTarget.value);
+                // Batch the height read and scroll re-anchor into one animation frame, so typing
+                // never forces a layout read and a scroll write in the same event.
+                if (measureFrameRef.current === null) {
+                  measureFrameRef.current = window.requestAnimationFrame(() => {
+                    measureFrameRef.current = null;
+                    const input = textareaRef.current;
+                    if (!input) return;
+                    const height = input.scrollHeight;
+                    if (height !== lastHeightRef.current) {
+                      lastHeightRef.current = height;
+                      requestPiScrollToBottom();
+                    }
+                  });
                 }
               }}
               className="min-h-9 max-h-32 flex-1 px-3 py-1.5 text-[0.95rem] leading-6"

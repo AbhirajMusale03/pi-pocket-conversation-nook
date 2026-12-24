@@ -163,7 +163,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-[94%] max-w-md flex-col gap-0 bg-background p-0">
+      <SheetContent side="right" className="pi-sheet-surface flex w-[94%] max-w-md flex-col gap-0 bg-background p-0">
         <SheetHeader className="border-b border-border px-5 pb-4 pt-6 text-left">
           <SheetTitle className="font-serif text-xl">Settings</SheetTitle>
           <SheetDescription>

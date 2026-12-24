@@ -54,7 +54,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
       <div className="pi-greeting-orbit" aria-hidden="true" />
       <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
         <div
-          className="pi-greeting-hero flex cursor-pointer flex-col items-center text-center"
+          className="pi-greeting-action pi-greeting-hero flex cursor-pointer flex-col items-center text-center"
           onClick={onEnter}
           title="Tap to open Talk to Pi…"
         >
@@ -70,7 +70,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
 
         <div
           className={cn(
-            "pi-greeting-card mt-10 cursor-pointer text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
+            "pi-greeting-action pi-greeting-card mt-10 cursor-pointer text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
             "group",
           )}
           role="button"
@@ -109,7 +109,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
           <Button
             type="button"
             variant="soft"
-            className="mt-5 h-11 w-full rounded-full bg-sanctuary-gold/15 font-serif text-base text-foreground shadow-soft hover:bg-sanctuary-gold/25"
+            className="pi-greeting-action mt-5 h-11 w-full rounded-full bg-sanctuary-gold/15 font-serif text-base text-foreground shadow-soft hover:bg-sanctuary-gold/25"
             onClick={(event) => {
               event.stopPropagation();
               onEnter();
