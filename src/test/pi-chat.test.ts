@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, buildOfflineReply, canHandle, FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, GEMINI_MODELS, geminiUrl, GITHUB_MODELS_URL, isGeminiKey, modelOrder, OPENROUTER_URL, OpenRouterError, POLLINATIONS_MODEL, POLLINATIONS_SEARCH_MODELS, POLLINATIONS_URL, resolveProviderKeys, RESPONSE_TIMEOUT_MS, streamWithBackup, streamWithFallback, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, buildOfflineReply, canHandle, FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, GEMINI_MODELS, geminiUrl, GITHUB_MODELS_URL, HF_ROUTER_URL, isGeminiKey, KILO_MODEL, KILO_URL, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, OVH_AI_URL, OVH_FREE_MODELS, resolveProviderKeys, RESPONSE_TIMEOUT_MS, streamWithBackup, streamWithFallback, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
@@ -30,10 +30,12 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses the three fast active free models in fallback order", () => {
+  it("uses openrouter/free first, then the human-like free models", () => {
     expect(FREE_MODELS).toEqual([
-      "google/gemma-3-27b-it:free",
+      "openrouter/free",
+      "nousresearch/hermes-3-llama-3.1-405b:free",
       "meta-llama/llama-3.3-70b-instruct:free",
+      "google/gemma-3-27b-it:free",
       "mistralai/mistral-small-3.1-24b-instruct:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
@@ -129,49 +131,78 @@ describe("Pi model fallback", () => {
     expect(second).not.toContain("quiet pause");
     for (const reply of [first, second]) {
       expect(reply.toLowerCase()).not.toMatch(/timed out|timeout|connection|live ai|free models/);
+      expect(reply).not.toContain("sitting close beside you in spirit");
+      expect(reply).not.toContain("I read your question");
     }
   });
 
-  it("falls back to Pollinations mistral after openai is unavailable", async () => {
-    const models: string[] = [];
+  it("attaches OpenRouter's web plugin only when Google Search is on", async () => {
+    const bodies: Record<string, unknown>[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
-      if (String(url) === POLLINATIONS_URL) {
-        const body = JSON.parse(String(init?.body));
-        models.push(body.model as string);
-        if (body.model === POLLINATIONS_MODEL) return new Response("busy", { status: 429 });
-        return sse(["Mistral warmth 🤍"]);
-      }
+      if (String(url) !== OPENROUTER_URL) return new Response("down", { status: 503 });
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return sse(["Grounded reply 🌐"]);
+    }) as typeof fetch;
+    await streamWithBackup({ ...base, search: true, fetchImpl: impl, onDelta: () => {} });
+    await streamWithBackup({ ...base, search: false, fetchImpl: impl, onDelta: () => {} });
+    expect(bodies[0]?.["plugins"]).toEqual(OPENROUTER_PLUGINS);
+    expect(bodies[0]?.["plugins"]).toEqual([{ id: "web", max_results: 3 }]);
+    expect(bodies[1]?.["plugins"]).toBeUndefined();
+  });
+
+  it("retries the free models without the web plugin when OpenRouter needs credits for it", async () => {
+    const pluginsSeen: unknown[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      if (String(url) !== OPENROUTER_URL) return new Response("down", { status: 503 });
+      const body = JSON.parse(String(init?.body)) as { plugins?: unknown };
+      pluginsSeen.push(body.plugins);
+      return body.plugins ? new Response("credits", { status: 402 }) : sse(["Still here 🤍"]);
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({ ...base, search: true, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(pluginsSeen[0]).toEqual([{ id: "web", max_results: 3 }]);
+    expect(pluginsSeen.at(-1)).toBeUndefined();
+    expect(result.model).toBe(FREE_MODELS[0]);
+    expect(text).toBe("Still here 🤍");
+  });
+
+  it("falls back to the next key-free route when one is rate limited", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: unknown) => {
+      urls.push(String(url));
+      if (String(url) === OVH_AI_URL) return new Response("slow down", { status: 429 });
+      if (String(url) === KILO_URL) return sse(["Kilo warmth 🤍"]);
       return new Response("busy", { status: 429 });
     }) as typeof fetch;
     let text = "";
     const result = await streamWithBackup({ ...base, apiKey: "", fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(models).toEqual(["openai", "mistral"]);
-    expect(result).toEqual({ model: "mistral" });
-    expect(text).toBe("Mistral warmth 🤍");
+    expect(urls).toEqual([...OVH_FREE_MODELS.map(() => OVH_AI_URL), KILO_URL]);
+    expect(result).toEqual({ model: KILO_MODEL });
+    expect(text).toBe("Kilo warmth 🤍");
   });
 
-  it("uses key-free Pollinations after every OpenRouter model is busy", async () => {
+  it("uses the key-free routes after every OpenRouter model is busy", async () => {
     const urls: string[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
       urls.push(String(url));
-      if (String(url) === POLLINATIONS_URL) {
+      if (String(url) === OVH_AI_URL) {
         expect(new Headers(init?.headers).get("Authorization")).toBeNull();
         const body = JSON.parse(String(init?.body));
         expect(body.messages).toEqual(base.messages);
-        expect(typeof body.seed).toBe("number");
+        expect(body.model).toBe(OVH_FREE_MODELS[0]);
         return sse(["I'm still here 🤍"]);
       }
       return new Response("busy", { status: 429 });
     }) as typeof fetch;
     let text = "";
     const result = await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(result).toEqual({ model: POLLINATIONS_MODEL });
+    expect(result).toEqual({ model: OVH_FREE_MODELS[0] });
     expect(urls.filter((url) => url === OPENROUTER_URL)).toHaveLength(modelOrder(false).length * 2);
-    expect(urls.at(-1)).toBe(POLLINATIONS_URL);
+    expect(urls.at(-1)).toBe(OVH_AI_URL);
     expect(text).toBe("I'm still here 🤍");
   });
 
-  it("uses Pollinations when OpenRouter rejects the key", async () => {
+  it("uses the key-free routes when OpenRouter rejects the key", async () => {
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -179,24 +210,50 @@ describe("Pi model fallback", () => {
     }) as typeof fetch;
     let text = "";
     await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(urls).toEqual([OPENROUTER_URL, POLLINATIONS_URL]);
+    expect(urls).toEqual([OPENROUTER_URL, OVH_AI_URL]);
     expect(text).toBe("Warm backup 🌿");
   });
 
-  it("uses Pollinations directly when no OpenRouter key exists", async () => {
+  it("uses the key-free route directly when no OpenRouter key exists", async () => {
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
       return sse(["Hello Abhiraj 💖"]);
     }) as typeof fetch;
     await streamWithBackup({ ...base, apiKey: "", fetchImpl: impl, onDelta: () => {} });
-    expect(urls).toEqual([POLLINATIONS_URL]);
+    expect(urls).toEqual([OVH_AI_URL]);
   });
 
-  it("never replays a partial OpenRouter reply through Pollinations", async () => {
+  it("uses the Hugging Face Router first when HF_TOKEN is set", async () => {
+    const calls: { url: string; auth: string | null }[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), auth: new Headers(init?.headers).get("Authorization") });
+      return sse(["HF warmth 🤍"]);
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({ ...base, apiKey: "", hfToken: "hf_test", fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(calls).toEqual([{ url: HF_ROUTER_URL, auth: "Bearer hf_test" }]);
+    expect(result.model).toBe("meta-llama/Llama-3.3-70B-Instruct");
+    expect(text).toBe("HF warmth 🤍");
+  });
+
+  it("accepts a plain JSON answer from a key-free route", async () => {
+    const impl = (async (url: unknown) => {
+      if (String(url) === OVH_AI_URL) {
+        return Response.json({ choices: [{ message: { content: "Plain JSON warmth 🤍" } }] });
+      }
+      return new Response("busy", { status: 429 });
+    }) as typeof fetch;
+    let text = "";
+    const result = await streamWithBackup({ ...base, apiKey: "", fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(result).toEqual({ model: OVH_FREE_MODELS[0] });
+    expect(text).toBe("Plain JSON warmth 🤍");
+  });
+
+  it("never replays a partial OpenRouter reply through the key-free routes", async () => {
     let backupCalls = 0;
     const impl = (async (url: unknown) => {
-      if (String(url) === POLLINATIONS_URL) {
+      if (String(url) !== OPENROUTER_URL) {
         backupCalls += 1;
         return sse(["Duplicate"]);
       }
@@ -277,21 +334,21 @@ describe("Pi model fallback", () => {
       if (String(url) === GITHUB_MODELS_URL) {
         return new Response("OK", { status: 200, headers: { "content-type": "text/plain" } });
       }
-      return String(url) === POLLINATIONS_URL ? sse(["Warm 🌿"]) : new Response("down", { status: 503 });
+      return String(url) === OVH_AI_URL ? sse(["Warm 🌿"]) : new Response("down", { status: 503 });
     }) as typeof fetch;
     let text = "";
     const result = await streamWithBackup({ ...base, apiKey: "", githubToken: "ghp_test", fetchImpl: impl, onDelta: (d) => (text += d) });
     expect(urls.filter((u) => u === GITHUB_MODELS_URL)).toHaveLength(1);
-    expect(urls.at(-1)).toBe(POLLINATIONS_URL);
-    expect(result).toEqual({ model: POLLINATIONS_MODEL });
+    expect(urls.at(-1)).toBe(OVH_AI_URL);
+    expect(result).toEqual({ model: OVH_FREE_MODELS[0] });
     expect(text).toBe("Warm 🌿");
   });
 
-  it("falls through GitHub Models, Gemini, OpenRouter, then Pollinations in order", async () => {
+  it("falls through GitHub Models, Gemini, OpenRouter, then the key-free routes in order", async () => {
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
-      return String(url) === POLLINATIONS_URL ? sse(["Warm 🌿"]) : new Response("down", { status: 503 });
+      return String(url) === OVH_AI_URL ? sse(["Warm 🌿"]) : new Response("down", { status: 503 });
     }) as typeof fetch;
     let text = "";
     const result = await streamWithBackup({
@@ -305,8 +362,8 @@ describe("Pi model fallback", () => {
     expect(urls[0]).toBe(GITHUB_MODELS_URL);
     expect(urls.some((u) => u.startsWith(GEMINI_API_BASE))).toBe(true);
     expect(urls.indexOf(GEMINI_API_BASE) === -1 && urls.findIndex((u) => u.startsWith(GEMINI_API_BASE)) < urls.indexOf(OPENROUTER_URL)).toBe(true);
-    expect(urls.at(-1)).toBe(POLLINATIONS_URL);
-    expect(result).toEqual({ model: POLLINATIONS_MODEL });
+    expect(urls.at(-1)).toBe(OVH_AI_URL);
+    expect(result).toEqual({ model: OVH_FREE_MODELS[0] });
     expect(text).toBe("Warm 🌿");
   });
 
@@ -622,7 +679,7 @@ describe("Pi web search", () => {
     expect(searchNote(out)).toContain("Snow and -20C nights");
   });
 
-  it("never uses :online or paid web plugins on OpenRouter, even when search is on", async () => {
+  it("keeps the plain free model name and uses only the native web plugin when search is on", async () => {
     const bodies: Record<string, unknown>[] = [];
     const impl = (async (_url: unknown, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)));
@@ -632,7 +689,7 @@ describe("Pi web search", () => {
     await streamWithFallback({ ...base, search: true, fetchImpl: impl, onDelta: (d) => (text += d) });
     expect(bodies[0]?.["model"]).toBe(FREE_MODELS[0]);
     expect(String(bodies[0]?.["model"])).not.toContain(":online");
-    expect(bodies[0]?.["plugins"]).toBeUndefined();
+    expect(bodies[0]?.["plugins"]).toEqual([{ id: "web", max_results: 3 }]);
     expect(text).toBe("Live answer 🌐");
   });
 
@@ -790,21 +847,21 @@ describe("Pi web search", () => {
     expect(PI_SEARCH_GUIDANCE).toContain("🌐 Turn On Google Search & Research");
   });
 
-  it("uses grounded Pollinations search models when OpenRouter is unavailable", async () => {
+  it("falls back to the next key-free model on the same provider when one is busy", async () => {
     const models: string[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
-      if (String(url) === POLLINATIONS_URL) {
+      if (String(url) === OVH_AI_URL) {
         const body = JSON.parse(String(init?.body));
         models.push(body.model);
-        if (body.model === POLLINATIONS_SEARCH_MODELS[0]) return new Response("busy", { status: 503 });
+        if (body.model === OVH_FREE_MODELS[0]) return new Response("busy", { status: 503 });
         return sse(["Grounded reply 🌐"]);
       }
       return new Response("busy", { status: 429 });
     }) as typeof fetch;
     let text = "";
     const result = await streamWithBackup({ ...base, apiKey: "", search: true, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(models).toEqual([POLLINATIONS_SEARCH_MODELS[0], POLLINATIONS_SEARCH_MODELS[1]]);
-    expect(result).toEqual({ model: POLLINATIONS_SEARCH_MODELS[1] });
+    expect(models).toEqual([OVH_FREE_MODELS[0], OVH_FREE_MODELS[1]]);
+    expect(result).toEqual({ model: OVH_FREE_MODELS[1] });
     expect(text).toBe("Grounded reply 🌐");
   });
 

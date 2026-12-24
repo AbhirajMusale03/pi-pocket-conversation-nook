@@ -1,28 +1,44 @@
 /**
  * Pi's live chat stream with seamless fallback: GitHub Models (GITHUB_TOKEN),
  * then Gemini (GEMINI_API_KEY), OpenRouter free models (OPENROUTER_API_KEY),
- * then key-free Pollinations. Pure module (no env reads) so it can be
- * unit-tested and used from the server route.
+ * then key-free conversational routes (Hugging Face Router with HF_TOKEN, then
+ * OVHcloud AI Endpoints and the Kilo AI Gateway with no key). Pure module (no
+ * env reads) so it can be unit-tested and used from the server route.
  */
 
 import { searchQuery, synthesizeBrief, type SearchOutcome } from "./search";
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
-export const POLLINATIONS_MODEL = "openai";
-/** Zero-key Pollinations models used as the final live fallback, in order. */
-export const POLLINATIONS_FALLBACK_MODELS = ["openai", "mistral"] as const;
-/** Zero-key Pollinations models that use live web / Google-grounded search. */
-export const POLLINATIONS_SEARCH_MODELS = ["gemini", "searchgpt", "openai", "mistral"] as const;
+
+/** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
+export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
+
+/** Hugging Face Router: works with HF_TOKEN and needs no other key. */
+export const HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions";
+export const HF_FREE_MODELS = ["meta-llama/Llama-3.3-70B-Instruct", "Qwen/Qwen2.5-72B-Instruct"] as const;
+
+/** OVHcloud AI Endpoints: official key-free chat, 2 requests a minute per model. */
+export const OVH_AI_URL = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions";
+export const OVH_FREE_MODELS = [
+  "Meta-Llama-3_3-70B-Instruct",
+  "Mistral-Small-3.2-24B-Instruct-2506",
+  "gpt-oss-120b",
+] as const;
+
+/** Kilo AI Gateway: key-free OpenAI-compatible router. */
+export const KILO_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
+export const KILO_MODEL = "kilo-auto/free";
 
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
 
-/** Fast active free models on OpenRouter, in fallback order. */
+/** OpenRouter's smart free router first, then warm human-like free models. */
 export const FREE_MODELS = [
-  "google/gemma-3-27b-it:free",
+  "openrouter/free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
+  "google/gemma-3-27b-it:free",
   "mistralai/mistral-small-3.1-24b-instruct:free",
 ] as const;
 
@@ -39,7 +55,7 @@ export const GITHUB_MODELS = [
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
 
-/** Extra OpenRouter models for normal chat. Kept empty so the three fast free models are the whole chain. */
+/** Extra OpenRouter models for normal chat. Kept empty so the smart router and free models are the whole chain. */
 export const BACKUP_MODELS: readonly string[] = [];
 
 /** Free models that can hear audio and/or watch video. */
@@ -196,6 +212,8 @@ type StreamOptions = {
   offlineReply?: string | undefined;
   /** Google AI Studio key (starts with AQ. or AIza) for Gemini flash models. */
   geminiApiKey?: string | undefined;
+  /** Hugging Face token (HF_TOKEN) for the Hugging Face Router key-free route. */
+  hfToken?: string | undefined;
   /** Deadline only until the first visible token; never interrupts a flowing reply. */
   firstTokenMs?: number | undefined;
   /** Internal wall-clock deadline shared by every live attempt (ms since epoch). */
@@ -238,12 +256,12 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         "X-Title": "Pi, Your Personal Ai",
       },
       body: JSON.stringify({
-        // Always use the plain free model. Never add :online or paid plugins,
-        // so a free key never hits paid-credit errors. Search context comes as a note.
         model,
         stream: true,
         max_tokens: MAX_TOKENS,
         messages: adaptForModel(opts.messages, model),
+        // Native web grounding, only when 🌐 Google Search is ON.
+        ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
       }),
     });
   if (!res.ok || !res.body) {
@@ -589,12 +607,24 @@ async function streamGithub(opts: StreamOptions, githubToken: string): Promise<{
   throw new OpenRouterError("GitHub Models was unavailable.", status);
 }
 
-/**
- * Streams a reply, trying each free model in turn until one answers.
- * One bounded second pass runs when every model was busy (429/5xx/empty).
- * A rejected key (401/403) stops immediately because every model would fail the same way.
- */
-async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<{ model: string }> {
+type KeyFreeRoute = { url: string; model: string; headers?: Record<string, string> };
+
+/** Key-free conversational routes tried after OpenRouter, best first. */
+export function keyFreeRoutes(hfToken: string): KeyFreeRoute[] {
+  const routes: KeyFreeRoute[] = [];
+  const token = hfToken.trim();
+  if (token) {
+    for (const model of HF_FREE_MODELS) {
+      routes.push({ url: HF_ROUTER_URL, model, headers: { Authorization: `Bearer ${token}` } });
+    }
+  }
+  for (const model of OVH_FREE_MODELS) routes.push({ url: OVH_AI_URL, model });
+  routes.push({ url: KILO_URL, model: KILO_MODEL });
+  return routes;
+}
+
+/** One key-free OpenAI-compatible route: streams SSE tokens, or reads one plain JSON answer. */
+async function keyFreeAttempt(route: KeyFreeRoute, opts: StreamOptions): Promise<{ model: string }> {
   const controller = new AbortController();
   const abort = () => controller.abort(opts.signal?.reason);
   if (opts.signal?.aborted) throw opts.signal.reason;
@@ -602,32 +632,54 @@ async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<
   const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
   if (remaining <= 0) {
     opts.signal?.removeEventListener("abort", abort);
-    throw new OpenRouterError("Free backup timed out.", 504);
+    throw new OpenRouterError("Key-free chat was unavailable.", 504);
   }
   const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let gotText = false;
+  const emit = (delta: string) => {
+    if (!delta) return;
+    clearTimeout(timer);
+    gotText = true;
+    opts.onDelta(delta);
+  };
   try {
-    const response = await (opts.fetchImpl ?? fetch)(POLLINATIONS_URL, {
+    const response = await (opts.fetchImpl ?? fetch)(route.url, {
       method: "POST",
       signal: controller.signal,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...route.headers },
       body: JSON.stringify({
-        model,
+        model: route.model,
         stream: true,
         max_tokens: MAX_TOKENS,
-        // Fresh seed on every request so the free fallback never repeats a stock answer.
-        seed: Math.floor(Math.random() * 2_147_483_647),
-        messages: opts.messages,
+        messages: adaptForModel(opts.messages, route.model),
       }),
     });
-    if (!response.ok || !response.body) throw new OpenRouterError("Free backup was unavailable.", response.status || 503);
+    if (!response.ok || !response.body) {
+      await response.text().catch(() => "");
+      throw new OpenRouterError("Key-free chat was unavailable.", response.status || 503);
+    }
+    const type = response.headers.get("content-type") ?? "";
+    // Some routes answer with one plain JSON message instead of a stream.
+    if (type.includes("application/json")) {
+      const data = (await response.json().catch(() => null)) as {
+        choices?: { message?: { content?: string | null } }[];
+      } | null;
+      const text = data?.choices?.[0]?.message?.content ?? "";
+      if (!text.trim()) throw new OpenRouterError("Key-free chat returned an empty reply.", 204);
+      emit(text);
+      return { model: route.model };
+    }
     reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    const cancelReader = () => {
+      void reader?.cancel().catch(() => {});
+    };
+    controller.signal.addEventListener("abort", cancelReader, { once: true });
     while (true) {
       const { done, value } = await reader.read();
-      if (controller.signal.aborted) throw new OpenRouterError("Free backup was stopped.", 504);
+      if (controller.signal.aborted) throw new OpenRouterError("Key-free chat was stopped.", 504);
       buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
       let newline: number;
       while ((newline = buffer.indexOf("\n")) !== -1) {
@@ -635,27 +687,26 @@ async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<
         buffer = buffer.slice(newline + 1);
         if (!line.startsWith("data:")) continue;
         const data = line.slice(5).trim();
-        if (data === "[DONE]") continue;
+        if (!data || data === "[DONE]") continue;
+        let chunk: { error?: { message?: string }; choices?: { delta?: { content?: string | null } }[] };
         try {
-          const chunk = JSON.parse(data) as { choices?: { delta?: { content?: string | null } }[] };
-          const delta = chunk.choices?.[0]?.delta?.content;
-          if (delta) {
-            clearTimeout(timer);
-            gotText = true;
-            opts.onDelta(delta);
-          }
+          chunk = JSON.parse(data) as typeof chunk;
         } catch {
           continue;
         }
+        if (chunk.error) throw new OpenRouterError(chunk.error.message ?? "Key-free chat error.", 502);
+        emit(chunk.choices?.[0]?.delta?.content ?? "");
       }
       if (done) break;
     }
-    if (!gotText) throw new OpenRouterError("Free backup returned an empty reply.", 204);
-    return { model };
+    if (!gotText) throw new OpenRouterError("Key-free chat returned an empty reply.", 204);
+    return { model: route.model };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
     if (gotText) throw new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
-    throw error instanceof OpenRouterError ? error : new OpenRouterError(controller.signal.aborted ? "Free backup timed out." : "Free backup was unavailable.", controller.signal.aborted ? 504 : 503);
+    throw error instanceof OpenRouterError
+      ? error
+      : new OpenRouterError("Key-free chat was unavailable.", controller.signal.aborted ? 504 : 503);
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener("abort", abort);
@@ -663,25 +714,44 @@ async function pollinationsAttempt(model: string, opts: StreamOptions): Promise<
   }
 }
 
-/** Key-free fallback: tries grounded search models when search is on, then the warm default. Never replays a partial reply. */
-async function streamPollinations(opts: StreamOptions): Promise<{ model: string }> {
-  const models: readonly string[] = opts.search ? POLLINATIONS_SEARCH_MODELS : POLLINATIONS_FALLBACK_MODELS;
+/** Key-free fallback: Hugging Face Router (when HF_TOKEN is set), OVHcloud AI Endpoints, then Kilo. Never replays a partial reply. */
+async function streamKeyFree(opts: StreamOptions, hfToken: string): Promise<{ model: string }> {
+  const routes = keyFreeRoutes(hfToken);
   let last: OpenRouterError | undefined;
-  for (const model of models) {
+  for (const route of routes) {
     if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
     try {
-      return await pollinationsAttempt(model, opts);
+      return await keyFreeAttempt(route, opts);
     } catch (error) {
       if (opts.signal?.aborted) throw error;
       if (error instanceof OpenRouterError && error.partial) throw error;
-      last = error instanceof OpenRouterError ? error : new OpenRouterError("Free backup was unavailable.", 503);
-      console.warn(`[pi] pollinations ${model} failed (${last.status})`);
+      last = error instanceof OpenRouterError ? error : new OpenRouterError("Key-free chat was unavailable.", 503);
+      console.warn(`[pi] key-free ${route.model} failed (${last.status}): ${last.message}`);
     }
   }
-  throw last ?? new OpenRouterError("Free backup was unavailable.", 503);
+  throw last ?? new OpenRouterError("Key-free chat was unavailable.", 503);
 }
 
+/** Streams a reply on OpenRouter, then retries the free models once without the web plugin if credits block it. */
 export async function streamWithFallback(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
+  try {
+    return await runOpenRouterPasses(opts);
+  } catch (error) {
+    // The web plugin needs OpenRouter credits. If the plugin is refused while 🌐 Google Search is ON,
+    // try the same free models once more without the plugin so Pi still answers.
+    const pluginBlocked = opts.search && error instanceof OpenRouterError && (error.status === 400 || error.status === 402);
+    if (!pluginBlocked || opts.signal?.aborted) throw error;
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) throw error;
+    return runOpenRouterPasses({ ...opts, search: false });
+  }
+}
+
+/**
+ * Streams a reply, trying each free model in turn until one answers.
+ * One bounded second pass runs when every model was busy (429/5xx/empty).
+ * A rejected key (401/403) stops immediately because every model would fail the same way.
+ */
+async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string }> {
   const ordered = modelOrder(neededModalities(opts.messages));
   const available = opts.availableModels ? new Set(opts.availableModels) : null;
   const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
@@ -768,7 +838,6 @@ const QUESTION = /\?|\b(who|what|when|where|why|how|which|can|could|should|would
 const HONEST_LINES = [
   "I am right here with you, Abhiraj, speaking straight from my heart.",
   "These words come to you from my own heart, with all my care.",
-  "I am sitting close beside you in spirit, Abhiraj, and I am listening.",
 ] as const;
 
 const SEARCH_LEADS = [
@@ -846,7 +915,7 @@ function buildReflection(quote: string, raw: string, topic: string, seed: number
       [
         `You asked me, “${quote}”. I do not want to guess about ${topic}. Ask me once more in a little while, and I will look it up properly for you. 🤍`,
         `“${quote}” is an honest question, Abhiraj. I do not have a sure answer about ${topic} at this moment, so I will not pretend to know. Send it again shortly and I will look it up with care. 🪷`,
-        `I read your question, “${quote}”. Give me one more try in a moment and I will look into ${topic} properly — I would rather be truthful than invent an answer. 🤍`,
+        `“${quote}” deserves a true answer, Abhiraj. I do not have a sure one about ${topic} in front of me, so I will not invent it. Send the question again shortly and I will look it up with care. 🤍`,
       ],
       seed,
     );
@@ -864,9 +933,9 @@ function buildReflection(quote: string, raw: string, topic: string, seed: number
 }
 
 /**
- * Builds a truthful reply when OpenRouter, Pollinations and every live model are
- * unavailable: real fetched search facts first, otherwise a reflection shaped by
- * Abhiraj's exact message. Never returns a fixed canned notice.
+ * Builds a truthful reply when OpenRouter, the key-free routes and every live
+ * model are unavailable: real fetched search facts first, otherwise a
+ * reflection shaped by Abhiraj's exact message. Never returns a fixed canned notice.
  */
 export function buildOfflineReply(userText: string, search?: SearchOutcome | null): string {
   const raw = (userText ?? "").replace(/\s+/g, " ").trim();
@@ -884,6 +953,7 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   const openRouterKey = opts.apiKey.trim();
   const geminiKey = opts.geminiApiKey?.trim() ?? "";
   const githubToken = opts.githubToken?.trim() ?? "";
+  const hfToken = opts.hfToken?.trim() ?? "";
 
   if (githubToken) {
     try {
@@ -895,7 +965,7 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
     }
   }
   if (geminiKey) {
-    // With both keys, share the fast 6-second budget so OpenRouter still gets a turn.
+    // With both keys, share the live budget so OpenRouter still gets a turn.
     const geminiDeadline = openRouterKey ? Math.min(deadline, start + Math.max(500, Math.floor((deadline - start) / 2))) : deadline;
     try {
       return await streamGemini({ ...liveOpts, deadline: Math.min(geminiDeadline, start + GEMINI_SHARE_MS) }, geminiKey);
@@ -917,11 +987,11 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   }
   if (Date.now() < deadline - 100) {
     try {
-      return await streamPollinations(liveOpts);
+      return await streamKeyFree(liveOpts, hfToken);
     } catch (error) {
       if (opts.signal?.aborted) throw error;
       if (error instanceof OpenRouterError && error.partial) throw error;
-      console.warn(`[pi] Pollinations fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+      console.warn(`[pi] key-free fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
   // Every live endpoint failed or timed out: deliver real fetched facts or a dynamic reflection.

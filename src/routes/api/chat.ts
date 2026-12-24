@@ -49,13 +49,16 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         // GITHUB_TOKEN (GitHub Models) is tried first, then GEMINI_API_KEY (AQ. or AIza keys),
-        // OPENROUTER_API_KEY, and key-free Pollinations. Each model gets 10s inside a 20s live budget.
+        // OPENROUTER_API_KEY (openrouter/free + human-like free models), then the key-free
+        // Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo AI Gateway.
+        // Each model gets 10s inside a 20s live budget.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
           clientKey: parsed.apiKey,
         });
         const githubToken = process.env["GITHUB_TOKEN"]?.trim() || "";
+        const hfToken = process.env["HF_TOKEN"]?.trim() || "";
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);
@@ -116,6 +119,7 @@ export const Route = createFileRoute("/api/chat")({
               apiKey: openRouterKey,
               githubToken,
               geminiApiKey: geminiKey,
+              hfToken,
               preferredModel: parsed.model,
               search: doSearch,
               messages: chatMessages,
