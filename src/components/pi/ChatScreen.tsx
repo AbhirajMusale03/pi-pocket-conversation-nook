@@ -552,11 +552,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   }, [waitingForPi, typingGrace]);
   const showTyping = waitingForPi || typingGrace;
   const lastReply = messages.findLast(message => message.role === "assistant");
-  const streamedReplyLength = smoothedStreamText.length;
 
-  // Keep the newest messages and "Pi is typing" in view when the keyboard moves,
-  // when Abhiraj sends or edits, and while Pi's reply streams in. Typing scrolls through a
-  // direct event from the isolated composer, so it never re-renders this screen.
+  // The screen stays completely still while Pi streams the reply word by word.
+  // Scroll only when the keyboard moves, when Abhiraj sends or edits (never on reply tokens).
   const scrollReady = useRef(false);
   const editingId = editing?.id ?? null;
   useEffect(() => {
@@ -565,7 +563,40 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       return;
     }
     requestPiScrollToBottom();
-  }, [keyboardOffset, messages.length, status, streamedReplyLength, editingId]);
+  }, [keyboardOffset, messages.length, editingId]);
+
+  // Freeze auto-scrolling during streaming: while locked, the scroll target is the current
+  // position, so neither composer events nor content growth (resize) can move the viewport.
+  // The lock stays a moment longer after the reply ends, so final words and action icons
+  // never push the screen down either.
+  const autoScrollLockedRef = useRef(false);
+  const streamUnlockTimerRef = useRef<number | null>(null);
+  if (status === "streaming") autoScrollLockedRef.current = true;
+  useEffect(() => {
+    if (streamUnlockTimerRef.current !== null) {
+      window.clearTimeout(streamUnlockTimerRef.current);
+      streamUnlockTimerRef.current = null;
+    }
+    if (status === "streaming") {
+      autoScrollLockedRef.current = true;
+      return;
+    }
+    streamUnlockTimerRef.current = window.setTimeout(() => {
+      streamUnlockTimerRef.current = null;
+      autoScrollLockedRef.current = false;
+    }, 400);
+    return () => {
+      if (streamUnlockTimerRef.current !== null) {
+        window.clearTimeout(streamUnlockTimerRef.current);
+        streamUnlockTimerRef.current = null;
+      }
+    };
+  }, [status]);
+  const holdStreamScroll = useCallback(
+    (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) =>
+      autoScrollLockedRef.current ? scrollElement.scrollTop : target,
+    [],
+  );
 
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -641,7 +672,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <Settings className="size-4" />
       </button>
 
-      <Conversation className="min-h-0 flex-1">
+      <Conversation className="min-h-0 flex-1" targetScrollTop={holdStreamScroll}>
         <ScrollToBottomOnSignal />
         <ConversationContent
           scrollClassName="pi-scroll-surface"
