@@ -259,9 +259,9 @@
 @keyframes pi-mind-sweep { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
 @media (prefers-reduced-motion: reduce) { .pi-mind-lotus, .pi-mind-glow, .pi-mind-step-dot, .pi-mind-step-text, .pi-mind-dots i, .pi-mind-progress::after { animation: none; } .pi-reflection-panel { transition: none; } }
 
-/* Gently falling cosmic stars: one pointer-inert canvas above the backdrop, below the page. */
+/* Gently falling golden 4-point and 5-point stars: one pointer-inert canvas, no lines or trails. */
 .pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; contain: strict; }
-.pi-starfall-behind { z-index: -1; }
+.pi-starfall-backdrop { z-index: 1; }
 .pi-starfall-layer { z-index: 2; }
 
 /* Sacred splash: deep cosmic dark with the golden lotus Pi logo shining like a guiding beacon of light. */

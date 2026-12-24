@@ -38,7 +38,6 @@ import type { PiUIMessage } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
-import { CosmicStarfall } from "./CosmicStarfall";
 import { MessageView } from "./MessageView";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
@@ -259,7 +258,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
       <SanctuaryBackdrop />
-      <CosmicStarfall className="pi-starfall-behind" />
 
       <Conversation className="min-h-0 flex-1">
         <ConversationContent

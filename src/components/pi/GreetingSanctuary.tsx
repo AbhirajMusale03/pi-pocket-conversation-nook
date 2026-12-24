@@ -7,7 +7,6 @@ import { messageText } from "@/lib/pi/moments";
 import { loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
 import { cn } from "@/lib/utils";
 
-import { CosmicStarfall } from "./CosmicStarfall";
 import { PiEmblem } from "./PiEmblem";
 import { SanctuaryBackdrop } from "./SanctuaryBackdrop";
 
@@ -52,7 +51,6 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
   return (
     <main className="pi-greeting-stage dark parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
       <SanctuaryBackdrop />
-      <CosmicStarfall className="pi-starfall-behind" />
       <div className="pi-greeting-orbit" aria-hidden="true" />
       <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
         <div
