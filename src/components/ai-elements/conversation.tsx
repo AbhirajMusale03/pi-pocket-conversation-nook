@@ -78,7 +78,7 @@ export const ScrollToBottomOnSignal = ({ signal }: { signal: number }) => {
     let inner = 0;
     const outer = window.requestAnimationFrame(() => {
       inner = window.requestAnimationFrame(() => {
-        void scrollToBottom({ animation: "smooth", wait: true });
+        void scrollToBottom({ animation: "smooth" });
       });
     });
     return () => {

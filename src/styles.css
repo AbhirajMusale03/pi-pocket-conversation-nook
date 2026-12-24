@@ -230,7 +230,8 @@
 .pi-sanctuary .pi-message, .pi-welcome, .pi-greeting-hero { text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
 .pi-sanctuary .pi-message .pi-prose { color: #FFFDF7; }
 .pi-greeting-hero { border-radius: 1.75rem; padding: 1.1rem 1.25rem 1.25rem; background: radial-gradient(75% 100% at 50% 45%, rgba(5, 9, 22, 0.6) 0%, rgba(5, 9, 22, 0.3) 62%, transparent 100%); }
-.pi-sacred-composer { border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); background: rgba(7, 11, 24, 0.88); }
+/* Floating composer: fixed at the bottom of the layout viewport, lifted by the keyboard height from visualViewport. */
+.pi-sacred-composer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); background: rgba(7, 11, 24, 0.88); }
 /* Pi's Mind & Research: live thinking card with a soft breathing golden lotus, and its collapsed reflection pill. */
 .pi-mind-card { position: relative; overflow: hidden; border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 40%, transparent); background: linear-gradient(180deg, rgba(9, 14, 32, 0.84) 0%, rgba(5, 9, 22, 0.92) 100%); box-shadow: 0 0 42px -18px color-mix(in oklab, var(--sanctuary-gold) 55%, transparent), 0 12px 30px -20px rgba(0, 0, 0, 0.75); padding: 0.95rem 1.05rem; contain: layout paint; }
 .pi-mind-glow { position: absolute; inset: -1px; pointer-events: none; background: radial-gradient(62% 120% at 14% 0%, color-mix(in oklab, var(--sanctuary-gold) 22%, transparent) 0%, transparent 70%); animation: pi-mind-glow 4.4s ease-in-out infinite; }

@@ -112,7 +112,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [text, setText] = useState(() => loadDraft(threadId));
   const [preparing, setPreparing] = useState(false);
   const [sendScrollTick, setSendScrollTick] = useState(0);
-  const [keyboardInset, setKeyboardInset] = useState(0);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
   const dirty = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const locationRef = useRef<LiveLocation | null>(null);
@@ -218,7 +218,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     return () => { cancelled = true; };
   }, []);
 
-  // Lift only the chat and composer by the keyboard height, using the visual viewport.
+  // Lift only the bottom composer by the exact keyboard height from the visual viewport.
   // The fixed Golden Om backdrop and stars never move, resize or jump.
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -227,8 +227,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     const syncKeyboard = () => {
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
-        const inset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
-        setKeyboardInset((current) => (Math.abs(current - inset) > 1 ? inset : current));
+        const keyboardOffset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+        setKeyboardOffset((current) => (Math.abs(current - keyboardOffset) > 1 ? keyboardOffset : current));
       });
     };
     syncKeyboard();
@@ -240,14 +240,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       viewport.removeEventListener("scroll", syncKeyboard);
     };
   }, []);
-
-  // When the keyboard opens or changes height, glide the chat to the bottom again.
-  const lastKeyboardInset = useRef(0);
-  useEffect(() => {
-    if (keyboardInset === lastKeyboardInset.current) return;
-    lastKeyboardInset.current = keyboardInset;
-    setSendScrollTick((tick) => tick + 1);
-  }, [keyboardInset]);
 
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
@@ -311,6 +303,18 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   }, [awaitingReply, typingGrace]);
   const showTyping = awaitingReply || typingGrace;
   const lastReply = messages.findLast(message => message.role === "assistant");
+  const streamedReplyLength = lastReplyText.length;
+
+  // Keep the newest messages and "Pi is typing" in view when the keyboard moves,
+  // when Abhiraj types or sends, and while Pi's reply streams in.
+  const scrollReady = useRef(false);
+  useEffect(() => {
+    if (!scrollReady.current) {
+      scrollReady.current = true;
+      return;
+    }
+    setSendScrollTick((tick) => tick + 1);
+  }, [keyboardOffset, text, messages.length, status, streamedReplyLength]);
   const saveEdit = async (value: string) => {
     if (!editing || busy) throw new Error("Wait until Pi finishes replying.");
     const next = editedConversation(messages, editing.id, value);
@@ -324,12 +328,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   return (
     <div
       className="pi-sanctuary dark parchment-wash flex h-dvh flex-col"
-      style={
-        {
-          "--pi-text-size": `${settings.textSize}px`,
-          paddingBottom: keyboardInset > 0 ? `${keyboardInset}px` : undefined,
-        } as CSSProperties
-      }
+      style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
       <SanctuaryBackdrop />
 
@@ -338,6 +337,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <ConversationContent
           scrollClassName="pi-scroll-surface"
           className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8"
+          style={{ paddingBottom: `${keyboardOffset + 88}px` }}
         >
           {messages.length === 0 && !busy ? (
             <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
@@ -372,7 +372,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <ConversationScrollButton className="bottom-3 bg-pi-card shadow-soft" />
       </Conversation>
 
-      <div className="pi-sacred-composer safe-bottom px-3 pt-2 sm:px-6">
+      <div
+        className="pi-sacred-composer safe-bottom px-3 pt-2 sm:px-6"
+        style={{ bottom: `${keyboardOffset}px` }}
+      >
         <div className="mx-auto flex w-full max-w-[720px] items-end gap-2">
           <PromptInput
             onSubmit={send}
