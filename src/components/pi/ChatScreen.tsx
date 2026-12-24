@@ -587,12 +587,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     requestPiScrollToBottom();
   }, [keyboardOffset, messages.length, editingId]);
 
-  // Sacred Golden Grantha reading: when Pi's reply starts, glide once so Abhiraj's sent message
-  // sits near the top of the reading area, leaving open space for the opening 8-10 lines of the
-  // reply, then lock the view. While locked, the scroll target is the current position, so
-  // content growth, final words and action icons never move the viewport, and the lock never
-  // releases when typing finishes (onFinish / done). It releases only when Abhiraj sends, edits
-  // or regenerates.
+  // Sacred Golden Grantha reading: follow Pi's reply smoothly only until the layout is about
+  // 180px tall (the opening 8-10 lines). At that exact moment, finish the short glide and freeze
+  // the view. While locked, the scroll target is the current position, so the rest of the reply,
+  // final words and action icons never move the viewport, and the lock never releases when
+  // typing finishes (onFinish / done). It releases only when Abhiraj sends, edits or regenerates.
   const replyStreaming = status === "streaming" && !holdReply;
   const streamingReplyId = lastMessage?.id ?? null;
   const hasVisibleReplyText = smoothedStreamText.length > 0;
@@ -600,50 +599,68 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     if (!replyStreaming || !hasVisibleReplyText || !streamingReplyId) return;
     if (openedReplyIdRef.current === streamingReplyId) return;
     openedReplyIdRef.current = streamingReplyId;
-    autoScrollLockedRef.current = true;
+    autoScrollLockedRef.current = false;
+    openingTargetRef.current = null;
+    requestPiScrollToBottom();
     let cancelled = false;
-    const frame = window.requestAnimationFrame(() => {
+    const OPENING_REPLY_PX = 180;
+    const lockAtCurrentPosition = () => {
+      openingTargetRef.current = null;
+      openingFrameRef.current = null;
+      autoScrollLockedRef.current = true;
+    };
+    const followOpening = () => {
       if (cancelled) return;
       const scrollElement = document.querySelector<HTMLElement>(".pi-scroll-surface");
-      if (!scrollElement) return;
-      const users = scrollElement.querySelectorAll<HTMLElement>('[data-pi-role="user"]');
-      const replies = scrollElement.querySelectorAll<HTMLElement>('[data-pi-role="assistant"]');
-      const anchor = users[users.length - 1] ?? replies[replies.length - 1];
-      if (!anchor) return;
-      const scrollRect = scrollElement.getBoundingClientRect();
-      const anchorTop = anchor.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop;
-      // Small top inset clears the top safe area and settings orb, so the sent message sits
-      // near the top and the reply below it has room for 8-10 lines before the fold.
-      const inset = Math.max(56, Math.round(scrollElement.clientHeight * 0.08));
-      const maxScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
-      const target = Math.min(maxScroll, Math.max(0, Math.round(anchorTop - inset)));
-      // Already at or above the anchor: no glide needed, only the lock.
-      if (scrollElement.scrollTop <= target + 2) return;
+      const replies = scrollElement?.querySelectorAll<HTMLElement>('[data-pi-role="assistant"]');
+      const reply = replies?.[replies.length - 1];
+      if (!scrollElement || !reply) {
+        openingFrameRef.current = window.requestAnimationFrame(followOpening);
+        return;
+      }
+      if (reply.getBoundingClientRect().height < OPENING_REPLY_PX) {
+        openingFrameRef.current = window.requestAnimationFrame(followOpening);
+        return;
+      }
+      // The opening 8-10 lines are now laid out. Finish the glide to show them, then freeze.
+      const target = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
       openingTargetRef.current = target;
       requestPiScrollToBottom();
       const startedAt = performance.now();
-      const waitForSettle = () => {
+      const settle = () => {
+        if (cancelled) return;
         const element = document.querySelector<HTMLElement>(".pi-scroll-surface");
         if (!element) {
-          openingTargetRef.current = null;
-          openingFrameRef.current = null;
+          lockAtCurrentPosition();
           return;
         }
-        // Hold the glide target until the view arrives; then pin to the current position.
         if (Math.abs(element.scrollTop - target) <= 2 || performance.now() - startedAt > 900) {
-          openingTargetRef.current = null;
-          openingFrameRef.current = null;
+          lockAtCurrentPosition();
           return;
         }
-        openingFrameRef.current = window.requestAnimationFrame(waitForSettle);
+        openingFrameRef.current = window.requestAnimationFrame(settle);
       };
-      openingFrameRef.current = window.requestAnimationFrame(waitForSettle);
-    });
+      openingFrameRef.current = window.requestAnimationFrame(settle);
+    };
+    openingFrameRef.current = window.requestAnimationFrame(followOpening);
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(frame);
+      if (openingFrameRef.current !== null) {
+        window.cancelAnimationFrame(openingFrameRef.current);
+        openingFrameRef.current = null;
+      }
     };
   }, [replyStreaming, hasVisibleReplyText, streamingReplyId]);
+  // Short replies that finish before 180px, or a stopped reply, lock at once when streaming ends.
+  useEffect(() => {
+    if (replyStreaming || !openedReplyIdRef.current) return;
+    openingTargetRef.current = null;
+    if (openingFrameRef.current !== null) {
+      window.cancelAnimationFrame(openingFrameRef.current);
+      openingFrameRef.current = null;
+    }
+    autoScrollLockedRef.current = true;
+  }, [replyStreaming]);
   const holdStreamScroll = useCallback(
     (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) => {
       if (openingTargetRef.current !== null) return openingTargetRef.current;
