@@ -201,7 +201,6 @@ const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: bo
 
 type ChatComposerHandle = {
   setText: (value: string) => void;
-  focus: () => void;
 };
 
 /**
@@ -233,14 +232,7 @@ const ChatComposer = memo(
       setText(value);
     }, []);
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        setText: updateText,
-        focus: () => textareaRef.current?.focus({ preventScroll: true }),
-      }),
-      [updateText],
-    );
+    useImperativeHandle(ref, () => ({ setText: updateText }), [updateText]);
 
     useEffect(() => {
       const timer = window.setTimeout(() => saveDraft(threadId, text), 250);
@@ -595,11 +587,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     requestPiScrollToBottom();
   }, [keyboardOffset, messages.length, editingId]);
 
-  // Book-like reading: when Pi's reply starts, position the view once so the opening lines sit
-  // at the top of the reading area, then lock it. While locked, the scroll target is the current
-  // position, so content growth, final words and action icons never move the viewport, and the
-  // lock never releases when typing finishes (onFinish / done). It releases only when Abhiraj
-  // sends, edits or regenerates.
+  // Sacred Golden Grantha reading: when Pi's reply starts, glide once so Abhiraj's sent message
+  // sits near the top of the reading area, leaving open space for the opening 8-10 lines of the
+  // reply, then lock the view. While locked, the scroll target is the current position, so
+  // content growth, final words and action icons never move the viewport, and the lock never
+  // releases when typing finishes (onFinish / done). It releases only when Abhiraj sends, edits
+  // or regenerates.
   const replyStreaming = status === "streaming" && !holdReply;
   const streamingReplyId = lastMessage?.id ?? null;
   const hasVisibleReplyText = smoothedStreamText.length > 0;
@@ -613,17 +606,18 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       if (cancelled) return;
       const scrollElement = document.querySelector<HTMLElement>(".pi-scroll-surface");
       if (!scrollElement) return;
+      const users = scrollElement.querySelectorAll<HTMLElement>('[data-pi-role="user"]');
       const replies = scrollElement.querySelectorAll<HTMLElement>('[data-pi-role="assistant"]');
-      const reply = replies[replies.length - 1];
-      if (!reply) return;
+      const anchor = users[users.length - 1] ?? replies[replies.length - 1];
+      if (!anchor) return;
       const scrollRect = scrollElement.getBoundingClientRect();
-      const replyTop = reply.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop;
-      // Small top inset clears the top safe area and settings orb, so line 1 sits at the top
-      // of the reading area and the rest of the reply stays below the fold.
+      const anchorTop = anchor.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop;
+      // Small top inset clears the top safe area and settings orb, so the sent message sits
+      // near the top and the reply below it has room for 8-10 lines before the fold.
       const inset = Math.max(56, Math.round(scrollElement.clientHeight * 0.08));
       const maxScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
-      const target = Math.min(maxScroll, Math.max(0, Math.round(replyTop - inset)));
-      // Short reply already fully visible: no glide needed, only the lock.
+      const target = Math.min(maxScroll, Math.max(0, Math.round(anchorTop - inset)));
+      // Already at or above the anchor: no glide needed, only the lock.
       if (scrollElement.scrollTop <= target + 2) return;
       openingTargetRef.current = target;
       requestPiScrollToBottom();
@@ -807,7 +801,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           saveDraft(thread, scene);
           if (thread === threadId) {
             composerRef.current?.setText(scene);
-            composerRef.current?.focus();
           } else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
         }}
       />

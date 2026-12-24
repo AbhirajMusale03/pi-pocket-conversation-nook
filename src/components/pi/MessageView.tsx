@@ -247,7 +247,7 @@ export const MessageView = memo(function MessageView({
 
     if (editing) {
       return (
-        <Message from="user" className="pi-message ml-auto w-full max-w-[92%]">
+        <Message from="user" data-pi-role="user" className="pi-message ml-auto w-full max-w-[92%]">
           <MessageContent className="w-full gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
             {mediaBlocks}
             <InlineMessageEditor
@@ -262,7 +262,7 @@ export const MessageView = memo(function MessageView({
     }
 
     return (
-      <Message from="user" className="pi-message ml-auto max-w-[78%]">
+      <Message from="user" data-pi-role="user" className="pi-message ml-auto max-w-[78%]">
         <MessageContent className="gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
           {mediaBlocks}
           {text && (
