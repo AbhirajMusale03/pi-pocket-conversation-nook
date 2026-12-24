@@ -70,7 +70,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
 
         <div
           className={cn(
-            "pi-greeting-card pi-open-book mt-10 cursor-pointer text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
+            "pi-greeting-card mt-10 cursor-pointer text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
             "group",
           )}
           role="button"
@@ -102,14 +102,14 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
               <p className="mt-2 font-serif text-base leading-relaxed text-muted-foreground">{copy.recentLine}</p>
             </div>
           </div>
-          <div className="mt-8 flex items-center justify-between gap-4 border-t border-sanctuary-gold/25 pt-5">
+          <div className="mt-8 flex items-center justify-between gap-4 pt-5">
             <p className="font-serif text-lg leading-relaxed text-foreground">{copy.invite}</p>
             <ArrowRight className="size-5 shrink-0 text-sanctuary-gold transition-transform duration-200 group-hover:translate-x-1" />
           </div>
           <Button
             type="button"
             variant="soft"
-            className="mt-5 h-11 w-full rounded-full border border-sanctuary-gold/40 bg-sanctuary-gold/15 font-serif text-base text-foreground shadow-soft hover:bg-sanctuary-gold/25"
+            className="mt-5 h-11 w-full rounded-full bg-sanctuary-gold/15 font-serif text-base text-foreground shadow-soft hover:bg-sanctuary-gold/25"
             onClick={(event) => {
               event.stopPropagation();
               onEnter();

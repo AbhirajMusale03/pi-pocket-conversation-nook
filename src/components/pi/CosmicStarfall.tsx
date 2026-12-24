@@ -6,30 +6,34 @@ type Star = {
   /** 0 = delicate 4-point sparkle, 1 = 5-point golden star. */
   kind: 0 | 1;
   tone: 0 | 1;
+  /** Normalized position, so resizing never moves or re-rolls the stars. */
   x: number;
   y: number;
   /** Outer star radius on screen, in CSS pixels. */
   radius: number;
-  speed: number;
-  sway: number;
-  swaySpeed: number;
-  swayPhase: number;
-  twinkleSpeed: number;
-  twinklePhase: number;
-  scalePhase: number;
-  rotation: number;
-  rotationSpeed: number;
   alpha: number;
-  dust: boolean;
 };
 
 const SPRITE_SIZE = 96;
 const STAR_RADIUS = 26;
+const LAYOUT_SEED = 20261224;
 
 const TONES = [
   { top: "#FFD700", bottom: "#F5C767", aura: "255, 200, 70" },
   { top: "#F5C767", bottom: "#FFD700", aura: "245, 192, 92" },
 ] as const;
+
+/** Small deterministic random generator so the still sky never reshuffles. */
+function makeRandom(seed: number) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value + 0x6d2b79f5) >>> 0;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /** Curved 4-point sparkle (✨): four slender tips pinched at a soft waist. */
 function traceFourPoint(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
@@ -66,7 +70,7 @@ function traceFivePoint(ctx: CanvasRenderingContext2D, cx: number, cy: number, r
   ctx.closePath();
 }
 
-/** Pre-render one golden star with its warm aura so each frame stays cheap at 120 FPS. */
+/** Pre-render one golden star with its warm aura so a single still frame is cheap. */
 function makeStarSprite(kind: 0 | 1, tone: 0 | 1): HTMLCanvasElement {
   const sprite = document.createElement("canvas");
   sprite.width = SPRITE_SIZE;
@@ -78,16 +82,16 @@ function makeStarSprite(kind: 0 | 1, tone: 0 | 1): HTMLCanvasElement {
 
   // Warm celestial aura — pure gold, never white.
   const halo = ctx.createRadialGradient(center, center, STAR_RADIUS * 0.1, center, center, SPRITE_SIZE / 2);
-  halo.addColorStop(0, `rgba(${aura},0.5)`);
-  halo.addColorStop(0.32, `rgba(${aura},0.24)`);
-  halo.addColorStop(0.68, `rgba(${aura},0.07)`);
+  halo.addColorStop(0, `rgba(${aura},0.38)`);
+  halo.addColorStop(0.32, `rgba(${aura},0.18)`);
+  halo.addColorStop(0.68, `rgba(${aura},0.05)`);
   halo.addColorStop(1, `rgba(${aura},0)`);
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
 
   // Soft golden edge glow under the star body.
-  ctx.shadowColor = `rgba(${aura},0.95)`;
-  ctx.shadowBlur = 9;
+  ctx.shadowColor = `rgba(${aura},0.9)`;
+  ctx.shadowBlur = 8;
   const fill = ctx.createLinearGradient(
     center - STAR_RADIUS,
     center - STAR_RADIUS,
@@ -107,9 +111,9 @@ function makeStarSprite(kind: 0 | 1, tone: 0 | 1): HTMLCanvasElement {
 }
 
 /**
- * Gently falling golden 4-point and 5-point stars with a soft aura.
- * Pointer-inert, DPR-aware, and drawn in one requestAnimationFrame loop.
- * It draws only star shapes — no lines, streaks or trails.
+ * Stationary golden 4-point and 5-point stars with a soft aura.
+ * Drawn once as a still frame — no falling motion, no trails, no flicker.
+ * Pointer-inert, DPR-aware, and drawn in source-over so gold stays gold.
  */
 export function CosmicStarfall({ className }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -117,10 +121,9 @@ export function CosmicStarfall({ className }: { className?: string }) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
+    const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const sprites = [
       [makeStarSprite(0, 0), makeStarSprite(0, 1)],
       [makeStarSprite(1, 0), makeStarSprite(1, 1)],
@@ -128,118 +131,70 @@ export function CosmicStarfall({ className }: { className?: string }) {
     let width = 1;
     let height = 1;
     let stars: Star[] = [];
-    let raf = 0;
-    let last = 0;
 
     const buildStars = () => {
-      const base = Math.round(Math.min(70, Math.max(26, (width * height) / 17000)));
-      const dustCount = Math.round(base * 0.75);
+      const random = makeRandom(LAYOUT_SEED);
+      const base = Math.round(Math.min(64, Math.max(24, (width * height) / 19000)));
+      const dustCount = Math.round(base * 0.8);
       stars = Array.from({ length: base + dustCount }, (_, index) => {
         const isDust = index >= base;
         const fivePoint = !isDust && index % 5 < 2;
         const kind: 0 | 1 = fivePoint ? 1 : 0;
-        const sizeRoll = Math.random();
+        const sizeRoll = random();
         const radius = isDust
-          ? 1.1 + sizeRoll * 1.1
+          ? 1 + sizeRoll * 1.1
           : fivePoint
-            ? 2.6 + sizeRoll * 3.0
-            : 2.2 + sizeRoll * 3.6;
+            ? 2.4 + sizeRoll * 2.8
+            : 2 + sizeRoll * 3.2;
         return {
           kind,
-          tone: Math.random() < 0.5 ? 0 : 1,
-          x: Math.random() * width,
-          y: Math.random() * (height + 40) - 20,
+          tone: random() < 0.5 ? 0 : 1,
+          x: random(),
+          y: random(),
           radius,
-          speed: isDust ? 3 + Math.random() * 6 : 4.5 + Math.random() * 10,
-          sway: isDust ? 2 + Math.random() * 5 : 5 + Math.random() * 12,
-          swaySpeed: 0.12 + Math.random() * 0.38,
-          swayPhase: Math.random() * Math.PI * 2,
-          twinkleSpeed: 0.45 + Math.random() * 1.35,
-          twinklePhase: Math.random() * Math.PI * 2,
-          scalePhase: Math.random() * Math.PI * 2,
-          rotation: Math.random() * Math.PI * 2,
-          rotationSpeed: isDust ? 0 : (Math.random() - 0.5) * (fivePoint ? 0.4 : 0.18),
-          alpha: isDust ? 0.28 + Math.random() * 0.3 : 0.55 + Math.random() * 0.38,
-          dust: isDust,
+          alpha: isDust ? 0.16 + random() * 0.22 : 0.34 + random() * 0.32,
         };
       });
     };
 
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      width = Math.max(1, rect.width);
-      height = Math.max(1, rect.height);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      buildStars();
-    };
-
-    const draw = (elapsed: number) => {
+    const draw = () => {
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = "source-over";
       for (const star of stars) {
-        const twinkle = 0.55 + 0.45 * Math.sin(elapsed * star.twinkleSpeed + star.twinklePhase);
-        const pulse = 0.9 + 0.1 * Math.sin(elapsed * star.twinkleSpeed * 0.7 + star.scalePhase);
-        const x = star.x + Math.sin(elapsed * star.swaySpeed + star.swayPhase) * star.sway;
-        const y = star.y;
-        const size = star.radius * (SPRITE_SIZE / STAR_RADIUS) * pulse;
+        const size = star.radius * (SPRITE_SIZE / STAR_RADIUS);
         const sprite = sprites[star.kind][star.tone];
-        ctx.globalAlpha = star.alpha * twinkle;
-        if (star.rotationSpeed === 0) {
-          ctx.drawImage(sprite, x - size / 2, y - size / 2, size, size);
-        } else {
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.rotate(star.rotation + elapsed * star.rotationSpeed);
-          ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
-          ctx.restore();
-        }
+        ctx.globalAlpha = star.alpha;
+        ctx.drawImage(sprite, star.x * width - size / 2, star.y * height - size / 2, size, size);
       }
       ctx.globalAlpha = 1;
     };
 
-    const step = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
-      last = now;
-      const elapsed = now / 1000;
-      for (const star of stars) {
-        star.y += star.speed * dt;
-        if (star.y > height + 24) {
-          star.y = -24;
-          star.x = Math.random() * width;
-        }
-      }
-      draw(elapsed);
-      raf = requestAnimationFrame(step);
-    };
-
-    const start = () => {
-      cancelAnimationFrame(raf);
-      if (reduceMotion.matches) {
-        draw(performance.now() / 1000);
+    const render = () => {
+      const rect = canvas.getBoundingClientRect();
+      const nextWidth = Math.max(1, rect.width);
+      const nextHeight = Math.max(1, rect.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelWidth = Math.round(nextWidth * dpr);
+      const pixelHeight = Math.round(nextHeight * dpr);
+      if (canvas.width === pixelWidth && canvas.height === pixelHeight && stars.length > 0) {
+        width = nextWidth;
+        height = nextHeight;
+        draw();
         return;
       }
-      last = performance.now();
-      raf = requestAnimationFrame(step);
+      width = nextWidth;
+      height = nextHeight;
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      buildStars();
+      draw();
     };
 
-    resize();
-    start();
-
-    const observer = new ResizeObserver(() => {
-      resize();
-      if (reduceMotion.matches) draw(performance.now() / 1000);
-    });
+    render();
+    const observer = new ResizeObserver(render);
     observer.observe(canvas);
-    reduceMotion.addEventListener("change", start);
-
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-      reduceMotion.removeEventListener("change", start);
-    };
+    return () => observer.disconnect();
   }, []);
 
   return <canvas ref={canvasRef} aria-hidden="true" className={cn("pi-starfall", className)} />;

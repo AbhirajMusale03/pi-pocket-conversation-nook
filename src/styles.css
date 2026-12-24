@@ -259,7 +259,7 @@
 @keyframes pi-mind-sweep { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
 @media (prefers-reduced-motion: reduce) { .pi-mind-lotus, .pi-mind-glow, .pi-mind-step-dot, .pi-mind-step-text, .pi-mind-dots i, .pi-mind-progress::after { animation: none; } .pi-reflection-panel { transition: none; } }
 
-/* Gently falling golden 4-point and 5-point stars: one pointer-inert canvas, no lines or trails. */
+/* Still golden 4-point and 5-point stars: one pointer-inert canvas drawn once, no motion, lines or trails. */
 .pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; contain: strict; }
 .pi-starfall-backdrop { z-index: 1; }
 .pi-starfall-layer { z-index: 2; }
@@ -274,12 +274,10 @@
 .pi-greeting-stage .pi-sanctuary-backdrop { position: fixed; }
 .pi-greeting-orbit { position: absolute; inset: -20%; z-index: -1; pointer-events: none; background: radial-gradient(60% 42% at 50% 26%, color-mix(in oklab, var(--sanctuary-gold) 15%, transparent), transparent 70%); }
 .pi-greeting-wrap { width: 100%; max-width: 640px; }
-/* Solid soft-glass card without backdrop blur, so scrolling stays smooth at 120 FPS. */
-.pi-greeting-card { position: relative; overflow: hidden; border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 38%, transparent); background: linear-gradient(180deg, rgba(7, 11, 24, 0.72) 0%, rgba(5, 9, 22, 0.8) 100%); box-shadow: var(--shadow-card-value), 0 0 46px -18px color-mix(in oklab, var(--sanctuary-gold) 45%, transparent); padding: 1.6rem; }
+/* Solid soft-glass card without borders or divider lines, so no line artifact can appear on mobile. */
+.pi-greeting-card { position: relative; overflow: hidden; border: 0; border-radius: 1.5rem; background: linear-gradient(180deg, rgba(7, 11, 24, 0.72) 0%, rgba(5, 9, 22, 0.8) 100%); box-shadow: var(--shadow-card-value), 0 0 46px -18px color-mix(in oklab, var(--sanctuary-gold) 45%, transparent); padding: 1.6rem; }
 .pi-greeting-logo { filter: drop-shadow(0 0 14px rgba(255, 214, 128, 0.35)); }
 .pi-greeting-card > * { position: relative; }
-/* Open-book fold: a soft golden spine down the middle of the card. */
-.pi-open-book::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, transparent 0%, color-mix(in oklab, var(--sanctuary-gold) 8%, transparent) 46%, color-mix(in oklab, var(--sanctuary-gold) 24%, transparent) 50%, color-mix(in oklab, var(--sanctuary-gold) 8%, transparent) 54%, transparent 100%); opacity: 0.7; }
 
 @utility pi-voice {
   font-family: var(--font-serif);
