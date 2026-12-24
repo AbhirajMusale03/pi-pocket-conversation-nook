@@ -24,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { latestUserText, trimForRequest } from "@/lib/pi/convert";
+import type { LiveLocation } from "@/lib/pi/awareness";
 import { memoryContext } from "@/lib/pi/memory-client";
 import { stripRawHtml } from "@/lib/pi/search";
 import {
@@ -126,6 +127,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const searchNext = useRef(false);
   const dirty = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const locationRef = useRef<LiveLocation | null>(null);
 
   const transport = useMemo(
     () =>
@@ -161,6 +163,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               styleImages,
               ...(current.apiKey ? { apiKey: current.apiKey } : {}),
               search: searchNext.current,
+              ...(locationRef.current ? { location: locationRef.current } : {}),
             },
           };
         },
@@ -199,6 +202,34 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
     return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  // Quiet live location: use GPS only when the browser already allows it. Otherwise the
+  // server uses Vercel city headers, IP geolocation or the Rajgurunagar/Pune default.
+  useEffect(() => {
+    let cancelled = false;
+    const saveGps = (latitude: number, longitude: number) => {
+      if (!cancelled) locationRef.current = { latitude, longitude, source: "gps" };
+    };
+    const readGps = () => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => saveGps(position.coords.latitude, position.coords.longitude),
+        () => {},
+        { enableHighAccuracy: false, timeout: 6000, maximumAge: 10 * 60 * 1000 },
+      );
+    };
+    if (!("geolocation" in navigator)) return;
+    const permissions = navigator.permissions;
+    if (!permissions?.query) return;
+    permissions
+      .query({ name: "geolocation" as PermissionName })
+      .then((result) => {
+        if (cancelled) return;
+        if (result.state === "granted") readGps();
+        else result.onchange = () => { if (!cancelled && result.state === "granted") readGps(); };
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   const newChat = () => navigate({ to: "/chat/$threadId", params: { threadId: nanoid(10) } });

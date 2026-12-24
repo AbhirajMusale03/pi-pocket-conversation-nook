@@ -6,6 +6,7 @@
  * env reads) so it can be unit-tested and used from the server route.
  */
 
+import { wantsLiveTime, wantsLocation } from "./awareness";
 import { searchQuery, synthesizeBrief, type SearchOutcome } from "./search";
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -936,11 +937,17 @@ function buildReflection(quote: string, raw: string, topic: string, seed: number
  * model are unavailable: real fetched search facts first, otherwise a
  * reflection shaped by Abhiraj's exact message. Never returns a fixed canned notice.
  */
-export function buildOfflineReply(userText: string, search?: SearchOutcome | null): string {
+export function buildOfflineReply(
+  userText: string,
+  search?: SearchOutcome | null,
+  live?: { timeReply?: string; locationReply?: string },
+): string {
   const raw = (userText ?? "").replace(/\s+/g, " ").trim();
+  if (live?.timeReply && wantsLiveTime(raw)) return live.timeReply;
   const quote = trimAtSentence(raw || "hello", 160);
   const seed = seedOf(raw);
   if (search && search.results.length > 0) return buildSearchReply(quote, seed, search);
+  if (live?.locationReply && wantsLocation(raw)) return live.locationReply;
   const topic = trimAtSentence(searchQuery(raw) || raw || "what you shared", 70);
   return buildReflection(quote, raw, topic, seed, search);
 }

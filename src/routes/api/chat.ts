@@ -2,12 +2,37 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
 
+import {
+  buildLocationContext,
+  buildLocationReply,
+  buildTimeReply,
+  DEFAULT_LOCATION,
+  googleMapsLocationUrl,
+  googleMapsSearchUrl,
+  lookupPlaceContext,
+  placeSearchQuery,
+  resolveLiveLocation,
+  wantsLiveTime,
+  wantsLocation,
+  type LiveLocation,
+  type PlaceInfo,
+} from "@/lib/pi/awareness";
 import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
 import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
-import { liveSearchContext, rememberedResearch, searchNote, searchOffNote, searchQuery, wantsSearch, webSearch, type SearchOutcome } from "@/lib/pi/search";
+import {
+  liveSearchContext,
+  rememberedResearch,
+  searchNote,
+  searchOffNote,
+  searchQuery,
+  wantsSearch,
+  webSearch,
+  type SearchOutcome,
+  type SearchResult,
+} from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
 const partSchema = z.object({ type: z.string().max(64) }).passthrough();
@@ -36,7 +61,56 @@ const bodySchema = z.object({
   instructions: z.string().max(20_000).default(""),
   model: z.string().max(150).default(""),
   styleImages: z.array(z.string().max(3_000_000)).max(2).default([]),
+  location: z
+    .object({
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      label: z.string().max(200).optional(),
+      source: z.enum(["gps", "ip", "default"]).optional(),
+    })
+    .optional(),
 });
+
+/** Search outcome with the live location pin, nearby OpenStreetMap places and Google Maps links. */
+function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: string): SearchOutcome {
+  const label = location.label?.trim() || `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`;
+  const results: SearchResult[] = [
+    {
+      title: `Your live location — ${label}`,
+      url: googleMapsLocationUrl(location),
+      snippet: `Abhiraj's current location is ${label} (latitude ${location.latitude.toFixed(5)}, longitude ${location.longitude.toFixed(5)}), from ${location.source} location.`,
+      source: "Google Maps",
+    },
+    ...places.map((place) => ({
+      title: place.name,
+      url: googleMapsSearchUrl(`${place.name}, ${place.address}`),
+      snippet: `${place.name} — ${place.address} (OpenStreetMap coordinates ${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)}).`,
+      source: "OpenStreetMap",
+    })),
+  ];
+  if (query) {
+    results.push({
+      title: `Google Maps results for ${query}`,
+      url: googleMapsSearchUrl(`${query} near ${label}`),
+      snippet: `Open Google Maps to see ${query} around ${label}.`,
+      source: "Google Maps",
+    });
+  }
+  const brief = results.map((result) => `${result.title}: ${result.snippet}`).join(" ");
+  return { query: query || "your location", results, brief };
+}
+
+/** Joins live web search and place results so both show inside the reflection pill. */
+function mergeOutcomes(a: SearchOutcome | null, b: SearchOutcome | null): SearchOutcome | null {
+  if (!a) return b;
+  if (!b) return a;
+  const seen = new Set<string>();
+  const results = [...a.results, ...b.results]
+    .filter((result) => (seen.has(result.url) ? false : (seen.add(result.url), true)))
+    .slice(0, 10);
+  const brief = [a.brief, b.brief].filter(Boolean).join(" ");
+  return { query: `${a.query} · ${b.query}`, results, brief };
+}
 
 export const Route = createFileRoute("/api/chat")({
   server: {
@@ -63,23 +137,43 @@ export const Route = createFileRoute("/api/chat")({
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);
-        // Research runs only when the 🌐 Google Search toggle is ON. When it is OFF and
-        // Abhiraj asks for live research, Pi stays honest and shows a one-tap hint instead.
+        // Research runs when the 🌐 Google Search toggle is ON. Live time and location never
+        // wait for that toggle: they come from the exact server clock and live location context.
         const doSearch = parsed.search && userText.trim().length > 0;
-        const needsSearch = !doSearch && userText.trim().length > 0 && wantsSearch(userText);
+        const timeQuery = wantsLiveTime(userText);
+        const locationQuery = wantsLocation(userText);
+        const needsSearch =
+          !doSearch && userText.trim().length > 0 && wantsSearch(userText) && !timeQuery && !locationQuery;
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
-        const [links, found] = await Promise.all([
+        const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),
           doSearch
             ? webSearch(userText, {
-                firecrawl: firecrawlKey ? { apiKey: firecrawlKey, lovableKey: process.env["LOVABLE_API_KEY"] } : undefined,
+                firecrawl: firecrawlKey
+                  ? { apiKey: firecrawlKey, lovableKey: process.env["LOVABLE_API_KEY"] }
+                  : undefined,
               }).catch((e: unknown): SearchOutcome | null => {
                 console.error("[pi] search failed", e);
                 return null;
               })
             : Promise.resolve(null),
+          resolveLiveLocation(request.headers, parsed.location).catch(() => ({ ...DEFAULT_LOCATION })),
         ]);
+        const placeQuery = placeSearchQuery(userText);
+        const place = locationQuery
+          ? await lookupPlaceContext(baseLocation, placeQuery).catch(() => null)
+          : null;
+        const liveLocation = place?.location ?? baseLocation;
+        const locationContext = buildLocationContext(liveLocation, {
+          places: place?.places ?? [],
+          placeQuery,
+        });
+        const placeOutcome = locationQuery
+          ? buildPlaceOutcome(liveLocation, place?.places ?? [], placeQuery)
+          : null;
+        const sourcesOutcome = mergeOutcomes(found, placeOutcome);
         if (found) links.notes.push(searchNote(found));
+        if (placeOutcome) links.notes.push(locationContext);
         if (needsSearch) links.notes.push(searchOffNote(searchQuery(userText)));
         // Live facts go into both the system prompt and the latest user message so the model always sees them,
         // and earlier research is remembered across turns from saved data-sources parts.
@@ -91,7 +185,7 @@ export const Route = createFileRoute("/api/chat")({
         const chatMessages = withStyleReferences(
           toChatMessages(
             messages,
-            buildSystemPrompt(parsed.mode, parsed.memories, instructions, research),
+            buildSystemPrompt(parsed.mode, parsed.memories, instructions, research, locationContext),
             links,
           ),
           parsed.styleImages,
@@ -109,13 +203,13 @@ export const Route = createFileRoute("/api/chat")({
                 data: { query: searchQuery(userText) },
               });
             }
-            if (found) {
+            if (sourcesOutcome) {
               writer.write({
                 type: "data-sources",
                 data: {
-                  query: found.query,
-                  brief: found.brief ?? "",
-                  results: found.results.map(({ title, url, source }) => ({ title, url, source })),
+                  query: sourcesOutcome.query,
+                  brief: sourcesOutcome.brief ?? "",
+                  results: sourcesOutcome.results.map(({ title, url, source }) => ({ title, url, source })),
                 },
               });
             }
@@ -127,7 +221,10 @@ export const Route = createFileRoute("/api/chat")({
               preferredModel: parsed.model,
               search: doSearch,
               messages: chatMessages,
-              offlineReply: buildOfflineReply(userText, found),
+              offlineReply: buildOfflineReply(userText, sourcesOutcome, {
+                timeReply: buildTimeReply(),
+                locationReply: buildLocationReply(liveLocation),
+              }),
               signal: request.signal,
               referer: origin,
               onDelta: (delta) => {
