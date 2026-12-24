@@ -86,6 +86,9 @@ async function imageDataUrl(url: string): Promise<string> {
   });
 }
 
+/** Minimum time "Pi is typing" stays visible before Pi's reply is revealed. */
+const TYPING_MIN_MS = 4000;
+
 /** Gentle live indicator shown under Abhiraj's message until Pi's first reply word appears. */
 function TypingIndicator({ leaving }: { leaving: boolean }) {
   return (
@@ -113,9 +116,25 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [preparing, setPreparing] = useState(false);
   const [sendScrollTick, setSendScrollTick] = useState(0);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [holdReply, setHoldReply] = useState(false);
   const dirty = useRef(false);
+  const holdTimerRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const locationRef = useRef<LiveLocation | null>(null);
+
+  // Keep "Pi is typing" on screen for at least 4 full seconds after Abhiraj sends.
+  const holdReplyForSacredPause = useCallback(() => {
+    setHoldReply(true);
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      setHoldReply(false);
+    }, TYPING_MIN_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+  }, []);
 
   const transport = useMemo(
     () =>
@@ -273,6 +292,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       setText("");
       saveDraft(threadId, "");
       setSendScrollTick((tick) => tick + 1);
+      holdReplyForSacredPause();
       void sendMessage({
         role: "user",
         parts: [
@@ -299,18 +319,20 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   // True from the moment Abhiraj sends until the first visible word of Pi's reply.
   const awaitingReply = status === "submitted" || (status === "streaming" && lastReplyText.length === 0);
   const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
+  // "Pi is typing" stays at least 4 seconds; then the reply is revealed.
+  const waitingForPi = awaitingReply || holdReply;
   // Short grace phase so the indicator fades softly as Pi's reply begins.
   const [typingGrace, setTypingGrace] = useState(false);
   useEffect(() => {
-    if (awaitingReply) {
+    if (waitingForPi) {
       setTypingGrace(true);
       return;
     }
     if (!typingGrace) return;
     const timer = window.setTimeout(() => setTypingGrace(false), 240);
     return () => window.clearTimeout(timer);
-  }, [awaitingReply, typingGrace]);
-  const showTyping = awaitingReply || typingGrace;
+  }, [waitingForPi, typingGrace]);
+  const showTyping = waitingForPi || typingGrace;
   const lastReply = messages.findLast(message => message.role === "assistant");
   const streamedReplyLength = lastReplyText.length;
 
@@ -351,7 +373,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           {messages.length === 0 && !busy ? (
             <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
           ) : (
-            messages.map((message, index) => (
+            messages.map((message, index) => {
+              // Hide the fresh reply during the sacred 4 second writing pause.
+              if (holdReply && message.role === "assistant" && index > lastUserIndex) return null;
+              return (
               <Fragment key={message.id}>
                 <MessageView
                   message={message}
@@ -363,10 +388,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   busy={busy}
                 />
                 {showTyping && index === lastUserIndex && message.role === "user" && (
-                  <TypingIndicator leaving={!awaitingReply} />
+                  <TypingIndicator leaving={!waitingForPi} />
                 )}
               </Fragment>
-            ))
+              );
+            })
           )}
 
           {status === "error" && error && (
