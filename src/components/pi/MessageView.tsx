@@ -21,6 +21,7 @@ import {
   MessageResponse,
 } from "@/components/ai-elements/message";
 import { canSpeak, speak } from "@/lib/pi/speech";
+import { cn } from "@/lib/utils";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
@@ -38,6 +39,7 @@ export const MessageView = memo(function MessageView({
   onEdit,
   onBookmark,
   busy,
+  unfold = false,
 }: {
   message: PiUIMessage;
   streaming: boolean;
@@ -46,6 +48,7 @@ export const MessageView = memo(function MessageView({
   onEdit: (message: PiUIMessage) => void;
   onBookmark: (message: PiUIMessage) => void;
   busy: boolean;
+  unfold?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -153,7 +156,10 @@ export const MessageView = memo(function MessageView({
   if (!text && !hasSources) return null;
 
   return (
-    <Message from="assistant" className="pi-message w-full max-w-full">
+    <Message
+      from="assistant"
+      className={cn("pi-message w-full max-w-full", unfold && "pi-reply-unfold")}
+    >
       <MessageContent className="w-full overflow-visible">
         {(text || hasSources) && <PiReflectionPill message={message} />}
         {text && (

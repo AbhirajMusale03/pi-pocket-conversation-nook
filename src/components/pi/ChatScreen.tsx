@@ -3,7 +3,18 @@ import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
 import { RotateCcw, Settings } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  Fragment,
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { toast } from "sonner";
 
 import {
@@ -11,6 +22,7 @@ import {
   ConversationContent,
   ConversationScrollButton,
   ScrollToBottomOnSignal,
+  requestPiScrollToBottom,
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
@@ -89,8 +101,8 @@ async function imageDataUrl(url: string): Promise<string> {
 /** Minimum time "Pi is typing" stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
-/** Gentle live indicator shown under Abhiraj's message until Pi's first reply word appears. */
-function TypingIndicator({ leaving }: { leaving: boolean }) {
+/** Radiant golden lotus + calligraphic words shown under Abhiraj's message until Pi's reply unfolds. */
+const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: boolean }) {
   return (
     <div
       role="status"
@@ -98,11 +110,142 @@ function TypingIndicator({ leaving }: { leaving: boolean }) {
       aria-label="Pi is typing"
       className={cn("pi-typing", leaving && "pi-typing-leaving")}
     >
-      <PiLogo className="pi-typing-logo" />
-      <p className="pi-typing-text">Pi is typing</p>
+      <span className="pi-typing-emblem" aria-hidden="true">
+        <span className="pi-typing-halo" />
+        <PiLogo className="pi-typing-logo" />
+      </span>
+      <span className="pi-typing-words">
+        <p className="pi-typing-text">Pi is typing</p>
+        <span className="pi-typing-shimmer" aria-hidden="true">Pi is typing</span>
+      </span>
     </div>
   );
-}
+});
+
+type ChatComposerHandle = {
+  setText: (value: string) => void;
+  focus: () => void;
+};
+
+/**
+ * Isolated composer: "Talk to Pi…" keystrokes update only this component, so the message list,
+ * backdrop and typing indicator never re-render while Abhiraj types.
+ */
+const ChatComposer = memo(
+  forwardRef<
+    ChatComposerHandle,
+    {
+      threadId: string;
+      keyboardOffset: number;
+      busy: boolean;
+      status: ReturnType<typeof useChat>["status"];
+      onSend: (message: PromptInputMessage) => Promise<boolean>;
+      onStop: () => void;
+      onOpenSettings: () => void;
+    }
+  >(function ChatComposer(
+    { threadId, keyboardOffset, busy, status, onSend, onStop, onOpenSettings },
+    ref,
+  ) {
+    const [text, setText] = useState(() => loadDraft(threadId));
+    const textRef = useRef(text);
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+    const updateText = useCallback((value: string) => {
+      textRef.current = value;
+      setText(value);
+    }, []);
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        setText: updateText,
+        focus: () => textareaRef.current?.focus({ preventScroll: true }),
+      }),
+      [updateText],
+    );
+
+    useEffect(() => {
+      const timer = window.setTimeout(() => saveDraft(threadId, text), 250);
+      return () => window.clearTimeout(timer);
+    }, [text, threadId]);
+
+    useEffect(() => {
+      if (status === "ready" || status === "error") {
+        textareaRef.current?.focus({ preventScroll: true });
+      }
+    }, [status, threadId]);
+
+    // Entering from the Welcome card lands straight in the Talk to Pi… box.
+    useEffect(() => {
+      const frame = window.requestAnimationFrame(() =>
+        textareaRef.current?.focus({ preventScroll: true }),
+      );
+      return () => window.cancelAnimationFrame(frame);
+    }, []);
+
+    const handleSubmit = useCallback(
+      async (message: PromptInputMessage) => {
+        const accepted = await onSend(message);
+        if (!accepted) return;
+        // Keep any new words typed while files were preparing; otherwise clear the sent text.
+        if (textRef.current === message.text) {
+          textRef.current = "";
+          setText("");
+          saveDraft(threadId, "");
+        }
+      },
+      [onSend, threadId],
+    );
+
+    return (
+      <div
+        className="pi-sacred-composer safe-bottom px-3 pt-2 sm:px-6"
+        style={{ bottom: `${keyboardOffset}px` }}
+      >
+        <div className="mx-auto flex w-full max-w-[720px] items-end gap-2">
+          <PromptInput
+            onSubmit={handleSubmit}
+            multiple
+            globalDrop
+            maxFileSize={MAX_FILE_BYTES}
+            onError={(error) => toast.error(error.message)}
+            className="min-w-0 flex-1 [&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border/60 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none"
+          >
+            <AttachmentsPreview />
+            <PromptInputTextarea
+              ref={textareaRef}
+              placeholder="Talk to Pi…"
+              value={text}
+              onChange={(event) => {
+                updateText(event.currentTarget.value);
+                requestPiScrollToBottom();
+              }}
+              className="min-h-12 px-4 text-[0.95rem]"
+            />
+            <PromptInputFooter className="justify-end px-2 pb-2">
+              <SubmitButton
+                text={text}
+                status={busy && status === "ready" ? "submitted" : status}
+                onStop={onStop}
+              />
+            </PromptInputFooter>
+          </PromptInput>
+          <Button
+            variant="quiet"
+            size="icon"
+            onClick={onOpenSettings}
+            aria-label="Settings"
+            title="Settings"
+            className="mb-0.5 shrink-0 rounded-full border border-sanctuary-gold/30 bg-background text-muted-foreground shadow-soft hover:bg-accent hover:text-foreground"
+          >
+            <Settings className="size-4" />
+          </Button>
+        </div>
+      </div>
+    );
+  }),
+);
 
 export default function ChatScreen({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
@@ -112,15 +255,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
   const [bookmark, setBookmark] = useState<PiUIMessage | null>(null);
-  const [text, setText] = useState(() => loadDraft(threadId));
   const [preparing, setPreparing] = useState(false);
-  const [sendScrollTick, setSendScrollTick] = useState(0);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const [holdReply, setHoldReply] = useState(false);
   const dirty = useRef(false);
   const holdTimerRef = useRef<number | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<ChatComposerHandle>(null);
   const locationRef = useRef<LiveLocation | null>(null);
+
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
 
   // Keep "Pi is typing" on screen for at least 4 full seconds after Abhiraj sends.
   const holdReplyForSacredPause = useCallback(() => {
@@ -192,23 +335,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     }
   }, [messages, status, threadId]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => saveDraft(threadId, text), 250);
-    return () => window.clearTimeout(timer);
-  }, [text, threadId]);
-
-  useEffect(() => {
-    if (status === "ready" || status === "error") {
-      textareaRef.current?.focus({ preventScroll: true });
-    }
-  }, [status, threadId]);
-
-  // Entering from the Welcome card lands straight in the Talk to Pi… box.
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-    return () => window.cancelAnimationFrame(frame);
-  }, []);
-
   // Quiet live location: use GPS only when the browser already allows it. Otherwise the
   // server uses Vercel city headers, IP geolocation or the Rajgurunagar/Pune default.
   useEffect(() => {
@@ -253,7 +379,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         // A real visual viewport height change (keyboard open or close) re-anchors
         // the chat smoothly. Message widths and font sizes stay exactly the same.
         if (settled && Math.abs(viewport.height - lastViewportHeight) > 1) {
-          setSendScrollTick((tick) => tick + 1);
+          requestPiScrollToBottom();
         }
         lastViewportHeight = viewport.height;
         settled = true;
@@ -274,43 +400,53 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     void regenerate();
   }, [regenerate]);
 
-  const send = async ({ text: raw, files }: PromptInputMessage) => {
-    const message = raw.trim();
-    if (!message && files.length === 0) return;
-    setPreparing(true);
-    try {
-      const { images, media, documents, errors } = await processFiles(files);
-      errors.forEach((error) => toast.error(error));
-      if (documents.length) {
-        await addMemories(documentsToMemories(documents, () => nanoid(10)));
-        toast.success(
-          "Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿",
-        );
+  const send = useCallback(
+    async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
+      const message = raw.trim();
+      if (!message && files.length === 0) return false;
+      setPreparing(true);
+      try {
+        const { images, media, documents, errors } = await processFiles(files);
+        errors.forEach((error) => toast.error(error));
+        if (documents.length) {
+          await addMemories(documentsToMemories(documents, () => nanoid(10)));
+          toast.success(
+            "Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿",
+          );
+        }
+        if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return false;
+        dirty.current = true;
+        requestPiScrollToBottom();
+        holdReplyForSacredPause();
+        void sendMessage({
+          role: "user",
+          parts: [
+            ...images,
+            ...media,
+            ...documents.map((document) => ({
+              type: "data-attachment" as const,
+              data: toPreview(document),
+            })),
+            ...(message ? [{ type: "text" as const, text: message }] : documents.length ? [{ type: "text" as const, text: "Please warmly summarize these saved files point by point, with bold highlights for the characters, scenes, storylines, and emotional themes in the archive overview and excerpts." }] : []),
+          ],
+        });
+        return true;
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Couldn't prepare that message.");
+        return false;
+      } finally {
+        setPreparing(false);
       }
-      if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return;
-      dirty.current = true;
-      setText("");
-      saveDraft(threadId, "");
-      setSendScrollTick((tick) => tick + 1);
-      holdReplyForSacredPause();
-      void sendMessage({
-        role: "user",
-        parts: [
-          ...images,
-          ...media,
-          ...documents.map((document) => ({
-            type: "data-attachment" as const,
-            data: toPreview(document),
-          })),
-          ...(message ? [{ type: "text" as const, text: message }] : documents.length ? [{ type: "text" as const, text: "Please warmly summarize these saved files point by point, with bold highlights for the characters, scenes, storylines, and emotional themes in the archive overview and excerpts." }] : []),
-        ],
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Couldn't prepare that message.");
-    } finally {
-      setPreparing(false);
-    }
-  };
+    },
+    [threadId, sendMessage, holdReplyForSacredPause],
+  );
+
+  const sendStarter = useCallback(
+    (starter: string) => {
+      void send({ text: starter, files: [] });
+    },
+    [send],
+  );
 
   const busy = status === "submitted" || status === "streaming" || preparing;
   const lastMessage = messages.length > 0 ? messages[messages.length - 1] : undefined;
@@ -337,15 +473,17 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const streamedReplyLength = lastReplyText.length;
 
   // Keep the newest messages and "Pi is typing" in view when the keyboard moves,
-  // when Abhiraj types or sends, and while Pi's reply streams in.
+  // when Abhiraj sends, and while Pi's reply streams in. Typing scrolls through a
+  // direct event from the isolated composer, so it never re-renders this screen.
   const scrollReady = useRef(false);
   useEffect(() => {
     if (!scrollReady.current) {
       scrollReady.current = true;
       return;
     }
-    setSendScrollTick((tick) => tick + 1);
-  }, [keyboardOffset, text, messages.length, status, streamedReplyLength]);
+    requestPiScrollToBottom();
+  }, [keyboardOffset, messages.length, status, streamedReplyLength]);
+
   const saveEdit = async (value: string) => {
     if (!editing || busy) throw new Error("Wait until Pi finishes replying.");
     const next = editedConversation(messages, editing.id, value);
@@ -364,14 +502,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       <SanctuaryBackdrop />
 
       <Conversation className="min-h-0 flex-1">
-        <ScrollToBottomOnSignal signal={sendScrollTick} />
+        <ScrollToBottomOnSignal />
         <ConversationContent
           scrollClassName="pi-scroll-surface"
           className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8"
           style={{ paddingBottom: `${keyboardOffset + 88}px` }}
         >
           {messages.length === 0 && !busy ? (
-            <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
+            <Welcome onPick={sendStarter} />
           ) : (
             messages.map((message, index) => {
               // Hide the fresh reply during the sacred 4 second writing pause.
@@ -382,6 +520,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   message={message}
                   streaming={status === "streaming" && index === messages.length - 1}
                   canRegenerate={index === messages.length - 1 && message.role === "assistant"}
+                  unfold={message.role === "assistant" && index > lastUserIndex}
                   onRegenerate={handleRegenerate}
                   onEdit={setEditing}
                   onBookmark={setBookmark}
@@ -407,47 +546,16 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <ConversationScrollButton className="bottom-3 bg-pi-card shadow-soft" />
       </Conversation>
 
-      <div
-        className="pi-sacred-composer safe-bottom px-3 pt-2 sm:px-6"
-        style={{ bottom: `${keyboardOffset}px` }}
-      >
-        <div className="mx-auto flex w-full max-w-[720px] items-end gap-2">
-          <PromptInput
-            onSubmit={send}
-            multiple
-            globalDrop
-            maxFileSize={MAX_FILE_BYTES}
-            onError={(error) => toast.error(error.message)}
-            className="min-w-0 flex-1 [&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border/60 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none"
-          >
-            <AttachmentsPreview />
-            <PromptInputTextarea
-              ref={textareaRef}
-              placeholder="Talk to Pi…"
-              value={text}
-              onChange={(event) => setText(event.currentTarget.value)}
-              className="min-h-12 px-4 text-[0.95rem]"
-            />
-            <PromptInputFooter className="justify-end px-2 pb-2">
-              <SubmitButton
-                text={text}
-                status={busy && status === "ready" ? "submitted" : status}
-                onStop={stop}
-              />
-            </PromptInputFooter>
-          </PromptInput>
-          <Button
-            variant="quiet"
-            size="icon"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Settings"
-            title="Settings"
-            className="mb-0.5 shrink-0 rounded-full border border-sanctuary-gold/30 bg-background/80 text-muted-foreground shadow-soft backdrop-blur hover:bg-accent hover:text-foreground"
-          >
-            <Settings className="size-4" />
-          </Button>
-        </div>
-      </div>
+      <ChatComposer
+        ref={composerRef}
+        threadId={threadId}
+        keyboardOffset={keyboardOffset}
+        busy={busy}
+        status={status}
+        onSend={send}
+        onStop={stop}
+        onOpenSettings={openSettings}
+      />
 
       <SettingsDrawer
         open={settingsOpen}
@@ -458,8 +566,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         }}
         onContinueScene={(thread, scene) => {
           saveDraft(thread, scene);
-          if (thread === threadId) { setText(scene); textareaRef.current?.focus({ preventScroll: true }); }
-          else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
+          if (thread === threadId) {
+            composerRef.current?.setText(scene);
+            composerRef.current?.focus();
+          } else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
         }}
       />
       <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
