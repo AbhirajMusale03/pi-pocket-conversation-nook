@@ -31,12 +31,116 @@ function textOf(message: PiUIMessage) {
   return message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
 }
 
+/** Clear inline editor shown right on the message, with no browser popup. */
+function InlineMessageEditor({
+  initialText,
+  role,
+  onSave,
+  onCancel,
+}: {
+  initialText: string;
+  role: "user" | "assistant";
+  onSave: (text: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(initialText);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    setDraft(initialText);
+    setError("");
+    setSaving(false);
+    const frame = window.requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [initialText]);
+
+  const save = async () => {
+    const value = draft.trim();
+    if (!value || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSave(value);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save. Please retry.");
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="pi-inline-editor"
+      role="group"
+      aria-label={role === "user" ? "Edit your message" : "Edit Pi's reply"}
+    >
+      <textarea
+        ref={inputRef}
+        aria-label="Edit message text"
+        className="pi-inline-edit-box pi-scroll-surface"
+        value={draft}
+        rows={Math.min(8, Math.max(2, draft.split("\n").length))}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !saving) {
+            event.preventDefault();
+            onCancel();
+          }
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !saving) {
+            event.preventDefault();
+            void save();
+          }
+        }}
+      />
+      {error && (
+        <p role="alert" className="pi-inline-edit-error">
+          {error}
+        </p>
+      )}
+      <div className="pi-inline-edit-actions">
+        <button
+          type="button"
+          className="pi-edit-btn pi-edit-btn-save"
+          disabled={saving || !draft.trim()}
+          onClick={() => void save()}
+        >
+          {saving
+            ? role === "user"
+              ? "Sending…"
+              : "Saving…"
+            : role === "user"
+              ? "Save & Send"
+              : "Save"}
+        </button>
+        <button
+          type="button"
+          className="pi-edit-btn pi-edit-btn-cancel"
+          disabled={saving}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export const MessageView = memo(function MessageView({
   message,
   streaming,
   canRegenerate,
   onRegenerate,
   onEdit,
+  editing = false,
+  onEditSave,
+  onEditCancel,
   onBookmark,
   busy,
   unfold = false,
@@ -46,6 +150,9 @@ export const MessageView = memo(function MessageView({
   canRegenerate: boolean;
   onRegenerate: () => void;
   onEdit: (message: PiUIMessage) => void;
+  editing?: boolean;
+  onEditSave: (messageId: string, text: string) => Promise<void>;
+  onEditCancel: () => void;
   onBookmark: (message: PiUIMessage) => void;
   busy: boolean;
   unfold?: boolean;
@@ -67,10 +174,9 @@ export const MessageView = memo(function MessageView({
         p.type === "file" && (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")),
     );
     const text = textOf(message);
-    return (
-      <Message from="user" className="pi-message ml-auto max-w-[78%]">
-        <MessageContent className="gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
-          {images.length > 0 && (
+    const mediaBlocks = (
+      <>
+        {images.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5">
               {images.map((img, i) =>
                 img.type === "file" ? (
@@ -136,12 +242,35 @@ export const MessageView = memo(function MessageView({
               </div>
             ) : null,
           )}
+      </>
+    );
+
+    if (editing) {
+      return (
+        <Message from="user" className="pi-message ml-auto w-full max-w-[92%]">
+          <MessageContent className="w-full gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
+            {mediaBlocks}
+            <InlineMessageEditor
+              initialText={text}
+              role="user"
+              onSave={(value) => onEditSave(message.id, value)}
+              onCancel={onEditCancel}
+            />
+          </MessageContent>
+        </Message>
+      );
+    }
+
+    return (
+      <Message from="user" className="pi-message ml-auto max-w-[78%]">
+        <MessageContent className="gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
+          {mediaBlocks}
           {text && (
             <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{text}</p>
           )}
         </MessageContent>
         <MessageActions className="ml-auto mt-1 text-muted-foreground">
-          <MessageAction tooltip="Edit message" label="Edit message" disabled={busy} onClick={() => onEdit(message)}><Pencil className="size-3.5" /></MessageAction>
+          <MessageAction tooltip="Edit message" label="Edit message" onClick={() => onEdit(message)}><Pencil className="size-3.5" /></MessageAction>
           <MessageAction tooltip="Cherish moment" label="Cherish moment" disabled={busy} onClick={() => onBookmark(message)}><Bookmark className="size-3.5" /></MessageAction>
         </MessageActions>
       </Message>
@@ -153,6 +282,22 @@ export const MessageView = memo(function MessageView({
   const hasSources = message.parts.some(
     (p) => p.type === "data-sources" && p.data.results.length > 0,
   );
+
+  if (editing) {
+    return (
+      <Message from="assistant" className="pi-message w-full max-w-full">
+        <MessageContent className="w-full overflow-visible">
+          <InlineMessageEditor
+            initialText={text || textOf(message)}
+            role="assistant"
+            onSave={(value) => onEditSave(message.id, value)}
+            onCancel={onEditCancel}
+          />
+        </MessageContent>
+      </Message>
+    );
+  }
+
   if (!text && !hasSources) return null;
 
   return (
@@ -169,7 +314,7 @@ export const MessageView = memo(function MessageView({
         )}
         {!streaming && (
           <MessageActions className="-ml-1.5 mt-2 text-muted-foreground">
-            <MessageAction tooltip="Edit reply" label="Edit reply" disabled={busy} onClick={() => onEdit(message)}><Pencil className="size-4" /></MessageAction>
+            <MessageAction tooltip="Edit reply" label="Edit reply" onClick={() => onEdit(message)}><Pencil className="size-4" /></MessageAction>
             <MessageAction tooltip="Cherish moment" label="Cherish moment" disabled={busy} onClick={() => onBookmark(message)}><Bookmark className="size-4" /></MessageAction>
             <MessageAction
               tooltip={copied ? "Copied" : "Copy"}

@@ -226,15 +226,35 @@
 .pi-cosmic-om { position: fixed; top: 0; left: 0; width: 100vw; height: 100lvh; height: var(--pi-full-h, 100lvh); background-color: transparent; background-image: url("/pi-cosmic-om.png"); background-size: contain; background-position: 50% 50%; background-repeat: no-repeat; background-attachment: fixed; image-rendering: auto; filter: brightness(0.55); transform: translateZ(0); object-position: 50% 50%; pointer-events: none; }
 /* Deep midnight-cosmic readability veil, centered evenly so reading feels warm and calm. */
 .pi-sacred-veil { position: absolute; inset: 0; background: radial-gradient(92% 78% at 50% 50%, rgba(6, 9, 24, 0.46) 0%, rgba(6, 9, 24, 0.58) 62%, rgba(3, 6, 15, 0.72) 100%); }
-/* Sacred open-book typography: warm cream ink with a crisp dark halo and a faint golden aura. */
-.pi-sanctuary .pi-message, .pi-welcome, .pi-greeting-hero { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 2px 10px rgba(0, 0, 0, 0.78), 0 0 22px rgba(212, 175, 55, 0.16); }
-.pi-sanctuary .pi-message .pi-prose { color: #FFFBF0; }
-.pi-sanctuary .pi-message .pi-prose p, .pi-sanctuary .pi-message .pi-prose li { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 2px 10px rgba(0, 0, 0, 0.78), 0 0 22px rgba(212, 175, 55, 0.16); }
+/* Heavenly sanctuary edge aura: a whisper-soft #FFD700 outer glow framing the dead-center Golden Om. Static, GPU-composited, no blur filters. */
+.pi-sanctuary-aura { position: absolute; inset: 0; z-index: 3; pointer-events: none; transform: translateZ(0); background: radial-gradient(112% 86% at 50% 50%, rgba(255, 215, 0, 0) 54%, rgba(255, 215, 0, 0.055) 74%, rgba(255, 215, 0, 0.17) 100%), radial-gradient(56% 44% at 50% 50%, rgba(255, 215, 0, 0.09) 0%, rgba(255, 215, 0, 0.04) 46%, rgba(255, 215, 0, 0) 72%); box-shadow: inset 0 0 62px 10px rgba(255, 215, 0, 0.1), inset 0 0 170px 34px rgba(255, 215, 0, 0.05); }
+/* Sacred open-book typography: serene golden-parchment ink with a crisp dark halo and a faint golden aura. */
+.pi-sanctuary .pi-message, .pi-welcome, .pi-greeting-hero { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 2px 10px rgba(0, 0, 0, 0.78), 0 0 22px rgba(212, 175, 55, 0.18); }
+.pi-sanctuary .pi-message .pi-prose { color: #FFF6DE; }
+.pi-sanctuary .pi-message .pi-prose p, .pi-sanctuary .pi-message .pi-prose li { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 2px 10px rgba(0, 0, 0, 0.78), 0 0 24px rgba(255, 215, 0, 0.16); }
+.pi-sanctuary .pi-message.is-user p { color: #FFF4D8; }
+.pi-sanctuary .pi-welcome h2 { color: #FFF3D6; }
+.pi-sanctuary .pi-welcome p { color: #F8EBCB; }
 .pi-greeting-hero { border-radius: 1.75rem; padding: 1.1rem 1.25rem 1.25rem; background: radial-gradient(75% 100% at 50% 45%, rgba(5, 9, 22, 0.6) 0%, rgba(5, 9, 22, 0.3) 62%, transparent 100%); }
 /* Floating composer: fixed at the bottom of the layout viewport, lifted by the keyboard height from visualViewport. */
 /* No backdrop blur here: the near-opaque surface sits on its own GPU layer, so typing never repaints the backdrop. */
-.pi-sacred-composer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 28%, transparent); background: rgba(7, 11, 24, 0.96); transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0); will-change: transform; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.pi-sacred-composer { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); border-top: 1px solid color-mix(in oklab, var(--sanctuary-gold) 24%, transparent); background: rgba(7, 11, 24, 0.96); transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0); will-change: transform; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .pi-sacred-composer textarea { transform: translate3d(0, 0, 0); -webkit-transform: translate3d(0, 0, 0); backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+/* Tiny restrained settings orb in the top corner, so the bottom typing bar stays only Talk to Pi and send/stop. */
+.pi-settings-orb { position: fixed; top: max(0.55rem, env(safe-area-inset-top)); right: max(0.7rem, env(safe-area-inset-right)); z-index: 40; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 9999px; border: 1px solid rgba(255, 215, 0, 0.18); background: rgba(7, 11, 24, 0.42); color: rgba(255, 240, 200, 0.62); transform: translate3d(0, 0, 0); -webkit-tap-highlight-color: transparent; transition: color 0.2s ease, border-color 0.2s ease; }
+.pi-settings-orb:hover, .pi-settings-orb:focus-visible { color: #FFE9A8; border-color: rgba(255, 215, 0, 0.42); outline: none; }
+/* Inline message editor: clear golden-parchment box right on the message, no popup. */
+.pi-inline-editor { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; }
+.pi-inline-edit-box { width: 100%; min-height: 4.75rem; max-height: 42dvh; resize: vertical; border-radius: 1rem; border: 1px solid rgba(255, 215, 0, 0.42); background: rgba(7, 11, 24, 0.78); padding: 0.65rem 0.8rem; font-family: var(--font-serif); font-size: 0.95rem; line-height: 1.65; color: #FFF6DE; box-shadow: inset 0 0 0 1px rgba(255, 215, 0, 0.06), 0 0 22px -10px rgba(255, 215, 0, 0.45); outline: none; }
+.pi-inline-edit-box:focus-visible { border-color: rgba(255, 215, 0, 0.8); box-shadow: 0 0 0 2px rgba(255, 215, 0, 0.22), 0 0 26px -8px rgba(255, 215, 0, 0.55); }
+.pi-inline-edit-error { margin: 0; font-size: 0.8rem; color: #FFB4A8; }
+.pi-inline-edit-actions { display: flex; align-items: center; gap: 0.5rem; }
+.pi-edit-btn { display: inline-flex; align-items: center; justify-content: center; height: 2.25rem; padding: 0 1rem; border-radius: 9999px; font-family: var(--font-sans); font-size: 0.82rem; font-weight: 600; letter-spacing: 0.01em; cursor: pointer; transition: opacity 0.2s ease, border-color 0.2s ease, color 0.2s ease; }
+.pi-edit-btn:disabled { opacity: 0.5; cursor: default; }
+.pi-edit-btn-save { border: 1px solid rgba(255, 215, 0, 0.62); background: linear-gradient(180deg, rgba(255, 215, 0, 0.94) 0%, rgba(226, 178, 44, 0.94) 100%); color: #1B1503; box-shadow: 0 0 22px -8px rgba(255, 215, 0, 0.75); }
+.pi-edit-btn-cancel { border: 1px solid rgba(255, 215, 0, 0.28); background: rgba(7, 11, 24, 0.62); color: rgba(255, 240, 200, 0.82); }
+.pi-edit-btn:focus-visible { outline: 2px solid rgba(255, 215, 0, 0.6); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .pi-edit-btn, .pi-settings-orb { transition: none; } }
 /* Pi's Mind & Research: live thinking card with a soft breathing golden lotus, and its collapsed reflection pill. */
 .pi-mind-card { position: relative; overflow: hidden; border-radius: 1.5rem; border: 1px solid color-mix(in oklab, var(--sanctuary-gold) 40%, transparent); background: linear-gradient(180deg, rgba(9, 14, 32, 0.84) 0%, rgba(5, 9, 22, 0.92) 100%); box-shadow: 0 0 42px -18px color-mix(in oklab, var(--sanctuary-gold) 55%, transparent), 0 12px 30px -20px rgba(0, 0, 0, 0.75); padding: 0.95rem 1.05rem; contain: layout paint; }
 .pi-mind-glow { position: absolute; inset: -1px; pointer-events: none; background: radial-gradient(62% 120% at 14% 0%, color-mix(in oklab, var(--sanctuary-gold) 22%, transparent) 0%, transparent 70%); animation: pi-mind-glow 4.4s ease-in-out infinite; }

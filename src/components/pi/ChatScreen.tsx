@@ -26,7 +26,6 @@ import {
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
-  PromptInputFooter,
   PromptInputSubmit,
   PromptInputTextarea,
   usePromptInputAttachments,
@@ -58,7 +57,6 @@ import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
 import { Welcome } from "./Welcome";
 import { LiveCall } from "./LiveCall";
-import { MessageEditor } from "./MessageEditor";
 import { BookmarkMoment } from "./BookmarkMoment";
 import { ReminderClock } from "./DailyReminders";
 import { editedConversation, makeMoment, messageText } from "@/lib/pi/moments";
@@ -79,7 +77,7 @@ function SubmitButton({
       status={status === "error" ? "ready" : status}
       onStop={onStop}
       disabled={!busy && !text.trim() && files.length === 0}
-      className="rounded-full"
+      className="shrink-0 rounded-full"
     />
   );
 }
@@ -141,10 +139,9 @@ const ChatComposer = memo(
       status: ReturnType<typeof useChat>["status"];
       onSend: (message: PromptInputMessage) => Promise<boolean>;
       onStop: () => void;
-      onOpenSettings: () => void;
     }
   >(function ChatComposer(
-    { threadId, keyboardOffset, busy, status, onSend, onStop, onOpenSettings },
+    { threadId, keyboardOffset, busy, status, onSend, onStop },
     ref,
   ) {
     const [text, setText] = useState(() => loadDraft(threadId));
@@ -200,47 +197,36 @@ const ChatComposer = memo(
 
     return (
       <div
-        className="pi-sacred-composer safe-bottom px-3 pt-2 sm:px-6"
+        className="pi-sacred-composer px-3 pt-1.5 sm:px-6"
         style={{ bottom: `${keyboardOffset}px` }}
       >
-        <div className="mx-auto flex w-full max-w-[720px] items-end gap-2">
+        <div className="mx-auto w-full max-w-[720px]">
           <PromptInput
             onSubmit={handleSubmit}
             multiple
             globalDrop
             maxFileSize={MAX_FILE_BYTES}
             onError={(error) => toast.error(error.message)}
-            className="min-w-0 flex-1 [&_[data-slot=input-group]]:rounded-3xl [&_[data-slot=input-group]]:border-border/60 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:shadow-none"
+            className="min-w-0 [&_[data-slot=input-group]]:flex-row [&_[data-slot=input-group]]:flex-wrap [&_[data-slot=input-group]]:items-center [&_[data-slot=input-group]]:gap-1 [&_[data-slot=input-group]]:rounded-full [&_[data-slot=input-group]]:border-sanctuary-gold/25 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:px-1.5 [&_[data-slot=input-group]]:py-1 [&_[data-slot=input-group]]:shadow-none"
           >
             <AttachmentsPreview />
             <PromptInputTextarea
               ref={textareaRef}
+              rows={1}
               placeholder="Talk to Pi…"
               value={text}
               onChange={(event) => {
                 updateText(event.currentTarget.value);
                 requestPiScrollToBottom();
               }}
-              className="min-h-12 px-4 text-[0.95rem]"
+              className="min-h-9 max-h-32 flex-1 px-3 py-1.5 text-[0.95rem] leading-6"
             />
-            <PromptInputFooter className="justify-end px-2 pb-2">
-              <SubmitButton
-                text={text}
-                status={busy && status === "ready" ? "submitted" : status}
-                onStop={onStop}
-              />
-            </PromptInputFooter>
+            <SubmitButton
+              text={text}
+              status={busy && status === "ready" ? "submitted" : status}
+              onStop={onStop}
+            />
           </PromptInput>
-          <Button
-            variant="quiet"
-            size="icon"
-            onClick={onOpenSettings}
-            aria-label="Settings"
-            title="Settings"
-            className="mb-0.5 shrink-0 rounded-full border border-sanctuary-gold/30 bg-background text-muted-foreground shadow-soft hover:bg-accent hover:text-foreground"
-          >
-            <Settings className="size-4" />
-          </Button>
         </div>
       </div>
     );
@@ -473,26 +459,65 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const streamedReplyLength = lastReplyText.length;
 
   // Keep the newest messages and "Pi is typing" in view when the keyboard moves,
-  // when Abhiraj sends, and while Pi's reply streams in. Typing scrolls through a
+  // when Abhiraj sends or edits, and while Pi's reply streams in. Typing scrolls through a
   // direct event from the isolated composer, so it never re-renders this screen.
   const scrollReady = useRef(false);
+  const editingId = editing?.id ?? null;
   useEffect(() => {
     if (!scrollReady.current) {
       scrollReady.current = true;
       return;
     }
     requestPiScrollToBottom();
-  }, [keyboardOffset, messages.length, status, streamedReplyLength]);
+  }, [keyboardOffset, messages.length, status, streamedReplyLength, editingId]);
 
-  const saveEdit = async (value: string) => {
-    if (!editing || busy) throw new Error("Wait until Pi finishes replying.");
-    const next = editedConversation(messages, editing.id, value);
-    if (editing.role === "assistant") await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
-    saveThreadMessages(threadId, next);
-    dirty.current = true; setMessages(next);
-    if (editing.role === "user") { void regenerate({ messageId: editing.id }); }
-    else toast.success("Reply and cherished scene saved on this device. Signed-in backup follows in the background.");
-  };
+  const resetStuckReply = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    setHoldReply(false);
+    setPreparing(false);
+    if (status === "submitted" || status === "streaming") stop();
+  }, [status, stop]);
+
+  // Tapping the edit pencil always works: stop any stuck reply and open the inline box.
+  const beginEdit = useCallback(
+    (message: PiUIMessage) => {
+      resetStuckReply();
+      setEditing(message);
+      requestPiScrollToBottom();
+    },
+    [resetStuckReply],
+  );
+
+  const cancelEdit = useCallback(() => setEditing(null), []);
+
+  const saveEdit = useCallback(
+    async (messageId: string, value: string) => {
+      const target =
+        editing?.id === messageId ? editing : messages.find((message) => message.id === messageId);
+      if (!target) throw new Error("That message is no longer here.");
+      resetStuckReply();
+      const next = editedConversation(messages, messageId, value);
+      if (target.role === "assistant") {
+        await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
+      }
+      saveThreadMessages(threadId, next);
+      dirty.current = true;
+      setMessages(next);
+      setEditing(null);
+      if (target.role === "user") {
+        holdReplyForSacredPause();
+        requestPiScrollToBottom();
+        void regenerate({ messageId });
+      } else {
+        toast.success("Reply and cherished scene saved on this device. Signed-in backup follows in the background.");
+        requestPiScrollToBottom();
+      }
+    },
+    [editing, messages, threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause],
+  );
 
   return (
     <div
@@ -501,12 +526,22 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     >
       <SanctuaryBackdrop />
 
+      <button
+        type="button"
+        onClick={openSettings}
+        aria-label="Settings"
+        title="Settings"
+        className="pi-settings-orb"
+      >
+        <Settings className="size-4" />
+      </button>
+
       <Conversation className="min-h-0 flex-1">
         <ScrollToBottomOnSignal />
         <ConversationContent
           scrollClassName="pi-scroll-surface"
           className="mx-auto min-h-full w-full max-w-[720px] gap-8 px-5 pb-10 pt-6 sm:gap-10 sm:px-8 sm:pt-8"
-          style={{ paddingBottom: `${keyboardOffset + 88}px` }}
+          style={{ paddingBottom: `${keyboardOffset + 145}px` }}
         >
           {messages.length === 0 && !busy ? (
             <Welcome onPick={sendStarter} />
@@ -522,7 +557,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   canRegenerate={index === messages.length - 1 && message.role === "assistant"}
                   unfold={message.role === "assistant" && index > lastUserIndex}
                   onRegenerate={handleRegenerate}
-                  onEdit={setEditing}
+                  onEdit={beginEdit}
+                  editing={editing?.id === message.id}
+                  onEditSave={saveEdit}
+                  onEditCancel={cancelEdit}
                   onBookmark={setBookmark}
                   busy={busy}
                 />
@@ -554,7 +592,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         status={status}
         onSend={send}
         onStop={stop}
-        onOpenSettings={openSettings}
       />
 
       <SettingsDrawer
@@ -573,7 +610,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         }}
       />
       <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
-      <MessageEditor message={editing} onClose={() => setEditing(null)} onSave={saveEdit} />
       <BookmarkMoment message={bookmark} threadId={threadId} onClose={() => setBookmark(null)} />
       <ReminderClock />
     </div>

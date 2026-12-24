@@ -8,7 +8,7 @@ export function AttachmentsPreview() {
   if (files.length === 0) return null;
 
   return (
-    <PromptInputHeader className="w-full gap-2 px-3 pt-3">
+    <PromptInputHeader className="order-first w-full gap-2 px-3 pb-2 pt-1">
       {files.map((file) => {
         const isImage = file.mediaType?.startsWith("image/");
         const isJson = file.filename?.toLowerCase().endsWith(".json");

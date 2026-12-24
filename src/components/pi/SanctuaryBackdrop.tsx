@@ -33,6 +33,7 @@ export function SanctuaryBackdrop() {
       <div className="pi-cosmic-om" />
       <div className="pi-sacred-veil" />
       <CosmicStarfall className="pi-starfall-backdrop" />
+      <div className="pi-sanctuary-aura" />
     </div>
   );
 }
