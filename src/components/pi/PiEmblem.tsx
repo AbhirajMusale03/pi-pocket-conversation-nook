@@ -35,3 +35,8 @@ export function PiEmblem({ size = "md", online = false, className }: PiEmblemPro
     </div>
   );
 }
+
+/** Pi's Sacred Golden Lotus 'Pi' logo shown beside the live thinking and typing indicator. */
+export function PiLogo({ className }: { className?: string }) {
+  return <PiEmblem size="xs" className={cn("pi-logo", className)} />;
+}

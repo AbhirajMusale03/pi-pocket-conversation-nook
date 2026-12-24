@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
 import { RotateCcw, Settings } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 
 import {
@@ -24,6 +24,7 @@ import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/
 import { latestUserText, trimForRequest } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { memoryContext } from "@/lib/pi/memory-client";
+import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
 import {
   addMemories,
   getMemories,
@@ -39,6 +40,7 @@ import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
 import { MessageView } from "./MessageView";
+import { PiLogo } from "./PiEmblem";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
 import { Welcome } from "./Welcome";
@@ -81,6 +83,28 @@ async function imageDataUrl(url: string): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
+}
+
+/** Gentle live indicator shown under Abhiraj's message until Pi's first reply word appears. */
+function TypingIndicator({ leaving }: { leaving: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label="Pi is thinking and typing"
+      className={cn("pi-typing", leaving && "pi-typing-leaving")}
+    >
+      <PiLogo className="pi-typing-logo" />
+      <p className="pi-typing-text">
+        <span>Pi is thinking &amp; typing</span>
+        <span className="pi-typing-dots" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+      </p>
+    </div>
+  );
 }
 
 export default function ChatScreen({ threadId }: { threadId: string }) {
@@ -240,6 +264,24 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   };
 
   const busy = status === "submitted" || status === "streaming" || preparing;
+  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : undefined;
+  const lastReplyText =
+    lastMessage?.role === "assistant" ? cleanReplyText(stripRawHtml(messageText(lastMessage))) : "";
+  // True from the moment Abhiraj sends until the first visible word of Pi's reply.
+  const awaitingReply = status === "submitted" || (status === "streaming" && lastReplyText.length === 0);
+  const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
+  // Short grace phase so the indicator fades softly as Pi's reply begins.
+  const [typingGrace, setTypingGrace] = useState(false);
+  useEffect(() => {
+    if (awaitingReply) {
+      setTypingGrace(true);
+      return;
+    }
+    if (!typingGrace) return;
+    const timer = window.setTimeout(() => setTypingGrace(false), 240);
+    return () => window.clearTimeout(timer);
+  }, [awaitingReply, typingGrace]);
+  const showTyping = awaitingReply || typingGrace;
   const lastReply = messages.findLast(message => message.role === "assistant");
   const saveEdit = async (value: string) => {
     if (!editing || busy) throw new Error("Wait until Pi finishes replying.");
@@ -268,16 +310,20 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <Welcome onPick={(starter) => void send({ text: starter, files: [] })} />
           ) : (
             messages.map((message, index) => (
-              <MessageView
-                key={message.id}
-                message={message}
-                streaming={status === "streaming" && index === messages.length - 1}
-                canRegenerate={index === messages.length - 1 && message.role === "assistant"}
-                onRegenerate={handleRegenerate}
-                onEdit={setEditing}
-                onBookmark={setBookmark}
-                busy={busy}
-              />
+              <Fragment key={message.id}>
+                <MessageView
+                  message={message}
+                  streaming={status === "streaming" && index === messages.length - 1}
+                  canRegenerate={index === messages.length - 1 && message.role === "assistant"}
+                  onRegenerate={handleRegenerate}
+                  onEdit={setEditing}
+                  onBookmark={setBookmark}
+                  busy={busy}
+                />
+                {showTyping && index === lastUserIndex && message.role === "user" && (
+                  <TypingIndicator leaving={!awaitingReply} />
+                )}
+              </Fragment>
             ))
           )}
 

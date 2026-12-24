@@ -259,6 +259,21 @@
 @keyframes pi-mind-sweep { from { transform: translateX(-120%); } to { transform: translateX(320%); } }
 @media (prefers-reduced-motion: reduce) { .pi-mind-lotus, .pi-mind-glow, .pi-mind-step-dot, .pi-mind-step-text, .pi-mind-dots i, .pi-mind-progress::after { animation: none; } .pi-reflection-panel { transition: none; } }
 
+/* Gentle live typing indicator below Abhiraj's message: lotus 'Pi' logo, warm words and three golden dots. */
+.pi-typing { display: flex; align-items: center; gap: 0.6rem; margin-top: -1.15rem; padding-left: 0.1rem; animation: pi-typing-in 0.34s ease-out both; }
+.pi-typing-leaving { animation: none; opacity: 0; transform: translateY(-4px); transition: opacity 0.24s ease, transform 0.24s ease; }
+.pi-typing-logo { animation: pi-typing-logo 3.4s ease-in-out infinite; }
+.pi-typing-text { display: inline-flex; align-items: center; gap: 0.34rem; margin: 0; font-family: var(--font-serif); font-size: 0.95rem; font-style: italic; line-height: 1.5; color: #fdf4dd; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75); animation: pi-typing-text 3s ease-in-out infinite; }
+.pi-typing-dots { display: inline-flex; align-items: center; gap: 4px; }
+.pi-typing-dots i { display: block; width: 5px; height: 5px; border-radius: 9999px; background: linear-gradient(135deg, #FFD700 0%, #F5C767 100%); box-shadow: 0 0 8px rgba(255, 200, 70, 0.7); opacity: 0.32; animation: pi-typing-dot 1.45s ease-in-out infinite; }
+.pi-typing-dots i:nth-child(2) { animation-delay: 0.18s; }
+.pi-typing-dots i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes pi-typing-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes pi-typing-logo { 0%, 100% { transform: scale(1); filter: drop-shadow(0 0 4px rgba(255, 210, 110, 0.35)); } 50% { transform: scale(1.06); filter: drop-shadow(0 0 10px rgba(255, 200, 80, 0.65)); } }
+@keyframes pi-typing-text { 0%, 100% { opacity: 0.84; } 50% { opacity: 1; } }
+@keyframes pi-typing-dot { 0%, 80%, 100% { opacity: 0.3; transform: translateY(0) scale(0.85); } 40% { opacity: 1; transform: translateY(-2px) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .pi-typing, .pi-typing-logo, .pi-typing-text, .pi-typing-dots i { animation: none; } .pi-typing-leaving { transition: none; } .pi-typing-dots i { opacity: 0.7; } }
+
 /* Gentle golden 4-point and 5-point starfall: pure CSS GPU transforms, no canvas loop, no lines or trails. */
 .pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; overflow: hidden; contain: strict; }
 .pi-starfall-backdrop { z-index: 1; }
