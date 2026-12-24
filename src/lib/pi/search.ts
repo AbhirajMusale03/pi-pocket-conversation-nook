@@ -178,7 +178,7 @@ const QUESTION_FILLER =
   /\b(who is|who was|who are|what is|what are|what was|where is|where was|when is|when was|when will|which is|how is|how are|how many|how much|how old|tell me about|explain|define|meaning of|difference between|compare)\b/gi;
 
 const FILLER =
-  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|google|look\s*(it\s*)?up|on (the )?(google|internet|web)|online|internet|tell me|let me know|bhai|bro|yaar|zara|karo|kar do|kardo|kar|de do|dedo|dya|batao|bata do|bata de|bata|sanga|sang|cha|chi|che|chya|ahe|aahe|ahet|mala|majha|majhi|thoda|thodi|krupaya|na|about|for|and|then)\b/gi;
+  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|research(ing)?|google|look\s*(it\s*)?up|find\s*out|find|on (the )?(google|internet|web)|online|internet|tell me|let me know|again|regarding|regd|of|the|this|that|these|those|show|give|send|share|info|more|know|bhai|bro|yaar|zara|karo|kar do|kardo|kar|de do|dedo|dya|batao|bata do|bata de|bata|sanga|sang|cha|chi|che|chya|ahe|aahe|ahet|mala|majha|majhi|thoda|thodi|krupaya|na|about|for|and|then)\b/gi;
 
 /** Phonetic/voice-typing spellings mapped to the real English name. */
 const DYRROTH_VARIANTS = new Set([
@@ -188,6 +188,22 @@ const DYRROTH_VARIANTS = new Set([
 ]);
 
 const DIALOGUE_WORDS = new Set(["dialogue", "dialog", "dailog", "dayalog", "dayalag", "dlg", "dialogue.", "quotes"]);
+
+/** Known Ars Goetia demon names, keyed by lowercase spelling, mapped to canonical English. */
+const GOETIA_DEMONS: Record<string, string> = {
+  aamon: "Aamon", agares: "Agares", aim: "Aim", alloces: "Alloces", amdusias: "Amdusias", amon: "Amon", amy: "Amy",
+  andras: "Andras", andrealphus: "Andrealphus", andromalius: "Andromalius", asmoday: "Asmoday", astaroth: "Astaroth",
+  bael: "Bael", balam: "Balam", barbatos: "Barbatos", bathin: "Bathin", beleth: "Beleth", belial: "Belial",
+  berith: "Berith", bifrons: "Bifrons", botis: "Botis", buer: "Buer", bune: "Bune", caim: "Caim", cimejes: "Cimejes",
+  crocell: "Crocell", dantalion: "Dantalion", decarabia: "Decarabia", eligos: "Eligos", focalor: "Focalor", foras: "Foras",
+  forneus: "Forneus", furcas: "Furcas", furfur: "Furfur", gaap: "Gaap", gamigin: "Gamigin", glasya: "Glasya-Labolas",
+  gremory: "Gremory", gusion: "Gusion", haagenti: "Haagenti", halphas: "Halphas", haures: "Haures", ipos: "Ipos",
+  leraje: "Leraje", malphas: "Malphas", marax: "Marax", marbas: "Marbas", marchosias: "Marchosias", murmus: "Murmur",
+  naberius: "Naberius", orias: "Orias", orobas: "Orobas", ose: "Ose", paimon: "Paimon", phenex: "Phenex", purson: "Purson",
+  raum: "Raum", ronove: "Ronove", sabnock: "Sabnock", sallos: "Sallos", samigina: "Samigina", seere: "Seere",
+  shax: "Shax", sitri: "Sitri", stolas: "Stolas", uvall: "Uvall", valefor: "Valefor", vapula: "Vapula",
+  vassago: "Vassago", vepar: "Vepar", vine: "Vine", volac: "Volac", zagan: "Zagan", zepar: "Zepar",
+};
 
 function normalizePhoneticNames(tokens: string[]): { tokens: string[]; hasDyrroth: boolean } {
   let hasDyrroth = false;
@@ -237,8 +253,23 @@ export function searchQuery(text: string): string {
   // Drop standalone fruitless filler tokens left by transliteration.
   tokens = tokens.filter((t) => !/^(about|information|details)$/i.test(t) || tokens.length === 1);
   const normalized = normalizePhoneticNames(tokens);
-  let cleaned = normalized.tokens.join(" ").replace(/\s+/g, " ").trim().slice(0, 140);
-  cleaned = cleaned.replace(/\s+(in|of|about|for|on|and)$/i, "").trim();
+  let outTokens = normalized.tokens;
+
+  // 4. Known Ars Goetia demon names become a focused encyclopedia query.
+  const goetiaToken = outTokens.find((token) => GOETIA_DEMONS[token.toLowerCase().replace(/[^a-z-]/g, "")]);
+  if (goetiaToken) {
+    const key = goetiaToken.toLowerCase().replace(/[^a-z-]/g, "");
+    const canonical = GOETIA_DEMONS[key] ?? goetiaToken;
+    const extras = outTokens
+      .filter((token) => token !== goetiaToken && !/^(the|of|in|on|a|an|ars|goetia|demons?|devil|spirit)$/i.test(token))
+      .slice(0, 1);
+    outTokens = [canonical, "demon", ...extras, "Ars", "Goetia"];
+  }
+
+  // 5. Keep only 2 to 5 clean keyword words, never a full sentence.
+  let words = outTokens.join(" ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean).slice(0, 5);
+  while (words.length > 2 && /^(in|on|of|about|for|and|the|a|an)$/i.test(words[words.length - 1] ?? "")) words.pop();
+  let cleaned = words.join(" ").trim().slice(0, 140);
 
   if (cleaned.length >= 2) return cleaned;
 

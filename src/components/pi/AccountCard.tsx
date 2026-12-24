@@ -4,13 +4,8 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
 import { syncNow, useAccount } from "@/lib/pi/cloud-sync";
-
-function isLovableHost() {
-  return /(^|\.)(lovable\.app|lovableproject\.com|lovable\.dev)$/.test(window.location.hostname);
-}
 
 function isEmbedded() {
   try {
@@ -41,15 +36,19 @@ export function AccountCard() {
   const google = async () => {
     setBusy(true);
     try {
-      if (isLovableHost()) {
-        const result = await lovable.auth.signInWithOAuth("google", { redirect_uri: window.location.origin });
-        if (result.error) throw result.error;
-        if (!result.redirected) toast.success("Signed in. Your private backup is starting 🤍");
+      // Check the provider first so a project without a Google OAuth secret never
+      // sends Abhiraj to a broken "missing OAuth secret" page.
+      const supabaseUrl = String(import.meta.env["VITE_SUPABASE_URL"] ?? "");
+      const checkUrl = `/api/auth/google?supabase=${encodeURIComponent(supabaseUrl)}&redirectTo=${encodeURIComponent(`${window.location.origin}/`)}`;
+      const check = await fetch(checkUrl)
+        .then((response) => response.json() as Promise<{ available?: boolean; reason?: string }>)
+        .catch(() => null);
+      if (check && !check.available) {
+        toast(check.reason || "Google sign-in is not set up yet. Use Email & Password below 🤍");
         return;
       }
-      // Off Lovable hosting (e.g. Vercel or the APK webview) the /~oauth broker doesn't exist,
-      // so use Supabase's own Google provider. Google refuses to render inside iframes, so an
-      // embedded preview opens sign-in in a new tab instead.
+      // Use Supabase's Google provider everywhere. Google refuses to render inside
+      // iframes, so an embedded preview opens sign-in in a new tab instead.
       const embedded = isEmbedded();
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
@@ -65,7 +64,7 @@ export function AccountCard() {
         toast("Finish signing in with Google in the new tab, then open Pi there 🤍");
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Google sign-in couldn't finish.");
+      toast.error(error instanceof Error ? error.message : "Google sign-in couldn't finish. Use Email & Password below 🤍");
     } finally {
       setBusy(false);
     }

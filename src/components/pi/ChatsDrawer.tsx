@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Cloud,
   Download,
-  KeyRound,
   MessageCircleHeart,
   Moon,
   Pin,
@@ -209,9 +208,6 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
           </label>
           <Button variant="quiet" className="h-10 justify-start gap-3 rounded-xl px-3" onClick={() => { downloadBackup(); toast.success("Memories exported as JSON 🤍"); }}>
             <Download className="text-forest-soft" /> Export memories (JSON)
-          </Button>
-          <Button variant="quiet" className="h-10 justify-start gap-3 rounded-xl px-3" onClick={openSettings}>
-            <KeyRound className="text-forest-soft" /> API key
           </Button>
           <Button variant="quiet" className="h-10 justify-start gap-3 rounded-xl px-3" onClick={openSettings}>
             <Settings2 className="text-forest-soft" /> Settings
