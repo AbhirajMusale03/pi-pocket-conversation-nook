@@ -247,24 +247,13 @@ const ChatComposer = memo(
       return () => window.clearTimeout(timer);
     }, [text, threadId]);
 
-    useEffect(() => {
-      if (status === "ready" || status === "error") {
-        textareaRef.current?.focus({ preventScroll: true });
-      }
-    }, [status, threadId]);
-
-    // Entering from the Welcome card lands straight in the Talk to Pi… box.
-    useEffect(() => {
-      const frame = window.requestAnimationFrame(() =>
-        textareaRef.current?.focus({ preventScroll: true }),
-      );
-      return () => window.cancelAnimationFrame(frame);
-    }, []);
-
+    // Never auto-focus or reopen the mobile keyboard: the box stays inert until Abhiraj taps it.
     const handleSubmit = useCallback(
       async (message: PromptInputMessage) => {
         const accepted = await onSend(message);
         if (!accepted) return;
+        // Close the keyboard immediately on Send so it stays down while Pi writes.
+        textareaRef.current?.blur();
         // Keep any new words typed while files were preparing; otherwise clear the sent text.
         if (textRef.current === message.text) {
           textRef.current = "";
@@ -606,10 +595,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     requestPiScrollToBottom();
   }, [keyboardOffset, messages.length, editingId]);
 
-  // Book-like reading: when Pi's reply starts, glide just enough to show its opening 3-4 lines,
-  // then lock the view. While locked, the scroll target is the current position, so content
-  // growth, final words and action icons never move the viewport, and the lock never releases
-  // when typing finishes. It releases only when Abhiraj sends, edits or regenerates.
+  // Book-like reading: when Pi's reply starts, position the view once so the opening lines sit
+  // at the top of the reading area, then lock it. While locked, the scroll target is the current
+  // position, so content growth, final words and action icons never move the viewport, and the
+  // lock never releases when typing finishes (onFinish / done). It releases only when Abhiraj
+  // sends, edits or regenerates.
   const replyStreaming = status === "streaming" && !holdReply;
   const streamingReplyId = lastMessage?.id ?? null;
   const hasVisibleReplyText = smoothedStreamText.length > 0;
@@ -628,7 +618,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       if (!reply) return;
       const scrollRect = scrollElement.getBoundingClientRect();
       const replyTop = reply.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop;
-      const inset = Math.max(24, Math.round(scrollElement.clientHeight * 0.14));
+      // Small top inset clears the top safe area and settings orb, so line 1 sits at the top
+      // of the reading area and the rest of the reply stays below the fold.
+      const inset = Math.max(56, Math.round(scrollElement.clientHeight * 0.08));
       const maxScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
       const target = Math.min(maxScroll, Math.max(0, Math.round(replyTop - inset)));
       // Short reply already fully visible: no glide needed, only the lock.
