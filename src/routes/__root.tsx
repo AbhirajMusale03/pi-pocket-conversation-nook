@@ -91,7 +91,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       {
         name: "viewport",
-        content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",
+        content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content",
       },
       { title: "Pi, Your Personal Ai" },
       { name: "description", content: "Abhiraj's private, deeply caring AI companion." },

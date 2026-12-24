@@ -112,6 +112,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [text, setText] = useState(() => loadDraft(threadId));
   const [preparing, setPreparing] = useState(false);
   const [sendScrollTick, setSendScrollTick] = useState(0);
+  const [keyboardInset, setKeyboardInset] = useState(0);
   const dirty = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const locationRef = useRef<LiveLocation | null>(null);
@@ -217,6 +218,37 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     return () => { cancelled = true; };
   }, []);
 
+  // Lift only the chat and composer by the keyboard height, using the visual viewport.
+  // The fixed Golden Om backdrop and stars never move, resize or jump.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let frame = 0;
+    const syncKeyboard = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const inset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+        setKeyboardInset((current) => (Math.abs(current - inset) > 1 ? inset : current));
+      });
+    };
+    syncKeyboard();
+    viewport.addEventListener("resize", syncKeyboard);
+    viewport.addEventListener("scroll", syncKeyboard);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      viewport.removeEventListener("resize", syncKeyboard);
+      viewport.removeEventListener("scroll", syncKeyboard);
+    };
+  }, []);
+
+  // When the keyboard opens or changes height, glide the chat to the bottom again.
+  const lastKeyboardInset = useRef(0);
+  useEffect(() => {
+    if (keyboardInset === lastKeyboardInset.current) return;
+    lastKeyboardInset.current = keyboardInset;
+    setSendScrollTick((tick) => tick + 1);
+  }, [keyboardInset]);
+
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
     void regenerate();
@@ -292,7 +324,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   return (
     <div
       className="pi-sanctuary dark parchment-wash flex h-dvh flex-col"
-      style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
+      style={
+        {
+          "--pi-text-size": `${settings.textSize}px`,
+          paddingBottom: keyboardInset > 0 ? `${keyboardInset}px` : undefined,
+        } as CSSProperties
+      }
     >
       <SanctuaryBackdrop />
 

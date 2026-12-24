@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -68,8 +68,32 @@ const STARS: Star[] = (() => {
  * Pointer-inert, no canvas loop, no trails, no streaks and no flicker.
  */
 export function CosmicStarfall({ className }: { className?: string }) {
+  const isBackdrop = className?.split(/\s+/).includes("pi-starfall-backdrop") ?? false;
+  const [lockedHeight, setLockedHeight] = useState<number | null>(null);
+
+  // Backdrop stars lock to the full initial screen height in exact pixels once on mount,
+  // so the mobile keyboard never shifts, resizes or squishes the falling stars.
+  useEffect(() => {
+    if (!isBackdrop) return;
+    const lockedHeight = Math.max(window.innerHeight, window.screen.height);
+    setLockedHeight(lockedHeight);
+  }, [isBackdrop]);
+
+  const lockedStyle: CSSProperties | undefined =
+    isBackdrop && lockedHeight !== null
+      ? {
+          position: "fixed",
+          top: 0,
+          left: 0,
+          width: "100vw",
+          height: `${lockedHeight}px`,
+          minHeight: `${lockedHeight}px`,
+          pointerEvents: "none",
+        }
+      : undefined;
+
   return (
-    <div className={cn("pi-starfall", className)} aria-hidden="true">
+    <div className={cn("pi-starfall", className)} aria-hidden="true" style={lockedStyle}>
       {STARS.map((star, index) => (
         <span
           key={index}
