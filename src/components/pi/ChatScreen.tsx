@@ -334,6 +334,21 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const holdTimerRef = useRef<number | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
   const locationRef = useRef<LiveLocation | null>(null);
+  // Auto-scroll state: locked means the view stays exactly where it is, openingTargetRef is the
+  // single gentle glide that shows the opening lines of a new reply before the lock holds.
+  const autoScrollLockedRef = useRef(false);
+  const openingTargetRef = useRef<number | null>(null);
+  const openingFrameRef = useRef<number | null>(null);
+  const openedReplyIdRef = useRef<string | null>(null);
+  const releaseAutoScroll = useCallback(() => {
+    if (openingFrameRef.current !== null) {
+      window.cancelAnimationFrame(openingFrameRef.current);
+      openingFrameRef.current = null;
+    }
+    openingTargetRef.current = null;
+    autoScrollLockedRef.current = false;
+    openedReplyIdRef.current = null;
+  }, []);
 
   const openSettings = useCallback(() => setSettingsOpen(true), []);
 
@@ -469,8 +484,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
+    releaseAutoScroll();
     void regenerate();
-  }, [regenerate]);
+  }, [regenerate, releaseAutoScroll]);
 
   const send = useCallback(
     async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
@@ -490,6 +506,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         }
         if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return false;
         dirty.current = true;
+        releaseAutoScroll();
         requestPiScrollToBottom();
         holdReplyForSacredPause();
         void sendMessage({
@@ -512,7 +529,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         if (hasFiles) setPreparing(false);
       }
     },
-    [threadId, sendMessage, holdReplyForSacredPause],
+    [threadId, sendMessage, holdReplyForSacredPause, releaseAutoScroll],
   );
 
   const sendStarter = useCallback(
@@ -589,39 +606,63 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     requestPiScrollToBottom();
   }, [keyboardOffset, messages.length, editingId]);
 
-  // Freeze auto-scrolling once Pi's reply is visible and streaming: while locked, the scroll
-  // target is the current position, so neither composer events nor content growth (resize) can
-  // move the viewport. The lock stays a moment longer after the reply ends, so final words and
-  // action icons never push the screen down either. During the "Pi is typing" pause the lock is
-  // off, so the one smooth Send scroll can bring Abhiraj's message and the typing indicator into
-  // clear view; after that the screen stays still while Pi types.
+  // Book-like reading: when Pi's reply starts, glide just enough to show its opening 3-4 lines,
+  // then lock the view. While locked, the scroll target is the current position, so content
+  // growth, final words and action icons never move the viewport, and the lock never releases
+  // when typing finishes. It releases only when Abhiraj sends, edits or regenerates.
   const replyStreaming = status === "streaming" && !holdReply;
-  const autoScrollLockedRef = useRef(false);
-  const streamUnlockTimerRef = useRef<number | null>(null);
-  if (replyStreaming) autoScrollLockedRef.current = true;
+  const streamingReplyId = lastMessage?.id ?? null;
+  const hasVisibleReplyText = smoothedStreamText.length > 0;
   useEffect(() => {
-    if (streamUnlockTimerRef.current !== null) {
-      window.clearTimeout(streamUnlockTimerRef.current);
-      streamUnlockTimerRef.current = null;
-    }
-    if (replyStreaming) {
-      autoScrollLockedRef.current = true;
-      return;
-    }
-    streamUnlockTimerRef.current = window.setTimeout(() => {
-      streamUnlockTimerRef.current = null;
-      autoScrollLockedRef.current = false;
-    }, 400);
+    if (!replyStreaming || !hasVisibleReplyText || !streamingReplyId) return;
+    if (openedReplyIdRef.current === streamingReplyId) return;
+    openedReplyIdRef.current = streamingReplyId;
+    autoScrollLockedRef.current = true;
+    let cancelled = false;
+    const frame = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const scrollElement = document.querySelector<HTMLElement>(".pi-scroll-surface");
+      if (!scrollElement) return;
+      const replies = scrollElement.querySelectorAll<HTMLElement>('[data-pi-role="assistant"]');
+      const reply = replies[replies.length - 1];
+      if (!reply) return;
+      const scrollRect = scrollElement.getBoundingClientRect();
+      const replyTop = reply.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop;
+      const inset = Math.max(24, Math.round(scrollElement.clientHeight * 0.14));
+      const maxScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+      const target = Math.min(maxScroll, Math.max(0, Math.round(replyTop - inset)));
+      // Short reply already fully visible: no glide needed, only the lock.
+      if (scrollElement.scrollTop <= target + 2) return;
+      openingTargetRef.current = target;
+      requestPiScrollToBottom();
+      const startedAt = performance.now();
+      const waitForSettle = () => {
+        const element = document.querySelector<HTMLElement>(".pi-scroll-surface");
+        if (!element) {
+          openingTargetRef.current = null;
+          openingFrameRef.current = null;
+          return;
+        }
+        // Hold the glide target until the view arrives; then pin to the current position.
+        if (Math.abs(element.scrollTop - target) <= 2 || performance.now() - startedAt > 900) {
+          openingTargetRef.current = null;
+          openingFrameRef.current = null;
+          return;
+        }
+        openingFrameRef.current = window.requestAnimationFrame(waitForSettle);
+      };
+      openingFrameRef.current = window.requestAnimationFrame(waitForSettle);
+    });
     return () => {
-      if (streamUnlockTimerRef.current !== null) {
-        window.clearTimeout(streamUnlockTimerRef.current);
-        streamUnlockTimerRef.current = null;
-      }
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
     };
-  }, [replyStreaming]);
+  }, [replyStreaming, hasVisibleReplyText, streamingReplyId]);
   const holdStreamScroll = useCallback(
-    (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) =>
-      autoScrollLockedRef.current ? scrollElement.scrollTop : target,
+    (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) => {
+      if (openingTargetRef.current !== null) return openingTargetRef.current;
+      return autoScrollLockedRef.current ? scrollElement.scrollTop : target;
+    },
     [],
   );
 
@@ -645,9 +686,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     (message: PiUIMessage) => {
       resetStuckReply();
       setEditing(message);
+      releaseAutoScroll();
       requestPiScrollToBottom();
     },
-    [resetStuckReply],
+    [resetStuckReply, releaseAutoScroll],
   );
 
   const cancelEdit = useCallback(() => setEditing(null), []);
@@ -670,6 +712,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       dirty.current = true;
       setMessages(next);
       setEditing(null);
+      releaseAutoScroll();
       if (target.role === "user") {
         holdReplyForSacredPause();
         requestPiScrollToBottom();
@@ -679,7 +722,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         requestPiScrollToBottom();
       }
     },
-    [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause],
+    [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause, releaseAutoScroll],
   );
 
   return (

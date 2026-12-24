@@ -303,6 +303,7 @@ export const MessageView = memo(function MessageView({
   return (
     <Message
       from="assistant"
+      data-pi-role="assistant"
       className={cn("pi-message w-full max-w-full", unfold && "pi-reply-unfold")}
     >
       <MessageContent className="w-full overflow-visible">
