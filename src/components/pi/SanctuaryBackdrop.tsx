@@ -4,6 +4,12 @@ import { CosmicStarfall } from "./CosmicStarfall";
 
 export const COSMIC_OM_SRC = "/pi-cosmic-om.png";
 
+/**
+ * True visual dead-center of the Golden 'ॐ' artwork: centered horizontally and
+ * lifted to 46% vertically so it sits squarely above the bottom typing bar.
+ */
+export const COSMIC_OM_ANCHOR = "50% 46%";
+
 /** Full-bleed sacred Om artwork with a gentle lower reading gradient and golden starfall. */
 export function SanctuaryBackdrop() {
   // Capture the full screen height in exact pixels once on app open, and update it
@@ -29,7 +35,11 @@ export function SanctuaryBackdrop() {
   }, []);
 
   return (
-    <div className="pi-sanctuary-backdrop" aria-hidden="true">
+    <div
+      className="pi-sanctuary-backdrop"
+      style={{ ["--pi-om-anchor" as string]: COSMIC_OM_ANCHOR }}
+      aria-hidden="true"
+    >
       <div className="pi-cosmic-om" />
       <div className="pi-sacred-veil" />
       <CosmicStarfall className="pi-starfall-backdrop" />

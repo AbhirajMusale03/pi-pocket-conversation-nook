@@ -99,6 +99,64 @@ async function imageDataUrl(url: string): Promise<string> {
 /** Minimum time "Pi is typing" stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
+/** Returns the index right after the next word (including trailing space) in `text`. */
+function nextWordEnd(text: string, from: number): number {
+  let index = from;
+  const length = text.length;
+  while (index < length && /\s/.test(text.charAt(index))) index++;
+  while (index < length && !/\s/.test(text.charAt(index))) index++;
+  return index;
+}
+
+/**
+ * Reveals streamed reply text word by word on animation frames.
+ * Network tokens may arrive in bursts; this smooths them into steady, 120 FPS word flow.
+ */
+function useWordByWordReveal(fullText: string, active: boolean): string {
+  const [visible, setVisible] = useState(fullText);
+  const fullRef = useRef(fullText);
+  const visibleRef = useRef(fullText);
+  const activeRef = useRef(active);
+  fullRef.current = fullText;
+  activeRef.current = active;
+
+  useEffect(() => {
+    if (!active) {
+      visibleRef.current = fullRef.current;
+      setVisible(fullRef.current);
+      return;
+    }
+    let frame = 0;
+    const tick = () => {
+      const target = fullRef.current;
+      let current = visibleRef.current;
+      if (!target.startsWith(current)) {
+        current = "";
+        visibleRef.current = "";
+      }
+      if (activeRef.current && current.length < target.length) {
+        const backlog = target.length - current.length;
+        const words = backlog > 160 ? 8 : backlog > 64 ? 4 : backlog > 24 ? 2 : 1;
+        let end = current.length;
+        for (let n = 0; n < words && end < target.length; n++) {
+          end = nextWordEnd(target, end);
+        }
+        const next = target.slice(0, end);
+        visibleRef.current = next;
+        setVisible(next);
+      } else if (!activeRef.current && current !== target) {
+        visibleRef.current = target;
+        setVisible(target);
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [active]);
+
+  return active ? visible : fullText;
+}
+
 /** Radiant golden lotus + calligraphic words shown under Abhiraj's message until Pi's reply unfolds. */
 const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: boolean }) {
   return (
@@ -147,6 +205,7 @@ const ChatComposer = memo(
     const [text, setText] = useState(() => loadDraft(threadId));
     const textRef = useRef(text);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const lastHeightRef = useRef(0);
 
     const updateText = useCallback((value: string) => {
       textRef.current = value;
@@ -216,8 +275,14 @@ const ChatComposer = memo(
               placeholder="Talk to Pi…"
               value={text}
               onChange={(event) => {
-                updateText(event.currentTarget.value);
-                requestPiScrollToBottom();
+                const input = event.currentTarget;
+                updateText(input.value);
+                // Only re-anchor the chat when the box grows taller, never on every keystroke.
+                const height = input.scrollHeight;
+                if (height !== lastHeightRef.current) {
+                  lastHeightRef.current = height;
+                  requestPiScrollToBottom();
+                }
               }}
               className="min-h-9 max-h-32 flex-1 px-3 py-1.5 text-[0.95rem] leading-6"
             />
@@ -390,7 +455,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
       const message = raw.trim();
       if (!message && files.length === 0) return false;
-      setPreparing(true);
+      const hasFiles = files.length > 0;
+      // Only touch state when files really need preparing, so tapping Send is instant.
+      if (hasFiles) setPreparing(true);
       try {
         const { images, media, documents, errors } = await processFiles(files);
         errors.forEach((error) => toast.error(error));
@@ -421,7 +488,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         toast.error(error instanceof Error ? error.message : "Couldn't prepare that message.");
         return false;
       } finally {
-        setPreparing(false);
+        if (hasFiles) setPreparing(false);
       }
     },
     [threadId, sendMessage, holdReplyForSacredPause],
@@ -436,6 +503,35 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const busy = status === "submitted" || status === "streaming" || preparing;
   const lastMessage = messages.length > 0 ? messages[messages.length - 1] : undefined;
+  // Word-by-word smoothing for the streaming reply; the stored messages stay untouched.
+  const lastMessageIsStreaming = status === "streaming" && lastMessage?.role === "assistant";
+  const lastMessageRawText =
+    lastMessage?.role === "assistant"
+      ? lastMessage.parts.map((part) => (part.type === "text" ? part.text : "")).join("")
+      : "";
+  const smoothedStreamText = useWordByWordReveal(lastMessageRawText, lastMessageIsStreaming);
+  const displayMessages = useMemo(() => {
+    if (!lastMessageIsStreaming || !lastMessage || smoothedStreamText === lastMessageRawText) {
+      return messages;
+    }
+    return messages.map((message) => {
+      if (message.id !== lastMessage.id) return message;
+      let inserted = false;
+      const parts = message.parts.reduce<PiUIMessage["parts"]>((acc, part) => {
+        if (part.type === "text") {
+          if (!inserted) {
+            acc.push({ ...part, text: smoothedStreamText });
+            inserted = true;
+          }
+        } else {
+          acc.push(part);
+        }
+        return acc;
+      }, []);
+      if (!inserted) parts.push({ type: "text", text: smoothedStreamText });
+      return { ...message, parts };
+    });
+  }, [messages, lastMessageIsStreaming, lastMessage, lastMessageRawText, smoothedStreamText]);
   const lastReplyText =
     lastMessage?.role === "assistant" ? cleanReplyText(stripRawHtml(messageText(lastMessage))) : "";
   // True from the moment Abhiraj sends until the first visible word of Pi's reply.
@@ -456,7 +552,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   }, [waitingForPi, typingGrace]);
   const showTyping = waitingForPi || typingGrace;
   const lastReply = messages.findLast(message => message.role === "assistant");
-  const streamedReplyLength = lastReplyText.length;
+  const streamedReplyLength = smoothedStreamText.length;
 
   // Keep the newest messages and "Pi is typing" in view when the keyboard moves,
   // when Abhiraj sends or edits, and while Pi's reply streams in. Typing scrolls through a
@@ -470,6 +566,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     }
     requestPiScrollToBottom();
   }, [keyboardOffset, messages.length, status, streamedReplyLength, editingId]);
+
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
 
   const resetStuckReply = useCallback(() => {
     if (holdTimerRef.current !== null) {
@@ -495,11 +596,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const saveEdit = useCallback(
     async (messageId: string, value: string) => {
+      const currentMessages = messagesRef.current;
+      const currentEditing = editingRef.current;
       const target =
-        editing?.id === messageId ? editing : messages.find((message) => message.id === messageId);
+        currentEditing?.id === messageId
+          ? currentEditing
+          : currentMessages.find((message) => message.id === messageId);
       if (!target) throw new Error("That message is no longer here.");
       resetStuckReply();
-      const next = editedConversation(messages, messageId, value);
+      const next = editedConversation(currentMessages, messageId, value);
       if (target.role === "assistant") {
         await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
       }
@@ -516,7 +621,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         requestPiScrollToBottom();
       }
     },
-    [editing, messages, threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause],
+    [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause],
   );
 
   return (
@@ -546,14 +651,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           {messages.length === 0 && !busy ? (
             <Welcome onPick={sendStarter} />
           ) : (
-            messages.map((message, index) => {
+            displayMessages.map((message, index) => {
               // Hide the fresh reply during the sacred 4 second writing pause.
               if (holdReply && message.role === "assistant" && index > lastUserIndex) return null;
               return (
               <Fragment key={message.id}>
                 <MessageView
                   message={message}
-                  streaming={status === "streaming" && index === messages.length - 1}
+                  streaming={status === "streaming" && index === displayMessages.length - 1}
                   canRegenerate={index === messages.length - 1 && message.role === "assistant"}
                   unfold={message.role === "assistant" && index > lastUserIndex}
                   onRegenerate={handleRegenerate}
