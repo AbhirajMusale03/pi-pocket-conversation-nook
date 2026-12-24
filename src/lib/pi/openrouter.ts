@@ -34,11 +34,11 @@ export const KILO_MODEL = "kilo-auto/free";
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
 
-/** Top large, high-intelligence free models first, then the smart free router and a light backup. */
+/** High-EQ, large deep-reasoning free models first, then the smart free router and a light backup. */
 export const FREE_MODELS = [
   "meta-llama/llama-3.3-70b-instruct:free",
-  "qwen/qwen-2.5-72b-instruct:free",
   "google/gemma-3-27b-it:free",
+  "qwen/qwen-2.5-72b-instruct:free",
   "deepseek/deepseek-r1-0528:free",
   "openrouter/free",
   "mistralai/mistral-small-3.1-24b-instruct:free",

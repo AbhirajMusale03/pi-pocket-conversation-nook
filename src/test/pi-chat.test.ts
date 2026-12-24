@@ -33,8 +33,8 @@ describe("Pi model fallback", () => {
   it("uses the top large high-intelligence free models first", () => {
     expect(FREE_MODELS).toEqual([
       "meta-llama/llama-3.3-70b-instruct:free",
-      "qwen/qwen-2.5-72b-instruct:free",
       "google/gemma-3-27b-it:free",
+      "qwen/qwen-2.5-72b-instruct:free",
       "deepseek/deepseek-r1-0528:free",
       "openrouter/free",
       "mistralai/mistral-small-3.1-24b-instruct:free",
@@ -520,16 +520,20 @@ describe("Pi's heart", () => {
 });
 
 describe("Pi web search", () => {
-  it("searches when Abhiraj asks to search or google something", () => {
+  it("searches when Abhiraj explicitly asks to search, google, research or look something up", () => {
     expect(wantsSearch("Pi, search on google about Ladakh in winter")).toBe(true);
     expect(wantsSearch("bhai Ladakh ke baare me सर्च karo")).toBe(true);
+    expect(wantsSearch("please research Dyrroth lore")).toBe(true);
+    expect(wantsSearch("look up the history of Rome")).toBe(true);
+    expect(wantsSearch("find online about snowfall in Ladakh")).toBe(true);
   });
 
-  it("automatically searches for live facts, current events and study topics", () => {
-    expect(wantsSearch("what is the weather in Pune right now?")).toBe(true);
-    expect(wantsSearch("latest news about ISRO")).toBe(true);
-    expect(wantsSearch("explain photosynthesis for class 10")).toBe(true);
-    expect(wantsSearch("when is the NEET exam in 2026?")).toBe(true);
+  it("never searches without an explicit request, keeping stories and scenes clean", () => {
+    expect(wantsSearch("what is the weather in Pune right now?")).toBe(false);
+    expect(wantsSearch("latest news about ISRO")).toBe(false);
+    expect(wantsSearch("explain photosynthesis for class 10")).toBe(false);
+    expect(wantsSearch("when is the NEET exam in 2026?")).toBe(false);
+    expect(wantsSearch("tell me a scene where Dyrroth fights his mother")).toBe(false);
   });
 
   it("doesn't search for ordinary heart-to-heart messages", () => {

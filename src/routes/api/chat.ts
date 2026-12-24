@@ -122,8 +122,8 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         // GEMINI_API_KEY (AQ. or AIza keys, gemini-2.5-flash first) is tried first, then
-        // GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (top large high-intelligence free
-        // models: Llama 3.3 70B, Qwen 2.5 72B, Gemma 3 27B, DeepSeek R1), then the key-free
+        // GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (top high-EQ deep-reasoning free
+        // models: Llama 3.3 70B, Gemma 3 27B, Qwen 2.5 72B, DeepSeek R1), then the key-free
         // Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo AI Gateway.
         // Each model gets 10s inside a 20s live budget.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
@@ -136,13 +136,13 @@ export const Route = createFileRoute("/api/chat")({
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);
-        // DeepThink and live Google Search run quietly and automatically. Abhiraj never has to
-        // press a toggle or wait on a prompt: live facts, time and place are gathered in parallel.
+        // Live web search runs ONLY when Abhiraj explicitly asks to research, search, look up,
+        // google or find something online, or asks for live time, date or location. Stories and
+        // ordinary chats never get random web snippets mixed in.
         const timeQuery = wantsLiveTime(userText);
         const locationQuery = wantsLocation(userText);
         const doSearch =
-          userText.trim().length > 0 &&
-          (parsed.search || timeQuery || locationQuery || wantsSearch(userText));
+          userText.trim().length > 0 && (timeQuery || locationQuery || wantsSearch(userText));
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),

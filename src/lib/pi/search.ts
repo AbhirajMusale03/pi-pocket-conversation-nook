@@ -34,26 +34,17 @@ const READER_HEADERS: Record<string, string> = {
 };
 const JSON_HEADERS: Record<string, string> = { "User-Agent": UA, Accept: "application/json" };
 
+/** Only an explicit request to research or search the web turns live search on. */
 const TRIGGER =
-  /\b(search|google|look\s*(it\s*)?up|internet|on the web|online|latest|news|batao|bata\s*do|bata\s*de)\b|सर्च|गूगल|गुगल|शोध|खोज|ढूंढ|ढूँढ|बातमी|खबर|सांग|बद्दल|माहिती/i;
+  /\b(research(?:ing)?|search(?:ing)?|look\s*(?:it\s*|this\s*|that\s*)?up|google|find\s+(?:it\s+|this\s+|that\s+)?online)\b|सर्च|गूगल|गुगल|शोध|शोधून|खोज|ढूंढ|ढूँढ/i;
 
-/** Real-time facts and current events: Pi needs live research for these. */
-const REALTIME =
-  /\b(current|currently|right now|today's|tonight|breaking|live|recent|recently|this (week|month|year)|update|updates|score|scores|match|matches|weather|temperature|forecast|price|prices|cost|rate|rates|stock|stocks|market|result|results|schedule|timetable|exam|exams|syllabus|admission|cutoff|merit list|release date|launch date|2025|2026|2027)\b|\b(?:what\s+(?:time|date|day)|which\s+day|current\s+(?:time|date)|today'?s?\s+(?:date|time)|time\s+now|date\s+today|day\s+today|clock)\b|आज|आताच|सध्याच|हवामान|बातमी|खबर|निकाल/i;
-
-/** Study topics and specific factual queries. */
-const FACTUAL =
-  /\b(who is|who was|what is|what are|where is|when is|when was|when will|which is|how many|how much|how old|tell me about|explain|define|meaning of|difference between|how does|how do|how to|why does|why do|compare|vs\.?|lore|backstory|biography)\b|कोण आहे|काय आहे|कधी आहे|कुठे आहे|कसे|का\b|बद्दल|माहिती/i;
-
-/** Heart-to-heart words: don't interrupt these with a web search unless he asked. */
-const EMOTIONAL =
-  /\b(i feel|i'm feeling|feeling|heart|sad|lonely|happy|love|miss (you|him|her)|my (dream|day|mood|life)|your (day|mood|favourite|favorite)|good morning|good night)\b/i;
-
-/** True when Abhiraj asks Pi to look something up, or asks about live facts, current events or study topics. */
+/**
+ * True only when Abhiraj explicitly asks Pi to research, search, look up, google or find
+ * something online. Stories, scenes and ordinary questions never trigger a web search.
+ * Live time, date and location are handled separately by the chat route.
+ */
 export function wantsSearch(text: string): boolean {
-  if (TRIGGER.test(text)) return true;
-  if (EMOTIONAL.test(text)) return false;
-  return REALTIME.test(text) || FACTUAL.test(text);
+  return TRIGGER.test(text);
 }
 
 /* ------------------------------------------------------------------ */
