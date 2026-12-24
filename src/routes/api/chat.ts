@@ -49,6 +49,8 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         const apiKey = parsed.apiKey?.trim() || process.env["OPENROUTER_API_KEY"] || "";
+        const githubToken = process.env["GITHUB_TOKEN"]?.trim() || "";
+        const geminiKey = process.env["GEMINI_API_KEY"]?.trim() || "";
 
         const messages = parsed.messages as unknown as WireMessage[];
         const userText = latestUserText(messages);
@@ -107,6 +109,8 @@ export const Route = createFileRoute("/api/chat")({
             }
             await streamWithBackup({
               apiKey,
+              githubToken,
+              geminiKey,
               preferredModel: parsed.model,
               search: doSearch,
               messages: chatMessages,

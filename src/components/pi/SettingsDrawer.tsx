@@ -270,7 +270,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="automatic">Pi's automatic free-model blend</SelectItem>
-                {FREE_MODELS.filter((model) => model !== "openrouter/free").map((model) => (
+                {FREE_MODELS.map((model) => (
                   <SelectItem key={model} value={model}>{model.split("/")[1] ?? model}</SelectItem>
                 ))}
                 {OPTIONAL_MODELS.map((model) => (

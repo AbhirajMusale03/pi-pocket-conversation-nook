@@ -37,7 +37,7 @@ export function OpenRouterKeyCard() {
     const result = await checkKey(key);
     setChecking(false);
     if (result === "rejected") toast.error("Saved, but OpenRouter did not accept this key. Please check it.");
-    else if (result === "ok") toast.success("OpenRouter is connected. Pi will reply through openrouter/free 🤍");
+    else if (result === "ok") toast.success("OpenRouter is connected. Pi will reply through the free models 🤍");
     else toast.success("Key saved on this device. Pi will use it for every reply 🤍");
   };
 
@@ -82,7 +82,7 @@ export function OpenRouterKeyCard() {
       </form>
       <p className="flex items-center gap-2 text-xs text-muted-foreground" aria-live="polite">
         <KeyRound className="size-3.5 text-forest-soft" />
-        {saved ? "Key saved · openrouter/free, then llama-3.3-70b-instruct:free" : "No key saved yet · Pi uses the free key-less backup"}
+        {saved ? "Key saved · gemma-3-27b-it:free, then llama-3.3-70b-instruct:free" : "No key saved yet · Pi uses the free key-less backup"}
       </p>
     </div>
   );
