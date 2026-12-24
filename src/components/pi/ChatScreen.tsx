@@ -45,6 +45,7 @@ import {
   loadMessages,
   saveDraft,
   saveThreadMessages,
+  upgradeStoredInstructions,
   useSettings,
 } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
@@ -432,6 +433,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       toast.error(error instanceof Error ? error.message : "Couldn't save this chat.");
     }
   }, [messages, status, threadId]);
+
+  // Bring older saved Custom Instructions up to the latest pure-positivity rules.
+  useEffect(() => {
+    upgradeStoredInstructions();
+  }, []);
 
   // Quiet live location: use GPS only when the browser already allows it. Otherwise the
   // server uses Vercel city headers, IP geolocation or the Rajgurunagar/Pune default.

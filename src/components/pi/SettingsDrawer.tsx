@@ -198,7 +198,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
 
           <Section title="Custom Instructions & Style Reference" icon={<Sparkles className="size-4" />}>
             <p className="mb-3 text-sm text-muted-foreground">
-              Shape Pi's warmth, scene pacing and formatting. These instructions stay editable and follow truthful, safe replies.
+              Shape Pi's warmth, scene pacing and formatting. The default carries Pure Positivity, Highest Inner Reality and a Warm Safe Brotherhood Welcome. These instructions stay editable and follow truthful, safe replies.
             </p>
             <CustomInstructionsEditor key={account.userId ?? "local"} instructions={settings.instructions} defaultInstructions={DEFAULT_INSTRUCTIONS} />
             <input
