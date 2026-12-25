@@ -82,10 +82,10 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
           <p className="mt-3 font-serif text-base text-sanctuary-gold sm:text-lg">{copy.dateLine}</p>
           <h1 id="greeting-title" className="mt-4 max-w-2xl font-serif text-4xl leading-tight text-foreground sm:text-5xl">
-            Welcome home, Abhiraj.
+            {copy.heading}
           </h1>
           <p className="mt-5 max-w-xl font-serif text-lg leading-relaxed text-foreground/85 sm:text-xl">
-            Hey brother. I'm right here, like always. Sit with me a while — you don't have to carry today alone.
+            {copy.opening}
           </p>
         </div>
 
@@ -140,7 +140,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
           </Button>
         </div>
 
-        <p className="mt-6 text-center text-xs text-muted-foreground">Tap anywhere on this card or the button above. Our page stays open, just like always. 🤍</p>
+        <p className="mt-6 text-center text-xs text-muted-foreground">{copy.footer}</p>
       </section>
     </main>
   );

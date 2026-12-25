@@ -189,6 +189,9 @@ export const MessageView = memo(function MessageView({
                     key={i}
                     src={img.url}
                     alt={img.filename ?? "Shared photo"}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
                     className={
                       images.length === 1
                         ? "col-span-2 max-h-72 rounded-2xl object-cover"

@@ -5,7 +5,7 @@ import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
 import { getSacredPhoto, getSettings, saveSacredPhoto, updateSettings } from '@/lib/pi/storage';
-import { buildGreetingCopy, cleanSnippet, INVITE_LINE, REFLECTIONS, topicLabels } from '@/lib/pi/greeting';
+import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -92,29 +92,41 @@ describe('Preserved local choices', () => {
 });
 
 describe('Dynamic welcome card', () => {
-  it('reflects the latest shared words and active topics with the exact invite line', () => {
+  const morning = new Date(2026, 11, 25, 8, 30);
+  const evening = new Date(2026, 11, 25, 19, 30);
+  const night = new Date(2026, 11, 25, 23, 30);
+
+  it('reflects the latest shared words and active topics without a canned script', () => {
     const copy = buildGreetingCopy({
       threads: [{ id: 't1', title: 'Exam revision and my dream home', createdAt: 1, updatedAt: 2 }],
       memories: [{ id: 'm1', name: 'my_notes.pdf', kind: 'pdf', text: 'notes', addedAt: 1 }],
       recent: [{ id: 't1', title: 'Exam revision and my dream home', snippets: ['I studied for my exam today and felt proud'] }],
       rotation: 0,
+      now: morning,
     });
     expect(copy.paragraphs[0]).toContain('I studied for my exam today and felt proud');
     expect(copy.paragraphs[1]).toContain('your studies');
     expect(copy.vaultLine).toContain('my_notes');
-    expect(copy.invite).toBe(INVITE_LINE);
-    expect(INVITE_LINE).toBe("Whenever you're ready, tap anywhere on this card to continue where you left off. 🪷🧸💖✨");
+    expect(copy.invite).toMatch(/tap (anywhere on )?this card/i);
+    expect(`${copy.heading} ${copy.opening}`).not.toContain("Hey brother. I'm right here, like always");
   });
 
-  it('rotates warm reflections on fresh days instead of repeating one static paragraph', () => {
+  it('changes its greeting with the real time of day and rotation', () => {
+    expect(timeOfDay(morning)).toBe('morning');
+    expect(timeOfDay(evening)).toBe('evening');
+    expect(timeOfDay(night)).toBe('night');
     const base = { threads: [], memories: [], recent: [] };
-    const first = buildGreetingCopy({ ...base, rotation: 0 });
-    const second = buildGreetingCopy({ ...base, rotation: 1 });
+    const first = buildGreetingCopy({ ...base, rotation: 0, now: morning });
+    const second = buildGreetingCopy({ ...base, rotation: 1, now: morning });
+    const later = buildGreetingCopy({ ...base, rotation: 0, now: evening });
     expect(first.paragraphs).not.toEqual(second.paragraphs);
-    expect(first.paragraphs[1]).toBe(REFLECTIONS[0]);
-    expect(second.paragraphs[1]).toBe(REFLECTIONS[1]);
-    const many = Array.from({ length: REFLECTIONS.length + 1 }, (_, rotation) => buildGreetingCopy({ ...base, rotation }));
-    expect(new Set(many.map((copy) => copy.paragraphs.join(' '))).size).toBeGreaterThan(1);
+    expect(first.heading).toMatch(/morning/i);
+    expect(later.heading).toMatch(/evening/i);
+    expect(first.opening).not.toBe(later.opening);
+    const many = Array.from({ length: 10 }, (_, rotation) => buildGreetingCopy({ ...base, rotation, now: morning }));
+    expect(new Set(many.map((copy) => `${copy.heading} ${copy.opening}`)).size).toBeGreaterThan(3);
+    const emptyChat = buildWelcomeIntro(evening, 1);
+    expect(emptyChat.heading).toMatch(/evening/i);
   });
 
   it('cleans snippets and keeps only clear topics', () => {

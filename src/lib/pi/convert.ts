@@ -89,6 +89,10 @@ export function toChatMessages(
         if (!isLatestUser || !url) {
           parts.push({ type: "text", text: EARLIER[kind] });
         } else if (kind === "image") {
+          parts.push({
+            type: "text",
+            text: `[Abhiraj shared a screenshot or photo: "${name}". Look closely at every detail — words, faces, colours, layout, mood and small corners — and respond warmly to what you truly see.]`,
+          });
           parts.push({ type: "image_url", image_url: { url } });
         } else if (kind === "audio") {
           parts.push({ type: "text", text: `[Abhiraj sent you an audio clip: "${name}". Listen closely to it.]` });
@@ -132,6 +136,22 @@ export function withStyleReferences(messages: ChatMessage[], imageUrls: string[]
     ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
   ];
   return messages.map((item, itemIndex) => itemIndex === index ? { ...item, content: parts } : item);
+}
+
+/** Adds the screenshots/photos saved in Memory Vault that fit this message to the newest request. */
+export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
+  if (imageUrls.length === 0) return messages;
+  const index = messages.findLastIndex((message) => message.role === "user");
+  if (index < 0) return messages;
+  const message = messages[index];
+  if (!message) return messages;
+  const current = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+  const parts: ContentPart[] = [
+    ...current,
+    { type: "text", text: "Abhiraj saved these screenshots or photos in his Memory Vault, and they fit this message. Look at them closely and talk warmly about what you truly see." },
+    ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
+  ];
+  return messages.map((item, itemIndex) => (itemIndex === index ? { ...item, content: parts } : item));
 }
 
 /** Last user message's typed text (used to find shared links). */

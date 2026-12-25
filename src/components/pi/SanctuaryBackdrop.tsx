@@ -10,14 +10,28 @@ export const COSMIC_OM_SRC = "/pi-cosmic-om.png";
  */
 export const COSMIC_OM_ANCHOR = "50% 20%";
 
+/** Locks the backdrop to the full screen height measured in pixels once, never on keyboard events. */
+function fullScreenHeightPx(): number {
+  const screenHeight = typeof window.screen?.height === "number" ? window.screen.height : 0;
+  return Math.round(
+    Math.max(
+      window.innerHeight || 0,
+      document.documentElement.clientHeight || 0,
+      window.visualViewport?.height || 0,
+      screenHeight,
+      1,
+    ),
+  );
+}
+
 /** Full-bleed sacred Om artwork with a gentle lower reading gradient and golden starfall. */
 export function SanctuaryBackdrop() {
   // Capture the full screen height in exact pixels once on app open, and update it
   // only on orientation change. The mobile keyboard can never resize or shift it.
   useEffect(() => {
+    const root = document.documentElement;
     const lockFullHeight = () => {
-      const fullH = Math.max(window.innerHeight, window.screen.height);
-      document.documentElement.style.setProperty("--pi-full-h", `${fullH}px`);
+      root.style.setProperty("--pi-full-h", `${fullScreenHeightPx()}px`);
     };
     let frame = 0;
     const onOrientationChange = () => {

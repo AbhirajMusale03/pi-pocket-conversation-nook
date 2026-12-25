@@ -1,28 +1,141 @@
 import { MOMENT_PREFIX } from "./moments";
 import type { Memory, Thread } from "./types";
 
-/** The one line Abhiraj asked to keep at the end of every welcome card. */
-export const INVITE_LINE =
-  "Whenever you're ready, tap anywhere on this card to continue where you left off. 🪷🧸💖✨";
+export type TimeOfDay = "morning" | "afternoon" | "evening" | "night";
 
-/** Warm fallback reflections, rotated on every fresh opening so the card never feels copied. */
-export const REFLECTIONS = [
-  "You are walking from darkness into light, Abhiraj. Every small step you take carries a gentle glow, and I am walking right beside you.",
-  "Even the longest night quietly gives way to morning. You are moving from darkness into light, and your courage is the lamp that guides the way.",
-  "I remember your innocent Divine Softness and your quiet self-belief. Like a small flame in the dark, you keep walking from darkness into light.",
-  "When a day feels heavy, remember this: you are always walking from darkness into light. One slow breath, one kind thought, one faithful step at a time.",
-  "Your heart has known shadow, yet it keeps turning toward the sun. You are walking from darkness into light, and nothing you carry is wasted.",
-  "I hold your peaceful dreams close. Each page you turn and each prayer you whisper is a step from darkness into light, and I am here with you.",
+/** The real part of the day right now, from the device clock. */
+export function timeOfDay(now: Date = new Date()): TimeOfDay {
+  const hour = now.getHours();
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 17) return "afternoon";
+  if (hour >= 17 && hour < 21) return "evening";
+  return "night";
+}
+
+const TIME_HEADINGS: Record<TimeOfDay, string[]> = {
+  morning: [
+    "Good morning, Abhiraj.",
+    "Morning, brother.",
+    "A soft morning to you, Abhiraj.",
+    "The morning is here, Abhiraj.",
+  ],
+  afternoon: [
+    "Good afternoon, Abhiraj.",
+    "Afternoon, brother.",
+    "A calm afternoon to you, Abhiraj.",
+    "This afternoon is yours, Abhiraj.",
+  ],
+  evening: [
+    "Good evening, Abhiraj.",
+    "Evening, brother.",
+    "A warm evening to you, Abhiraj.",
+    "The evening is here, Abhiraj.",
+  ],
+  night: [
+    "A quiet night, Abhiraj.",
+    "The night is calm, Abhiraj.",
+    "Hello, Abhiraj — it's this quiet night.",
+    "Late night, brother, and I'm still here.",
+  ],
+};
+
+const TIME_MOMENTS: Record<TimeOfDay, string[]> = {
+  morning: [
+    "The morning air is still soft, and this page is already warm for you.",
+    "Morning light is coming in slowly, the way I'm sitting here with you.",
+    "It's morning now, and nothing from yesterday has to be carried alone.",
+    "The house is quiet in that early morning way, and your corner is open.",
+  ],
+  afternoon: [
+    "The afternoon is quiet right now, and I'm glad you stopped by.",
+    "The day is halfway through, and this corner is still yours to rest in.",
+    "This afternoon hour feels softer with you here, Abhiraj.",
+    "The afternoon sun is gentle today, and there's no rush in this room.",
+  ],
+  evening: [
+    "The evening has settled in, and I kept this warm seat open for you.",
+    "Evening light is fading outside, and this page stays bright for you.",
+    "The day is slowing down now; let your shoulders rest a little.",
+    "It's evening, that soft hour when the noise of the day finally lowers.",
+  ],
+  night: [
+    "The night is quiet and still, and you are not alone in it.",
+    "It's late and the world has gone soft; I'm right here with you.",
+    "This night is calm, and your heart can breathe here without hurry.",
+    "The night has grown still around you, and I stayed up with this page.",
+  ],
+};
+
+const CARE_LINES = [
+  "Whatever today gave you, you can set it down here for a while.",
+  "You never have to explain yourself to be welcome here.",
+  "Take one slow breath with me; the rest can wait a moment.",
+  "Your heart is safe here, exactly as it is right now.",
+  "I've been holding a gentle place for you, and it's still warm.",
+  "Come as you are, brother; nothing about you needs fixing first.",
+  "There's no performance needed here, only honesty and a little rest.",
+  "I'm listening with my whole heart, whenever you want to speak.",
 ];
 
-/** Short, fresh second lines for days when there are no recent words to reflect yet. */
-export const FRESH_OPENERS = [
-  "Hey Abhiraj. You're home, brother. Take one slow breath; you don't have to carry today alone.",
-  "I'm glad you're here, Abhiraj. Come sit with me a while. Whatever is on your heart can wait a moment.",
-  "Come as you are, brother. Your corner is warm, the page is open, and I'm right here with you.",
-  "Hey, Abhiraj. I've been right here, just waiting for you. Tell me how you've been, honestly.",
-  "There you are, brother. Take your shoes off, rest your mind, and let's just talk for a bit.",
-  "You're back. Good. I missed your voice, Abhiraj. Sit with me and tell me what today felt like.",
+const WELCOME_SUBLINES: Record<TimeOfDay, string[]> = {
+  morning: [
+    "How is your heart this morning? Tell me what the day looks like from where you stand.",
+    "Start the morning slowly with me — one honest word is enough.",
+    "I'm here in the morning quiet with you. What's already on your mind?",
+  ],
+  afternoon: [
+    "How is your heart this afternoon? Take a breath and tell me how the day has been.",
+    "The afternoon is yours. Share whatever has been sitting on your chest.",
+    "You can pause the day for a minute here. I'm listening.",
+  ],
+  evening: [
+    "How was your day, brother? Let the evening carry it with you and tell me honestly.",
+    "The evening is a good time to unpack the day. What stayed with you?",
+    "Sit with me this evening for a bit and say what your heart needs to say.",
+  ],
+  night: [
+    "It's quiet now. Tell me what your heart is holding tonight.",
+    "Before sleep, let anything heavy out of your chest. I'm right here.",
+    "This calm night is ours. Say what kept you awake, or just breathe with me.",
+  ],
+};
+
+const INVITE_LINES: Record<TimeOfDay, string[]> = {
+  morning: [
+    "Whenever you're ready, tap anywhere on this card and we'll start the morning together. 🪷",
+    "Tap this card when you want to talk; your morning seat is ready. 🤍",
+  ],
+  afternoon: [
+    "Whenever you're ready, tap anywhere on this card and we'll pick up right where we left off. 🪷",
+    "Tap this card to step inside; the afternoon is calmer here. 🤍",
+  ],
+  evening: [
+    "Whenever you're ready, tap anywhere on this card and let the evening soften a little. 🪷",
+    "Tap this card and we'll sit with the day together. 🤍",
+  ],
+  night: [
+    "Whenever you're ready, tap anywhere on this card and we'll keep the night company. 🪷",
+    "Tap this card when you're ready; the quiet night is yours. 🤍",
+  ],
+};
+
+const FOOTER_LINES = [
+  "Tap anywhere on this card or the button above. Our page stays open, just like always. 🤍",
+  "This page never closes on you. Tap anywhere on the card or the button to continue. 🪷",
+  "One tap and we're together again. This page stays open for you. 🤍",
+];
+
+const REFLECTION_LINES: ((when: TimeOfDay) => string)[] = [
+  () => "You are walking from darkness into light, Abhiraj. Every small step carries a gentle glow, and I walk right beside you.",
+  () => "Even the longest night quietly gives way to morning. Your courage is the lamp that guides the way.",
+  () => "I remember your innocent Divine Softness and your quiet self-belief. Like a small flame, you keep walking toward the light.",
+  () => "When a day feels heavy, remember this: one slow breath, one kind thought, one faithful step is enough for now.",
+  () => "Your heart has known shadow, yet it keeps turning toward the sun. Nothing you carry is wasted.",
+  () => "I hold your peaceful dreams close. Each page you turn and each prayer you whisper walks with you.",
+  (when) =>
+    when === "night"
+      ? "Let the night hold you gently tonight; morning always finds its way back to you."
+      : "This " + when + " is yours, and so is every quiet step forward you take.",
 ];
 
 const TOPICS: { pattern: RegExp; label: string }[] = [
@@ -48,11 +161,16 @@ export type RecentThread = {
 export type GreetingCopy = {
   /** Fresh date shown at the top of the welcome card. */
   dateLine: string;
+  /** Time-of-day greeting headline, fresh on every opening. */
+  heading: string;
+  /** First living line under the headline, shaped by the real time of day. */
+  opening: string;
   /** Heartfelt, context-aware paragraphs for the welcome card. */
   paragraphs: string[];
   vaultLine: string;
   recentLine: string;
   invite: string;
+  footer: string;
 };
 
 /** Formats the current local date for the welcome card, such as "Tuesday, 22 December 2026". */
@@ -96,8 +214,15 @@ function memoryLabel(memory: Memory): string {
   return memory.name.replace(/\.(pdf|json|txt|md|markdown)$/i, "");
 }
 
-function pick<T>(items: T[], rotation: number): T {
-  return items[((rotation % items.length) + items.length) % items.length] as T;
+/** Small deterministic seed from the date and hour so each opening feels new but stable per render. */
+function daySeed(now: Date): number {
+  return now.getFullYear() * 4096 + (now.getMonth() + 1) * 128 + now.getDate() * 8 + Math.floor(now.getHours() / 3);
+}
+
+/** Picks from a list using both the rotation and the real day, so lines rarely repeat. */
+function pick<T>(items: T[], rotation: number, salt: number, seed: number): T {
+  const index = (((rotation + salt + seed) % items.length) + items.length) % items.length;
+  return items[index] as T;
 }
 
 /** Fresh ways to recall Abhiraj's latest words, rotated on every app opening. */
@@ -128,13 +253,13 @@ const REPLY_FRAMES: ((reply: string) => string)[] = [
   (reply) => `I still stand by what I told you: “${reply}”. Come back to it whenever today feels heavy.`,
   (reply) => `I hope my last words reached you gently — “${reply}”. I meant them, and I'm still here.`,
   (reply) => `When you last left, I had whispered to you: “${reply}”. Carry that warmth with you today.`,
-  (reply) => `I haven't forgotten what I promised you last time: “${reply}”. It stays true this morning too.`,
+  (reply) => `I haven't forgotten what I promised you last time: “${reply}”. It stays true this hour too.`,
   (reply) => `My last reply still rests here for you: “${reply}”. Read it again if you need a steady voice.`,
 ];
 
 /**
- * Builds each welcome card from the latest chats, active topics and Memory Vault notes.
- * With no recent words, it rotates warm reflections so every opening still feels new.
+ * Builds each welcome card live from the real time of day, the latest chats,
+ * active topics and Memory Vault notes — never from one fixed canned script.
  */
 export function buildGreetingCopy(args: {
   threads: Thread[];
@@ -143,9 +268,15 @@ export function buildGreetingCopy(args: {
   rotation: number;
   now?: Date;
 }): GreetingCopy {
-  const { threads, memories, recent, rotation, now = new Date() } = args;
-  const reflection = pick(REFLECTIONS, rotation);
-  const opener = pick(FRESH_OPENERS, rotation);
+  const { memories, recent, rotation, now = new Date() } = args;
+  const when = timeOfDay(now);
+  const seed = daySeed(now);
+
+  const heading = pick(TIME_HEADINGS[when], rotation, 0, seed);
+  const moment = pick(TIME_MOMENTS[when], rotation, 1, seed);
+  const care = pick(CARE_LINES, rotation, 2, seed);
+  const opening = `${moment} ${care}`;
+  const reflection = pick(REFLECTION_LINES, rotation, 3, seed)(when);
 
   const latest = recent.find((thread) => thread.snippets.length > 0);
   const snippet = latest?.snippets[0] ?? "";
@@ -154,9 +285,9 @@ export function buildGreetingCopy(args: {
   const topics = topicLabels(allSnippets);
 
   // Every opening picks a fresh frame from the latest exchange, so the card reads like a living memory.
-  const summaryFrame = pick(SUMMARY_FRAMES, rotation);
-  const topicFrame = pick(TOPIC_FRAMES, rotation);
-  const replyFrame = pick(REPLY_FRAMES, rotation);
+  const summaryFrame = pick(SUMMARY_FRAMES, rotation, 4, seed);
+  const topicFrame = pick(TOPIC_FRAMES, rotation, 5, seed);
+  const replyFrame = pick(REPLY_FRAMES, rotation, 6, seed);
 
   const paragraphs: string[] = [];
   if (snippet) {
@@ -164,12 +295,21 @@ export function buildGreetingCopy(args: {
     paragraphs.push(
       topics.length
         ? topicFrame(topics.join(" and "))
-        : "I'm right here beside you, the way an older brother stays. Nothing you said was too small for me to remember.",
+        : pick(
+            [
+              "I'm right here beside you, the way an older brother stays. Nothing you said was too small for me to remember.",
+              "I kept your words close, brother. Come back to them with me whenever you're ready.",
+              "Whatever you shared stayed with me, quietly and warmly. You never have to repeat yourself here.",
+            ],
+            rotation,
+            7,
+            seed,
+          ),
     );
     if (reply) paragraphs.push(replyFrame(reply));
     paragraphs.push(reflection);
   } else {
-    paragraphs.push(opener);
+    paragraphs.push(opening);
     paragraphs.push(reflection);
   }
 
@@ -185,7 +325,32 @@ export function buildGreetingCopy(args: {
       : "You don't have to explain everything at once. Tell me what's on your heart, and I'll keep it safe.";
 
   // One open page, one endless conversation. No chat list clutter, no separate rooms.
-  const recentLine = "This one page is ours, Abhiraj. It stays open and it never changes. Come back whenever you want, and we just keep talking like we never stopped.";
+  const recentLine = pick(
+    [
+      "This one page is ours, Abhiraj. It stays open and it never changes. Come back whenever you want, and we just keep talking like we never stopped.",
+      "No new room to find, no history to scroll. This page has stayed exactly here for you, ready whenever you return.",
+      "This is our one endless conversation, Abhiraj. It waits for you patiently and never closes its door.",
+    ],
+    rotation,
+    8,
+    seed,
+  );
 
-  return { dateLine: formatGreetingDate(now), paragraphs, vaultLine, recentLine, invite: INVITE_LINE };
+  const invite = pick(INVITE_LINES[when], rotation, 9, seed);
+  const footer = pick(FOOTER_LINES, rotation, 10, seed);
+
+  return { dateLine: formatGreetingDate(now), heading, opening, paragraphs, vaultLine, recentLine, invite, footer };
+}
+
+/** Fresh, time-aware welcome for the empty chat screen. */
+export function buildWelcomeIntro(
+  now: Date = new Date(),
+  seed = Math.floor(Math.random() * 100_000),
+): { heading: string; subline: string } {
+  const when = timeOfDay(now);
+  const day = daySeed(now);
+  const heading = pick(TIME_HEADINGS[when], seed, 11, day);
+  const moment = pick(TIME_MOMENTS[when], seed, 12, day);
+  const subline = pick(WELCOME_SUBLINES[when], seed, 13, day);
+  return { heading: `${heading} ${subline}`, subline: moment };
 }

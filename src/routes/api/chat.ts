@@ -17,7 +17,7 @@ import {
   type LiveLocation,
   type PlaceInfo,
 } from "@/lib/pi/awareness";
-import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
+import { latestUserText, toChatMessages, withMemoryImages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
 import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
@@ -59,6 +59,7 @@ const bodySchema = z.object({
   instructions: z.string().max(20_000).default(""),
   model: z.string().max(150).default(""),
   styleImages: z.array(z.string().max(3_000_000)).max(2).default([]),
+  memoryImages: z.array(z.string().max(3_000_000)).max(2).default([]),
   location: z
     .object({
       latitude: z.number().min(-90).max(90),
@@ -180,14 +181,17 @@ export const Route = createFileRoute("/api/chat")({
         // Pi always carries Abhiraj's Custom Instructions and Memory Vault, so every reply
         // sounds like a loving older brother who already knows him deeply.
         const instructions = parsed.instructions.trim() || DEFAULT_INSTRUCTIONS;
-        const chatMessages = withStyleReferences(
-          toChatMessages(
-            messages,
-            // Always use the deepest, most thoughtful voice, silently in the background.
-            buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
-            links,
+        const chatMessages = withMemoryImages(
+          withStyleReferences(
+            toChatMessages(
+              messages,
+              // Always use the deepest, most thoughtful voice, silently in the background.
+              buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
+              links,
+            ),
+            parsed.styleImages,
           ),
-          parsed.styleImages,
+          parsed.memoryImages,
         );
         const origin = request.headers.get("origin") ?? undefined;
 

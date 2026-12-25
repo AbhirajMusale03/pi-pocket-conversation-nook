@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { RotateCcw, Settings } from "lucide-react";
+import { Paperclip, RotateCcw, Settings } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -26,6 +26,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
+  PromptInputButton,
   PromptInputSubmit,
   PromptInputTextarea,
   usePromptInputAttachments,
@@ -99,6 +100,32 @@ async function imageDataUrl(url: string): Promise<string> {
 
 /** Minimum time "Pi is typing" stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
+
+/** Everything the 📎 button accepts: screenshots/photos (image/*) and readable files. */
+const CHAT_ATTACH_ACCEPT =
+  "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,application/pdf,application/json,text/plain,text/markdown";
+
+/** One-tap attach button in the composer bar (📎): screenshots, photos and files. */
+function AttachButton() {
+  const { files, openFileDialog } = usePromptInputAttachments();
+  return (
+    <PromptInputButton
+      type="button"
+      aria-label="Attach screenshot, photo or file"
+      title="Attach screenshot, photo or file"
+      tooltip="Attach screenshot, photo or file"
+      onClick={openFileDialog}
+      className="relative shrink-0 rounded-full text-foreground/80 hover:text-foreground"
+    >
+      <Paperclip className="size-4" />
+      {files.length > 0 && (
+        <span className="pointer-events-none absolute -right-0.5 -top-0.5 grid size-3.5 place-items-center rounded-full bg-sanctuary-gold text-[0.55rem] font-bold text-[#1B1503]">
+          {files.length}
+        </span>
+      )}
+    </PromptInputButton>
+  );
+}
 
 /** True when a reply begins with an HTML document marker instead of real words. */
 function isRawHtmlReply(text: string): boolean {
@@ -273,11 +300,12 @@ const ChatComposer = memo(
     return (
       <div
         className="pi-sacred-composer px-3 pt-1.5 sm:px-6"
-        style={{ bottom: `${keyboardOffset}px` }}
+        style={{ transform: `translate3d(0, -${keyboardOffset}px, 0)` }}
       >
         <div className="mx-auto w-full max-w-[720px]">
           <PromptInput
             onSubmit={handleSubmit}
+            accept={CHAT_ATTACH_ACCEPT}
             multiple
             globalDrop
             maxFileSize={MAX_FILE_BYTES}
@@ -285,6 +313,7 @@ const ChatComposer = memo(
             className="min-w-0 [&_[data-slot=input-group]]:flex-row [&_[data-slot=input-group]]:flex-wrap [&_[data-slot=input-group]]:items-center [&_[data-slot=input-group]]:gap-1 [&_[data-slot=input-group]]:rounded-full [&_[data-slot=input-group]]:border-sanctuary-gold/25 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:px-1.5 [&_[data-slot=input-group]]:py-1 [&_[data-slot=input-group]]:shadow-none"
           >
             <AttachmentsPreview />
+            <AttachButton />
             <PromptInputTextarea
               ref={textareaRef}
               rows={1}
@@ -401,6 +430,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 .map((memory) => imageDataUrl(memory.sourceUrl ?? "").catch(() => "")),
             ).then((urls) => urls.filter(Boolean)),
           ]);
+          // Screenshots/photos saved in the Memory Vault that matched this message travel with it.
+          const memoryImages = (
+            await Promise.all(
+              relevantMemories
+                .filter((memory) => typeof memory.image === "string" && memory.image)
+                .slice(0, 2)
+                .map((memory) => imageDataUrl(memory.image ?? "").catch(() => "")),
+            )
+          ).filter(Boolean);
           return {
             body: {
               id,
@@ -410,6 +448,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               instructions: current.instructions,
               model: current.model,
               styleImages,
+              memoryImages,
               ...(current.apiKey ? { apiKey: current.apiKey } : {}),
               ...(locationRef.current ? { location: locationRef.current } : {}),
             },
@@ -517,11 +556,27 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       try {
         const { images, media, documents, errors } = await processFiles(files);
         errors.forEach((error) => toast.error(error));
-        if (documents.length) {
-          await addMemories(documentsToMemories(documents, () => nanoid(10)));
-          toast.success(
-            "Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿",
-          );
+        // Photos and screenshots shared in chat also stay safe in the Memory Vault,
+        // so Pi can look at them again later when the talk returns to them.
+        const imageMemories = images.map((image) => ({
+          id: nanoid(10),
+          name: image.filename ?? "Shared photo",
+          kind: "text" as const,
+          text: `Abhiraj shared a photo or screenshot titled "${image.filename ?? "photo"}" in chat. Pi can see it and talk about it warmly.`,
+          addedAt: Date.now(),
+          characters: [],
+          chunks: [],
+          purpose: "memory" as const,
+          sourceUrl: image.url,
+          sourceType: image.mediaType ?? "image/jpeg",
+        }));
+        if (documents.length || imageMemories.length) {
+          await addMemories([...documentsToMemories(documents, () => nanoid(10)), ...imageMemories]);
+          if (documents.length) {
+            toast.success(
+              "Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿",
+            );
+          }
         }
         if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return false;
         dirty.current = true;
