@@ -4,8 +4,6 @@ import { z } from "zod";
 
 import {
   buildLocationContext,
-  buildLocationReply,
-  buildTimeReply,
   DEFAULT_LOCATION,
   googleMapsLocationUrl,
   googleMapsSearchUrl,
@@ -25,7 +23,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
+import { OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -125,11 +123,11 @@ export const Route = createFileRoute("/api/chat")({
           return warmRetry();
         }
 
-        // GEMINI_API_KEY (AQ. or AIza keys, gemini-2.5-flash first) is tried first, then
-        // GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (top high-EQ deep-reasoning free
-        // models: Llama 3.3 70B, Gemma 3 27B, Qwen 2.5 72B, DeepSeek R1), then the key-free
-        // Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo AI Gateway.
-        // Each model gets 10s inside a 20s live budget.
+        // GEMINI_API_KEY (gemini-2.5-flash, then gemini-2.0-flash) is tried first, then
+        // GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (openrouter/free, Llama 3.3 70B,
+        // Gemma 3 27B, Qwen 2.5 72B), then key-free live AI: Pollinations (openai, mistral with
+        // a random seed), Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo.
+        // Every live model gets a generous 25s deadline and fallback is silent and automatic.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
@@ -229,10 +227,6 @@ export const Route = createFileRoute("/api/chat")({
                 preferredModel: parsed.model,
                 search: doSearch,
                 messages: chatMessages,
-                offlineReply: buildOfflineReply(userText, sourcesOutcome, {
-                  timeReply: buildTimeReply(),
-                  locationReply: buildLocationReply(liveLocation),
-                }),
                 signal: request.signal,
                 referer: origin,
                 onDelta: (delta) => {
@@ -257,7 +251,7 @@ export const Route = createFileRoute("/api/chat")({
           onError: (error) => {
             if (error instanceof OpenRouterError && error.partial) return error.message;
             console.error("[pi] chat error", error);
-            return "Take one slow breath — my words got tangled on the way to you. Please try once more, and I am right here beside you. 🤍";
+            return "The live AI connection did not answer. Please try again in a moment.";
           },
         });
 

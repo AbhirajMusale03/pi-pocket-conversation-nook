@@ -164,17 +164,6 @@ export function buildLocationContext(
   return lines.join("\n");
 }
 
-export function buildTimeReply(now: Date = new Date()): string {
-  const t = istTimeSnapshot(now);
-  return `It is ${t.time} IST right now, Abhiraj — ${t.weekday}, ${t.date}. Today's day is ${t.weekday}, the month is ${t.month}, and the year is ${t.year}. 🪷`;
-}
-
-export function buildLocationReply(location: LiveLocation): string {
-  const label = locationLabel(location);
-  const approx = location.source === "default" ? " (your Rajgurunagar / Pune home base, so treat it as approximate)" : "";
-  return `You are at ${label}${approx} — latitude ${location.latitude.toFixed(5)}, longitude ${location.longitude.toFixed(5)}, Abhiraj. 🪷 I saved the Google Maps links inside the 🪷 View Pi's reflection pill under this message.`;
-}
-
 /** Validates a location sent by the browser or found in headers. */
 export function sanitizeLocation(input: unknown): LiveLocation | null {
   if (!input || typeof input !== "object") return null;
