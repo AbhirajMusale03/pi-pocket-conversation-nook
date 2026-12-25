@@ -75,22 +75,23 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('समाधान');
     expect(prompt).toContain('शांत संयम');
   });
-  it('keeps the storyteller structure as flexible inspiration with a soul-soothing close', () => {
+  it('strips rigid story templates and forbids imagine or picture phrases', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain('flexible inspiration');
-    expect(prompt).toContain('NEVER as a rigid template, a fixed script or a formula');
-    expect(prompt).toContain('[Character Name] (fresh mood emojis)');
-    expect(prompt).toContain("(their spoken words here)");
-    expect(prompt).toContain('soul-soothing ending that brings quiet peace');
+    expect(prompt).toContain("never say 'imagine this', 'imagine yourself' or 'picture this'");
+    expect(prompt).toContain('Never use rigid templates, copied shapes, stock lines');
+    expect(prompt).not.toContain('[Character Name]');
+    expect(prompt).not.toContain('(their spoken words here)');
+    expect(prompt).not.toContain('flexible inspiration');
   });
-  it('paints the atmosphere first, then the character action, reaction and spoken words', () => {
+  it('keeps scenes short, self-explanatory and organically mood-matched in emojis', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain('always begin by vividly painting the surrounding atmosphere first');
-    expect(prompt).toContain('First, the sensory atmosphere of the moment with expressive decorative emojis');
-    expect(prompt).toContain('[Character Name] (fresh mood emojis matching their emotion)');
-    expect(prompt).toContain('Their subtle physical action and unspoken emotional reaction in that moment ✨');
-    expect(prompt).toContain("(their heartfelt spoken words here)");
-    expect(prompt).toContain('Always close with a brief, soul-soothing ending that leaves Abhiraj peaceful and satisfied.');
+    expect(prompt).toContain('Keep every reply short, direct, self-explanatory and deeply immersive');
+    expect(prompt).toContain('zero preamble');
+    expect(prompt).toContain('Paint the surrounding atmosphere first in quick, sensory strokes');
+    expect(prompt).toContain('tender facial-expression emojis together with heart or heartbreak emojis');
+    expect(prompt).toContain('never a hardcoded list');
+    expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️😭💔🥀');
+    expect(prompt).toContain('Always end with a brief, soul-soothing moment');
   });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);
