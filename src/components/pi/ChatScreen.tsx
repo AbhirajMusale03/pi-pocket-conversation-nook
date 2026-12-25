@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { RotateCcw, Settings } from "lucide-react";
+import { Paperclip, RotateCcw, Settings } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -26,6 +26,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
+  PromptInputButton,
   PromptInputSubmit,
   PromptInputTextarea,
   usePromptInputAttachments,
@@ -45,6 +46,7 @@ import {
   loadMessages,
   saveDraft,
   saveThreadMessages,
+  upgradeStoredInstructions,
   useSettings,
 } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
@@ -99,6 +101,115 @@ async function imageDataUrl(url: string): Promise<string> {
 /** Minimum time "Pi is typing" stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
+/** Everything the 📎 button accepts: screenshots/photos (image/*) and readable files. */
+const CHAT_ATTACH_ACCEPT =
+  "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,application/pdf,application/json,text/plain,text/markdown";
+
+/** One-tap attach button in the composer bar (📎): screenshots, photos and files. */
+function AttachButton() {
+  const { files, openFileDialog } = usePromptInputAttachments();
+  return (
+    <PromptInputButton
+      type="button"
+      aria-label="Attach screenshot, photo or file"
+      title="Attach screenshot, photo or file"
+      tooltip="Attach screenshot, photo or file"
+      onClick={openFileDialog}
+      className="relative shrink-0 rounded-full text-foreground/80 hover:text-foreground"
+    >
+      <Paperclip className="size-4" />
+      {files.length > 0 && (
+        <span className="pointer-events-none absolute -right-0.5 -top-0.5 grid size-3.5 place-items-center rounded-full bg-sanctuary-gold text-[0.55rem] font-bold text-[#1B1503]">
+          {files.length}
+        </span>
+      )}
+    </PromptInputButton>
+  );
+}
+
+/** True when a reply begins with an HTML document marker instead of real words. */
+function isRawHtmlReply(text: string): boolean {
+  return /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i.test(text ?? "");
+}
+
+/** Drops any assistant text that is a raw HTML page, with no scripted replacement copy. */
+function sanitizeReplyMessage(message: PiUIMessage): PiUIMessage {
+  if (message.role !== "assistant") return message;
+  let changed = false;
+  const parts = message.parts.map((part) => {
+    if (part.type !== "text" || !isRawHtmlReply(part.text)) return part;
+    changed = true;
+    return { ...part, text: "" };
+  });
+  return changed ? { ...message, parts } : message;
+}
+
+/** Returns the index right after the next word (including trailing space) in `text`. */
+function nextWordEnd(text: string, from: number): number {
+  let index = from;
+  const length = text.length;
+  while (index < length) {
+    const code = text.charCodeAt(index);
+    if (code > 32 && code !== 160 && code !== 0x200b && code !== 0xfeff) break;
+    index++;
+  }
+  while (index < length) {
+    const code = text.charCodeAt(index);
+    if (code <= 32 || code === 160 || code === 0x200b || code === 0xfeff) break;
+    index++;
+  }
+  return index;
+}
+
+/**
+ * Reveals streamed reply text word by word on animation frames.
+ * Network tokens may arrive in bursts; this smooths them into steady, 120 FPS word flow.
+ */
+function useWordByWordReveal(fullText: string, active: boolean): string {
+  const [visible, setVisible] = useState(fullText);
+  const fullRef = useRef(fullText);
+  const visibleRef = useRef(fullText);
+  const activeRef = useRef(active);
+  fullRef.current = fullText;
+  activeRef.current = active;
+
+  useEffect(() => {
+    if (!active) {
+      visibleRef.current = fullRef.current;
+      setVisible(fullRef.current);
+      return;
+    }
+    let frame = 0;
+    const tick = () => {
+      const target = fullRef.current;
+      let current = visibleRef.current;
+      if (!target.startsWith(current)) {
+        current = "";
+        visibleRef.current = "";
+      }
+      if (activeRef.current && current.length < target.length) {
+        const backlog = target.length - current.length;
+        const words = backlog > 160 ? 8 : backlog > 64 ? 4 : backlog > 24 ? 2 : 1;
+        let end = current.length;
+        for (let n = 0; n < words && end < target.length; n++) {
+          end = nextWordEnd(target, end);
+        }
+        const next = target.slice(0, end);
+        visibleRef.current = next;
+        setVisible(next);
+      } else if (!activeRef.current && current !== target) {
+        visibleRef.current = target;
+        setVisible(target);
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [active]);
+
+  return active ? visible : fullText;
+}
+
 /** Radiant golden lotus + calligraphic words shown under Abhiraj's message until Pi's reply unfolds. */
 const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: boolean }) {
   return (
@@ -122,7 +233,6 @@ const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: bo
 
 type ChatComposerHandle = {
   setText: (value: string) => void;
-  focus: () => void;
 };
 
 /**
@@ -147,44 +257,32 @@ const ChatComposer = memo(
     const [text, setText] = useState(() => loadDraft(threadId));
     const textRef = useRef(text);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const lastHeightRef = useRef(0);
+    const measureFrameRef = useRef<number | null>(null);
 
     const updateText = useCallback((value: string) => {
       textRef.current = value;
       setText(value);
     }, []);
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        setText: updateText,
-        focus: () => textareaRef.current?.focus({ preventScroll: true }),
-      }),
-      [updateText],
-    );
+    useImperativeHandle(ref, () => ({ setText: updateText }), [updateText]);
 
     useEffect(() => {
       const timer = window.setTimeout(() => saveDraft(threadId, text), 250);
       return () => window.clearTimeout(timer);
     }, [text, threadId]);
 
-    useEffect(() => {
-      if (status === "ready" || status === "error") {
-        textareaRef.current?.focus({ preventScroll: true });
-      }
-    }, [status, threadId]);
-
-    // Entering from the Welcome card lands straight in the Talk to Pi… box.
-    useEffect(() => {
-      const frame = window.requestAnimationFrame(() =>
-        textareaRef.current?.focus({ preventScroll: true }),
-      );
-      return () => window.cancelAnimationFrame(frame);
+    useEffect(() => () => {
+      if (measureFrameRef.current !== null) window.cancelAnimationFrame(measureFrameRef.current);
     }, []);
 
+    // Never auto-focus or reopen the mobile keyboard: the box stays inert until Abhiraj taps it.
     const handleSubmit = useCallback(
       async (message: PromptInputMessage) => {
         const accepted = await onSend(message);
         if (!accepted) return;
+        // Close the keyboard immediately on Send so it stays down while Pi writes.
+        textareaRef.current?.blur();
         // Keep any new words typed while files were preparing; otherwise clear the sent text.
         if (textRef.current === message.text) {
           textRef.current = "";
@@ -198,11 +296,12 @@ const ChatComposer = memo(
     return (
       <div
         className="pi-sacred-composer px-3 pt-1.5 sm:px-6"
-        style={{ bottom: `${keyboardOffset}px` }}
+        style={{ transform: `translate3d(0, -${keyboardOffset}px, 0)` }}
       >
         <div className="mx-auto w-full max-w-[720px]">
           <PromptInput
             onSubmit={handleSubmit}
+            accept={CHAT_ATTACH_ACCEPT}
             multiple
             globalDrop
             maxFileSize={MAX_FILE_BYTES}
@@ -210,6 +309,7 @@ const ChatComposer = memo(
             className="min-w-0 [&_[data-slot=input-group]]:flex-row [&_[data-slot=input-group]]:flex-wrap [&_[data-slot=input-group]]:items-center [&_[data-slot=input-group]]:gap-1 [&_[data-slot=input-group]]:rounded-full [&_[data-slot=input-group]]:border-sanctuary-gold/25 [&_[data-slot=input-group]]:bg-background [&_[data-slot=input-group]]:px-1.5 [&_[data-slot=input-group]]:py-1 [&_[data-slot=input-group]]:shadow-none"
           >
             <AttachmentsPreview />
+            <AttachButton />
             <PromptInputTextarea
               ref={textareaRef}
               rows={1}
@@ -217,7 +317,20 @@ const ChatComposer = memo(
               value={text}
               onChange={(event) => {
                 updateText(event.currentTarget.value);
-                requestPiScrollToBottom();
+                // Batch the height read and scroll re-anchor into one animation frame, so typing
+                // never forces a layout read and a scroll write in the same event.
+                if (measureFrameRef.current === null) {
+                  measureFrameRef.current = window.requestAnimationFrame(() => {
+                    measureFrameRef.current = null;
+                    const input = textareaRef.current;
+                    if (!input) return;
+                    const height = input.scrollHeight;
+                    if (height !== lastHeightRef.current) {
+                      lastHeightRef.current = height;
+                      requestPiScrollToBottom();
+                    }
+                  });
+                }
               }}
               className="min-h-9 max-h-32 flex-1 px-3 py-1.5 text-[0.95rem] leading-6"
             />
@@ -240,6 +353,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
+  // Latest edit state for event listeners that outlive one render (keyboard sync, scroll lock).
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const editInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [bookmark, setBookmark] = useState<PiUIMessage | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
@@ -248,6 +365,27 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const holdTimerRef = useRef<number | null>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
   const locationRef = useRef<LiveLocation | null>(null);
+  // Auto-scroll state: locked means the view stays exactly where it is. The only motion is one
+  // smooth eased glide that reveals the opening lines of a new reply, then holds still.
+  const autoScrollLockedRef = useRef(false);
+  const openingFrameRef = useRef<number | null>(null);
+  const openedReplyIdRef = useRef<string | null>(null);
+  const releaseAutoScroll = useCallback(() => {
+    if (openingFrameRef.current !== null) {
+      window.cancelAnimationFrame(openingFrameRef.current);
+      openingFrameRef.current = null;
+    }
+    autoScrollLockedRef.current = false;
+    openedReplyIdRef.current = null;
+  }, []);
+
+  const centerEditBox = useCallback(() => {
+    const input = editInputRef.current;
+    if (!input) return;
+    const box = input.closest<HTMLElement>(".pi-inline-editor") ?? input;
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+    input.focus({ preventScroll: true });
+  }, []);
 
   const openSettings = useCallback(() => setSettingsOpen(true), []);
 
@@ -288,6 +426,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 .map((memory) => imageDataUrl(memory.sourceUrl ?? "").catch(() => "")),
             ).then((urls) => urls.filter(Boolean)),
           ]);
+          // Screenshots/photos saved in the Memory Vault that matched this message travel with it.
+          const memoryImages = (
+            await Promise.all(
+              relevantMemories
+                .filter((memory) => typeof memory.image === "string" && memory.image)
+                .slice(0, 2)
+                .map((memory) => imageDataUrl(memory.image ?? "").catch(() => "")),
+            )
+          ).filter(Boolean);
           return {
             body: {
               id,
@@ -297,6 +444,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               instructions: current.instructions,
               model: current.model,
               styleImages,
+              memoryImages,
               ...(current.apiKey ? { apiKey: current.apiKey } : {}),
               ...(locationRef.current ? { location: locationRef.current } : {}),
             },
@@ -306,7 +454,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     [],
   );
 
-  const { messages, sendMessage, status, stop, error, regenerate, setMessages } = useChat<PiUIMessage>({
+  const { messages, sendMessage, status, stop, error, regenerate, setMessages, clearError } = useChat<PiUIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
@@ -320,6 +468,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       toast.error(error instanceof Error ? error.message : "Couldn't save this chat.");
     }
   }, [messages, status, threadId]);
+
+  // Bring older saved Custom Instructions up to the latest pure-positivity rules.
+  useEffect(() => {
+    upgradeStoredInstructions();
+  }, []);
 
   // Quiet live location: use GPS only when the browser already allows it. Otherwise the
   // server uses Vercel city headers, IP geolocation or the Rajgurunagar/Pune default.
@@ -363,9 +516,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         const keyboardOffset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
         setKeyboardOffset((current) => (Math.abs(current - keyboardOffset) > 1 ? keyboardOffset : current));
         // A real visual viewport height change (keyboard open or close) re-anchors
-        // the chat smoothly. Message widths and font sizes stay exactly the same.
+        // the chat smoothly. While a message is being edited, keep the edit box centered
+        // and never jump to the bottom. Message widths and font sizes stay exactly the same.
         if (settled && Math.abs(viewport.height - lastViewportHeight) > 1) {
-          requestPiScrollToBottom();
+          if (editingRef.current) centerEditBox();
+          else requestPiScrollToBottom();
         }
         lastViewportHeight = viewport.height;
         settled = true;
@@ -379,29 +534,61 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       viewport.removeEventListener("resize", syncKeyboard);
       viewport.removeEventListener("scroll", syncKeyboard);
     };
-  }, []);
+  }, [centerEditBox]);
 
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
-    void regenerate();
-  }, [regenerate]);
+    releaseAutoScroll();
+    void (async () => {
+      // Stop any stale stream first and clear old error flags so the fresh reply starts clean.
+      if (status === "submitted" || status === "streaming") {
+        await stop().catch(() => {});
+      }
+      clearError();
+      try {
+        await regenerate();
+      } catch {
+        clearError();
+        toast.error("Take one slow breath — tap Try again and I am right here with you. 🤍");
+      }
+    })();
+  }, [status, stop, clearError, regenerate, releaseAutoScroll]);
 
   const send = useCallback(
     async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
       const message = raw.trim();
       if (!message && files.length === 0) return false;
-      setPreparing(true);
+      const hasFiles = files.length > 0;
+      // Only touch state when files really need preparing, so tapping Send is instant.
+      if (hasFiles) setPreparing(true);
       try {
         const { images, media, documents, errors } = await processFiles(files);
         errors.forEach((error) => toast.error(error));
-        if (documents.length) {
-          await addMemories(documentsToMemories(documents, () => nanoid(10)));
-          toast.success(
-            "Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿",
-          );
+        // Photos and screenshots shared in chat also stay safe in the Memory Vault,
+        // so Pi can look at them again later when the talk returns to them.
+        const imageMemories = images.map((image) => ({
+          id: nanoid(10),
+          name: image.filename ?? "Shared photo",
+          kind: "text" as const,
+          text: `Abhiraj shared a photo or screenshot titled "${image.filename ?? "photo"}" in chat. Pi can see it and talk about it warmly.`,
+          addedAt: Date.now(),
+          characters: [],
+          chunks: [],
+          purpose: "memory" as const,
+          sourceUrl: image.url,
+          sourceType: image.mediaType ?? "image/jpeg",
+        }));
+        if (documents.length || imageMemories.length) {
+          await addMemories([...documentsToMemories(documents, () => nanoid(10)), ...imageMemories]);
+          if (documents.length) {
+            toast.success(
+              "Your file is safely saved and every readable section is indexed. Pi will use the passages that fit your question 🌿",
+            );
+          }
         }
         if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return false;
         dirty.current = true;
+        releaseAutoScroll();
         requestPiScrollToBottom();
         holdReplyForSacredPause();
         void sendMessage({
@@ -421,10 +608,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         toast.error(error instanceof Error ? error.message : "Couldn't prepare that message.");
         return false;
       } finally {
-        setPreparing(false);
+        if (hasFiles) setPreparing(false);
       }
     },
-    [threadId, sendMessage, holdReplyForSacredPause],
+    [threadId, sendMessage, holdReplyForSacredPause, releaseAutoScroll],
   );
 
   const sendStarter = useCallback(
@@ -436,6 +623,38 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const busy = status === "submitted" || status === "streaming" || preparing;
   const lastMessage = messages.length > 0 ? messages[messages.length - 1] : undefined;
+  // Word-by-word smoothing for the streaming reply; the stored messages stay untouched.
+  const lastMessageIsStreaming = status === "streaming" && lastMessage?.role === "assistant";
+  const lastMessageRawText =
+    lastMessage?.role === "assistant"
+      ? lastMessage.parts.map((part) => (part.type === "text" ? part.text : "")).join("")
+      : "";
+  const smoothedStreamText = useWordByWordReveal(lastMessageRawText, lastMessageIsStreaming);
+  const displayMessages = useMemo(() => {
+    const streaming = lastMessageIsStreaming && lastMessage;
+    if (!streaming) return messages.map(sanitizeReplyMessage);
+    const safeStreamText = isRawHtmlReply(smoothedStreamText) ? "" : smoothedStreamText;
+    return messages.map((message) => {
+      if (message.id !== streaming.id) return sanitizeReplyMessage(message);
+      if (safeStreamText === lastMessageRawText && !isRawHtmlReply(lastMessageRawText)) {
+        return sanitizeReplyMessage(message);
+      }
+      let inserted = false;
+      const parts = message.parts.reduce<PiUIMessage["parts"]>((acc, part) => {
+        if (part.type === "text") {
+          if (!inserted) {
+            acc.push({ ...part, text: safeStreamText });
+            inserted = true;
+          }
+        } else {
+          acc.push(part);
+        }
+        return acc;
+      }, []);
+      if (!inserted) parts.push({ type: "text", text: safeStreamText });
+      return { ...message, parts };
+    });
+  }, [messages, lastMessageIsStreaming, lastMessage, lastMessageRawText, smoothedStreamText]);
   const lastReplyText =
     lastMessage?.role === "assistant" ? cleanReplyText(stripRawHtml(messageText(lastMessage))) : "";
   // True from the moment Abhiraj sends until the first visible word of Pi's reply.
@@ -456,11 +675,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   }, [waitingForPi, typingGrace]);
   const showTyping = waitingForPi || typingGrace;
   const lastReply = messages.findLast(message => message.role === "assistant");
-  const streamedReplyLength = lastReplyText.length;
 
-  // Keep the newest messages and "Pi is typing" in view when the keyboard moves,
-  // when Abhiraj sends or edits, and while Pi's reply streams in. Typing scrolls through a
-  // direct event from the isolated composer, so it never re-renders this screen.
+  // The screen stays completely still while Pi streams the reply word by word.
+  // Scroll only when the keyboard moves, when Abhiraj sends or edits (never on reply tokens).
   const scrollReady = useRef(false);
   const editingId = editing?.id ?? null;
   useEffect(() => {
@@ -468,38 +685,157 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       scrollReady.current = true;
       return;
     }
+    // Never scroll to the bottom while a message is being edited.
+    if (editingRef.current) return;
     requestPiScrollToBottom();
-  }, [keyboardOffset, messages.length, status, streamedReplyLength, editingId]);
+  }, [keyboardOffset, messages.length]);
 
-  const resetStuckReply = useCallback(() => {
+  // Tapping the edit pencil locks auto-scroll and smoothly centers the inline edit box,
+  // then focuses its textarea so the box and keyboard sit cleanly in view.
+  useEffect(() => {
+    if (editingId === null) return;
+    autoScrollLockedRef.current = true;
+    if (openingFrameRef.current !== null) {
+      window.cancelAnimationFrame(openingFrameRef.current);
+      openingFrameRef.current = null;
+    }
+    const frame = window.requestAnimationFrame(() => centerEditBox());
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingId, centerEditBox]);
+
+  // Sacred Golden Grantha reading: glide Pi's reply into view only until the opening ten lines
+  // (~240px) are clearly visible, using one smooth eased requestAnimationFrame motion with no
+  // sudden jumps. As soon as those opening lines sit in view, every auto-scroll stops and the
+  // view holds perfectly still for the rest of the message and after streaming finishes
+  // (onFinish / done). The lock releases only when Abhiraj sends, edits or regenerates.
+  const replyStreaming = status === "streaming" && !holdReply;
+  const streamingReplyId = lastMessage?.id ?? null;
+  const hasVisibleReplyText = smoothedStreamText.length > 0;
+  useEffect(() => {
+    if (!replyStreaming || !hasVisibleReplyText || !streamingReplyId) return;
+    if (openedReplyIdRef.current === streamingReplyId) return;
+    openedReplyIdRef.current = streamingReplyId;
+    // Our eased glide owns the scroll position from here on; stick-to-bottom holds still.
+    autoScrollLockedRef.current = true;
+    let cancelled = false;
+    const OPENING_REPLY_PX = 240;
+    const OPENING_MARGIN_PX = 24;
+    const GLIDE_MS = 620;
+    const findSurface = () => {
+      const scrollElement = document.querySelector<HTMLElement>(".pi-scroll-surface");
+      const replies = scrollElement?.querySelectorAll<HTMLElement>('[data-pi-role="assistant"]');
+      const reply = replies?.[replies.length - 1];
+      return scrollElement && reply ? { scrollElement, reply } : null;
+    };
+    const followOpening = () => {
+      if (cancelled) return;
+      const found = findSurface();
+      if (!found || found.reply.getBoundingClientRect().height < OPENING_REPLY_PX) {
+        openingFrameRef.current = window.requestAnimationFrame(followOpening);
+        return;
+      }
+      const { scrollElement, reply } = found;
+      const surfaceRect = scrollElement.getBoundingClientRect();
+      const replyRect = reply.getBoundingClientRect();
+      const replyTop = replyRect.top - surfaceRect.top + scrollElement.scrollTop;
+      const sliceBottom = replyTop + OPENING_REPLY_PX + OPENING_MARGIN_PX;
+      const maxScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+      const desired = Math.min(maxScroll, sliceBottom - scrollElement.clientHeight);
+      // Glide gently downward only if the opening ten lines are not fully in view yet.
+      const start = scrollElement.scrollTop;
+      const target = Math.max(start, desired);
+      const distance = target - start;
+      if (distance <= 1) {
+        openingFrameRef.current = null;
+        return;
+      }
+      const startedAt = performance.now();
+      const glide = (now: number) => {
+        if (cancelled) return;
+        const element = document.querySelector<HTMLElement>(".pi-scroll-surface");
+        if (!element) {
+          openingFrameRef.current = null;
+          return;
+        }
+        const progress = Math.min(1, (now - startedAt) / GLIDE_MS);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        element.scrollTop = start + distance * eased;
+        if (progress < 1) {
+          openingFrameRef.current = window.requestAnimationFrame(glide);
+        } else {
+          element.scrollTop = target;
+          openingFrameRef.current = null;
+        }
+      };
+      openingFrameRef.current = window.requestAnimationFrame(glide);
+    };
+    openingFrameRef.current = window.requestAnimationFrame(followOpening);
+    return () => {
+      cancelled = true;
+      if (openingFrameRef.current !== null) {
+        window.cancelAnimationFrame(openingFrameRef.current);
+        openingFrameRef.current = null;
+      }
+    };
+  }, [replyStreaming, hasVisibleReplyText, streamingReplyId]);
+  // Short replies that finish before 240px, or a stopped reply, hold still at once when done.
+  useEffect(() => {
+    if (replyStreaming || !openedReplyIdRef.current) return;
+    if (openingFrameRef.current !== null) {
+      window.cancelAnimationFrame(openingFrameRef.current);
+      openingFrameRef.current = null;
+    }
+    autoScrollLockedRef.current = true;
+  }, [replyStreaming]);
+  const holdStreamScroll = useCallback(
+    (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) =>
+      autoScrollLockedRef.current ? scrollElement.scrollTop : target,
+    [],
+  );
+
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  const resetStuckReply = useCallback(async () => {
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
     setHoldReply(false);
     setPreparing(false);
-    if (status === "submitted" || status === "streaming") stop();
-  }, [status, stop]);
+    // Abort any prior stream and wait until it truly settles, then reset every error flag.
+    if (status === "submitted" || status === "streaming") {
+      await stop().catch(() => {});
+    }
+    clearError();
+  }, [status, stop, clearError]);
 
-  // Tapping the edit pencil always works: stop any stuck reply and open the inline box.
+  // Tapping the edit pencil always works: stop any stuck reply, lock the bottom auto-scroll
+  // and open the inline box in place (never jump to the bottom of the chat).
   const beginEdit = useCallback(
     (message: PiUIMessage) => {
-      resetStuckReply();
+      void resetStuckReply();
+      releaseAutoScroll();
+      autoScrollLockedRef.current = true;
       setEditing(message);
-      requestPiScrollToBottom();
     },
-    [resetStuckReply],
+    [resetStuckReply, releaseAutoScroll],
   );
 
   const cancelEdit = useCallback(() => setEditing(null), []);
 
   const saveEdit = useCallback(
     async (messageId: string, value: string) => {
+      const currentMessages = messagesRef.current;
+      const currentEditing = editingRef.current;
       const target =
-        editing?.id === messageId ? editing : messages.find((message) => message.id === messageId);
-      if (!target) throw new Error("That message is no longer here.");
-      resetStuckReply();
-      const next = editedConversation(messages, messageId, value);
+        currentEditing?.id === messageId
+          ? currentEditing
+          : currentMessages.find((message) => message.id === messageId);
+      if (!target) throw new Error("This message slipped away — take a breath, and try once more. 🤍");
+      // Abort any prior stream fully and reset all error/retry flags before rebuilding history.
+      await resetStuckReply();
+      const next = editedConversation(currentMessages, messageId, value);
       if (target.role === "assistant") {
         await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
       }
@@ -507,16 +843,24 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       dirty.current = true;
       setMessages(next);
       setEditing(null);
+      releaseAutoScroll();
       if (target.role === "user") {
+        clearError();
         holdReplyForSacredPause();
         requestPiScrollToBottom();
-        void regenerate({ messageId });
+        try {
+          // History is rebuilt strictly up to the edited message; stream a fresh reply now.
+          await regenerate({ messageId });
+        } catch {
+          clearError();
+          toast.error("Your words are saved. Take one breath and tap Try again — I am right here. 🤍");
+        }
       } else {
         toast.success("Reply and cherished scene saved on this device. Signed-in backup follows in the background.");
         requestPiScrollToBottom();
       }
     },
-    [editing, messages, threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause],
+    [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause, releaseAutoScroll, clearError],
   );
 
   return (
@@ -536,7 +880,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <Settings className="size-4" />
       </button>
 
-      <Conversation className="min-h-0 flex-1">
+      <Conversation className="min-h-0 flex-1" targetScrollTop={holdStreamScroll}>
         <ScrollToBottomOnSignal />
         <ConversationContent
           scrollClassName="pi-scroll-surface"
@@ -546,14 +890,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           {messages.length === 0 && !busy ? (
             <Welcome onPick={sendStarter} />
           ) : (
-            messages.map((message, index) => {
+            displayMessages.map((message, index) => {
               // Hide the fresh reply during the sacred 4 second writing pause.
               if (holdReply && message.role === "assistant" && index > lastUserIndex) return null;
               return (
               <Fragment key={message.id}>
                 <MessageView
                   message={message}
-                  streaming={status === "streaming" && index === messages.length - 1}
+                  streaming={status === "streaming" && index === displayMessages.length - 1}
                   canRegenerate={index === messages.length - 1 && message.role === "assistant"}
                   unfold={message.role === "assistant" && index > lastUserIndex}
                   onRegenerate={handleRegenerate}
@@ -563,6 +907,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                   onEditCancel={cancelEdit}
                   onBookmark={setBookmark}
                   busy={busy}
+                  editInputRef={editInputRef}
                 />
                 {showTyping && index === lastUserIndex && message.role === "user" && (
                   <TypingIndicator leaving={!waitingForPi} />
@@ -574,7 +919,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
           {status === "error" && error && (
             <div className="flex flex-col items-start gap-2 rounded-2xl border border-destructive/30 bg-pi-card px-4 py-3 text-sm text-foreground shadow-soft animate-rise">
-              <p>{error.message || "Pi couldn't reply just now."}</p>
+              <p>
+                {error.message && !isRawHtmlReply(error.message) ? error.message : "Pi couldn't reply just now."}
+              </p>
               <Button size="sm" variant="soft" className="rounded-full" onClick={handleRegenerate}>
                 <RotateCcw /> Try again
               </Button>
@@ -605,7 +952,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           saveDraft(thread, scene);
           if (thread === threadId) {
             composerRef.current?.setText(scene);
-            composerRef.current?.focus();
           } else void navigate({ to: '/chat/$threadId', params: { threadId: thread } });
         }}
       />

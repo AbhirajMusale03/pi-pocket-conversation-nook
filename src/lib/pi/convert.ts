@@ -2,6 +2,7 @@ import type { ChatMessage, ContentPart } from "./openrouter";
 
 /** Loose shape of a UI message as received over the wire. */
 export type WireMessage = {
+  id?: string | undefined;
   role: "user" | "assistant" | "system";
   parts: Array<Record<string, unknown> & { type: string }>;
 };
@@ -15,6 +16,57 @@ export type LinkContext = {
 
 export const HISTORY_LIMIT = 200;
 const ATTACHMENT_INLINE_CHARS = 12_000;
+
+function usablePart(part: unknown): part is Record<string, unknown> & { type: string } {
+  if (!part || typeof part !== "object") return false;
+  const p = part as Record<string, unknown>;
+  if (typeof p["type"] !== "string") return false;
+  if (p["type"] === "text") return typeof p["text"] === "string" && p["text"].trim().length > 0;
+  if (p["type"] === "file") return typeof p["url"] === "string" && p["url"].length > 0;
+  if (p["type"] === "data-attachment") return !!p["data"] && typeof p["data"] === "object";
+  if (p["type"].startsWith("data-")) return true;
+  return false;
+}
+
+/**
+ * Rebuilds a clean chat history: only user/assistant turns, no empty or malformed parts,
+ * starts with Abhiraj, and always alternates user/assistant roles so every model provider
+ * accepts it. Consecutive user turns merge their parts; consecutive replies keep the newest.
+ */
+export function normalizeWireMessages(messages: readonly unknown[]): WireMessage[] {
+  const out: WireMessage[] = [];
+  for (const item of messages) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Record<string, unknown>;
+    const role = raw["role"];
+    if (role !== "user" && role !== "assistant") continue;
+    const rawParts = Array.isArray(raw["parts"]) ? raw["parts"] : [];
+    const parts = rawParts.filter(usablePart);
+    if (parts.length === 0) continue;
+    const id = typeof raw["id"] === "string" && raw["id"] ? raw["id"] : undefined;
+    const clean = { ...(id ? { id } : {}), role, parts } as WireMessage;
+    const prev = out[out.length - 1];
+    if (!prev) {
+      if (role === "assistant") continue;
+      out.push(clean);
+      continue;
+    }
+    if (prev.role === role) {
+      if (role === "assistant") {
+        out[out.length - 1] = clean;
+      } else {
+        out[out.length - 1] = {
+          ...(prev.id ? { id: prev.id } : id ? { id } : {}),
+          role: "user",
+          parts: [...prev.parts, ...parts],
+        } as WireMessage;
+      }
+      continue;
+    }
+    out.push(clean);
+  }
+  return out;
+}
 
 function mediaKind(part: Record<string, unknown>): "image" | "audio" | "video" | null {
   if (part["type"] !== "file" || typeof part["mediaType"] !== "string") return null;
@@ -89,6 +141,10 @@ export function toChatMessages(
         if (!isLatestUser || !url) {
           parts.push({ type: "text", text: EARLIER[kind] });
         } else if (kind === "image") {
+          parts.push({
+            type: "text",
+            text: `[Abhiraj shared a screenshot or photo: "${name}". Look closely at every detail — words, faces, colours, layout, mood and small corners — and respond warmly to what you truly see.]`,
+          });
           parts.push({ type: "image_url", image_url: { url } });
         } else if (kind === "audio") {
           parts.push({ type: "text", text: `[Abhiraj sent you an audio clip: "${name}". Listen closely to it.]` });
@@ -132,6 +188,22 @@ export function withStyleReferences(messages: ChatMessage[], imageUrls: string[]
     ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
   ];
   return messages.map((item, itemIndex) => itemIndex === index ? { ...item, content: parts } : item);
+}
+
+/** Adds the screenshots/photos saved in Memory Vault that fit this message to the newest request. */
+export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
+  if (imageUrls.length === 0) return messages;
+  const index = messages.findLastIndex((message) => message.role === "user");
+  if (index < 0) return messages;
+  const message = messages[index];
+  if (!message) return messages;
+  const current = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+  const parts: ContentPart[] = [
+    ...current,
+    { type: "text", text: "Abhiraj saved these screenshots or photos in his Memory Vault, and they fit this message. Look at them closely and talk warmly about what you truly see." },
+    ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
+  ];
+  return messages.map((item, itemIndex) => (itemIndex === index ? { ...item, content: parts } : item));
 }
 
 /** Last user message's typed text (used to find shared links). */

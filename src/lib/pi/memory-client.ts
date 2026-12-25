@@ -14,9 +14,16 @@ export function indexDocument(raw: string, json: boolean) {
   return runWorker<{ text: string; chunks: string[]; characters: string[] }>({ raw, json });
 }
 export async function memoryContext(memories: Memory[], query: string): Promise<MemoryPayload[]> {
-  const clean = memories.map(({ sourceUrl: _source, ...m }) => m);
-  const style = clean.filter(m => m.purpose === "style");
-  const regular = clean.filter(m => m.purpose !== "style");
+  const style = memories.filter(m => m.purpose === "style");
+  const regular = memories.filter(m => m.purpose !== "style");
   const selected = regular.length ? await runWorker<MemoryPayload[]>({ memories: regular, query }) : [];
-  return [...style.map(m => ({ name: `Style reference: ${m.name}`, text: m.text.slice(0, 8000) })), ...selected];
+  return [
+    ...style.map(m => {
+      const image = m.sourceUrl && m.sourceType?.startsWith("image/") ? m.sourceUrl : "";
+      return image
+        ? { name: `Style reference: ${m.name}`, text: m.text.slice(0, 8000), image }
+        : { name: `Style reference: ${m.name}`, text: m.text.slice(0, 8000) };
+    }),
+    ...selected,
+  ];
 }

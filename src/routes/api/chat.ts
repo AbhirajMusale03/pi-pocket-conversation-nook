@@ -4,8 +4,6 @@ import { z } from "zod";
 
 import {
   buildLocationContext,
-  buildLocationReply,
-  buildTimeReply,
   DEFAULT_LOCATION,
   googleMapsLocationUrl,
   googleMapsSearchUrl,
@@ -17,15 +15,22 @@ import {
   type LiveLocation,
   type PlaceInfo,
 } from "@/lib/pi/awareness";
-import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
+import {
+  latestUserText,
+  normalizeWireMessages,
+  toChatMessages,
+  withMemoryImages,
+  withStyleReferences,
+} from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
+import { OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
   liveSearchContext,
   rememberedResearch,
   searchNote,
+  wantsPersonStudy,
   wantsSearch,
   webSearch,
   type SearchOutcome,
@@ -33,22 +38,10 @@ import {
 } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
-const partSchema = z.object({ type: z.string().max(64) }).passthrough();
-
 const bodySchema = z.object({
   id: z.string().max(100).optional(),
-  messages: z
-    .array(
-      z
-        .object({
-          id: z.string().max(200).optional(),
-          role: z.enum(["user", "assistant", "system"]),
-          parts: z.array(partSchema).max(40),
-        })
-        .passthrough(),
-    )
-    .min(1)
-    .max(200),
+  // History is normalized after parsing, so malformed or stale entries never break a reply.
+  messages: z.array(z.unknown()).max(400).default([]),
   mode: z.enum(["normal", "thinking"]).default("normal"),
   memories: z
     .array(z.object({ name: z.string().max(300), text: z.string().max(200_000) }))
@@ -59,6 +52,7 @@ const bodySchema = z.object({
   instructions: z.string().max(20_000).default(""),
   model: z.string().max(150).default(""),
   styleImages: z.array(z.string().max(3_000_000)).max(2).default([]),
+  memoryImages: z.array(z.string().max(3_000_000)).max(2).default([]),
   location: z
     .object({
       latitude: z.number().min(-90).max(90),
@@ -114,17 +108,23 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        // No scripted reply lives here: an unusable request just fails cleanly.
+        const invalidRequest = (status = 400) => new Response(null, { status });
         let parsed: z.infer<typeof bodySchema>;
         try {
-          parsed = bodySchema.parse(await request.json());
+          const body = await request.json();
+          const result = bodySchema.safeParse(body && typeof body === "object" ? body : {});
+          if (!result.success) return invalidRequest();
+          parsed = result.data;
         } catch {
-          return Response.json({ error: "Invalid chat request." }, { status: 400 });
+          return invalidRequest();
         }
 
-        // GITHUB_TOKEN (GitHub Models) is tried first, then GEMINI_API_KEY (AQ. or AIza keys),
-        // OPENROUTER_API_KEY (openrouter/free + human-like free models), then the key-free
-        // Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo AI Gateway.
-        // Each model gets 10s inside a 20s live budget.
+        // GEMINI_API_KEY (gemini-2.5-flash, then gemini-2.0-flash) is tried first, then
+        // GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (openrouter/free, Llama 3.3 70B,
+        // Gemma 3 27B, Qwen 2.5 72B), then key-free live AI: Pollinations (openai, mistral with
+        // a random seed), Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo.
+        // Every live model gets a generous 25s deadline and fallback is silent and automatic.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
@@ -133,15 +133,22 @@ export const Route = createFileRoute("/api/chat")({
         const githubToken = process.env["GITHUB_TOKEN"]?.trim() || "";
         const hfToken = process.env["HF_TOKEN"]?.trim() || "";
 
-        const messages = parsed.messages as unknown as WireMessage[];
+        // Rebuild a clean, valid alternating user/assistant history that ends with Abhiraj's
+        // latest message (e.g. right after an edit), keeping only usable content.
+        const messages = normalizeWireMessages(parsed.messages);
+        while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
+        if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);
-        // DeepThink and live Google Search run quietly and automatically. Abhiraj never has to
-        // press a toggle or wait on a prompt: live facts, time and place are gathered in parallel.
+        // Live web search runs ONLY when Abhiraj explicitly asks to research, search, look up,
+        // google or find something online, or asks for live time, date or location. Stories and
+        // ordinary chats never get random web snippets mixed in.
         const timeQuery = wantsLiveTime(userText);
         const locationQuery = wantsLocation(userText);
+        // Questions about any real-life person or fictional character research their genuine
+        // personality automatically; other chats still search only when asked explicitly.
+        const personQuery = wantsPersonStudy(userText);
         const doSearch =
-          userText.trim().length > 0 &&
-          (parsed.search || timeQuery || locationQuery || wantsSearch(userText));
+          userText.trim().length > 0 && (timeQuery || locationQuery || wantsSearch(userText) || personQuery);
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),
@@ -179,14 +186,17 @@ export const Route = createFileRoute("/api/chat")({
         // Pi always carries Abhiraj's Custom Instructions and Memory Vault, so every reply
         // sounds like a loving older brother who already knows him deeply.
         const instructions = parsed.instructions.trim() || DEFAULT_INSTRUCTIONS;
-        const chatMessages = withStyleReferences(
-          toChatMessages(
-            messages,
-            // Always use the deepest, most thoughtful voice, silently in the background.
-            buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
-            links,
+        const chatMessages = withMemoryImages(
+          withStyleReferences(
+            toChatMessages(
+              messages,
+              // Always use the deepest, most thoughtful voice, silently in the background.
+              buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
+              links,
+            ),
+            parsed.styleImages,
           ),
-          parsed.styleImages,
+          parsed.memoryImages,
         );
         const origin = request.headers.get("origin") ?? undefined;
 
@@ -205,35 +215,40 @@ export const Route = createFileRoute("/api/chat")({
                 },
               });
             }
-            await streamWithBackup({
-              apiKey: openRouterKey,
-              githubToken,
-              geminiApiKey: geminiKey,
-              hfToken,
-              preferredModel: parsed.model,
-              search: doSearch,
-              messages: chatMessages,
-              offlineReply: buildOfflineReply(userText, sourcesOutcome, {
-                timeReply: buildTimeReply(),
-                locationReply: buildLocationReply(liveLocation),
-              }),
-              signal: request.signal,
-              referer: origin,
-              onDelta: (delta) => {
-                if (!started) {
-                  writer.write({ type: "text-start", id: textId });
-                  started = true;
-                }
-                writer.write({ type: "text-delta", id: textId, delta });
-              },
-            });
+            try {
+              await streamWithBackup({
+                apiKey: openRouterKey,
+                githubToken,
+                geminiApiKey: geminiKey,
+                hfToken,
+                preferredModel: parsed.model,
+                search: doSearch,
+                messages: chatMessages,
+                signal: request.signal,
+                referer: origin,
+                onDelta: (delta) => {
+                  if (!started) {
+                    writer.write({ type: "text-start", id: textId });
+                    started = true;
+                  }
+                  writer.write({ type: "text-delta", id: textId, delta });
+                },
+              });
+            } catch (error) {
+              // A stopped or replaced stream (e.g. while editing a message) ends quietly,
+              // with no technical error shown, so the next fresh reply starts clean.
+              const aborted =
+                request.signal.aborted ||
+                (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
+              if (!aborted) throw error;
+            }
             if (started) writer.write({ type: "text-end", id: textId });
             writer.write({ type: "finish" });
           },
           onError: (error) => {
-            if (error instanceof OpenRouterError) return error.message;
+            if (error instanceof OpenRouterError && error.partial) return error.message;
             console.error("[pi] chat error", error);
-            return "Pi couldn't reply just now. Please try again.";
+            return "Connection failed.";
           },
         });
 

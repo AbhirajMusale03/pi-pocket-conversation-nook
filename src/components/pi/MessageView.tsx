@@ -11,7 +11,7 @@ import {
   Square,
   Volume2,
 } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 
 import {
   Message,
@@ -37,16 +37,19 @@ function InlineMessageEditor({
   role,
   onSave,
   onCancel,
+  editInputRef,
 }: {
   initialText: string;
   role: "user" | "assistant";
   onSave: (text: string) => Promise<void>;
   onCancel: () => void;
+  editInputRef?: RefObject<HTMLTextAreaElement | null> | undefined;
 }) {
   const [draft, setDraft] = useState(initialText);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const localInputRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = editInputRef ?? localInputRef;
 
   useEffect(() => {
     setDraft(initialText);
@@ -144,6 +147,7 @@ export const MessageView = memo(function MessageView({
   onBookmark,
   busy,
   unfold = false,
+  editInputRef,
 }: {
   message: PiUIMessage;
   streaming: boolean;
@@ -156,6 +160,7 @@ export const MessageView = memo(function MessageView({
   onBookmark: (message: PiUIMessage) => void;
   busy: boolean;
   unfold?: boolean;
+  editInputRef?: RefObject<HTMLTextAreaElement | null> | undefined;
 }) {
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -184,6 +189,9 @@ export const MessageView = memo(function MessageView({
                     key={i}
                     src={img.url}
                     alt={img.filename ?? "Shared photo"}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
                     className={
                       images.length === 1
                         ? "col-span-2 max-h-72 rounded-2xl object-cover"
@@ -247,7 +255,7 @@ export const MessageView = memo(function MessageView({
 
     if (editing) {
       return (
-        <Message from="user" className="pi-message ml-auto w-full max-w-[92%]">
+        <Message from="user" data-pi-role="user" className="pi-message ml-auto w-full max-w-[92%]">
           <MessageContent className="w-full gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
             {mediaBlocks}
             <InlineMessageEditor
@@ -255,6 +263,7 @@ export const MessageView = memo(function MessageView({
               role="user"
               onSave={(value) => onEditSave(message.id, value)}
               onCancel={onEditCancel}
+              editInputRef={editInputRef}
             />
           </MessageContent>
         </Message>
@@ -262,7 +271,7 @@ export const MessageView = memo(function MessageView({
     }
 
     return (
-      <Message from="user" className="pi-message ml-auto max-w-[78%]">
+      <Message from="user" data-pi-role="user" className="pi-message ml-auto max-w-[78%]">
         <MessageContent className="gap-2 font-serif text-[0.95rem] leading-[1.75] group-[.is-user]:rounded-none group-[.is-user]:bg-transparent group-[.is-user]:px-0 group-[.is-user]:py-0 group-[.is-user]:text-chat-user">
           {mediaBlocks}
           {text && (
@@ -292,6 +301,7 @@ export const MessageView = memo(function MessageView({
             role="assistant"
             onSave={(value) => onEditSave(message.id, value)}
             onCancel={onEditCancel}
+            editInputRef={editInputRef}
           />
         </MessageContent>
       </Message>
@@ -303,6 +313,7 @@ export const MessageView = memo(function MessageView({
   return (
     <Message
       from="assistant"
+      data-pi-role="assistant"
       className={cn("pi-message w-full max-w-full", unfold && "pi-reply-unfold")}
     >
       <MessageContent className="w-full overflow-visible">

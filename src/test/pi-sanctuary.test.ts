@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_SCENE_STORYTELLER, PI_SANCTUARY } from '@/lib/pi/prompt';
+import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
 import { getSacredPhoto, getSettings, saveSacredPhoto, updateSettings } from '@/lib/pi/storage';
-import { buildGreetingCopy, cleanSnippet, INVITE_LINE, REFLECTIONS, topicLabels } from '@/lib/pi/greeting';
+import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -13,9 +13,9 @@ const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 
 const response = () => new Response('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n');
 
 describe('Sanctuary streaming', () => {
-  it('fails over at exactly 10000ms without a first token', async () => {
+  it('fails over at exactly 25000ms without a first token', async () => {
     vi.useFakeTimers();
-    expect(FIRST_TOKEN_MS).toBe(10_000);
+    expect(FIRST_TOKEN_MS).toBe(25_000);
     const calls: string[] = [];
     const fetchImpl: typeof fetch = async (_url, init) => {
       calls.push(JSON.parse(String(init?.body)).model);
@@ -24,7 +24,7 @@ describe('Sanctuary streaming', () => {
     };
     let text = '';
     const result = streamWithFallback({ ...base, fetchImpl, onDelta: delta => { text += delta; } });
-    await vi.advanceTimersByTimeAsync(9999);
+    await vi.advanceTimersByTimeAsync(24999);
     expect(calls).toEqual([FREE_MODELS[0]]);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toEqual({ model: FREE_MODELS[1] });
@@ -57,7 +57,14 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('Never repeat the same opening phrase');
     expect(prompt).toContain('After the first response, let the conversation flow naturally');
     expect(prompt).not.toContain('the very first line must be exactly');
-    expect(PI_SCENE_STORYTELLER).not.toContain('Hey Abhiraj, come here');
+    expect(prompt).not.toContain('Hey Abhiraj, come here...');
+  });
+  it('speaks as a living human older brother with no rigid templates', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('खऱ्याखुऱ्या मोठ्या भावासारखा उबदार व नैसर्गिक मानवी संवाद');
+    expect(PI_HUMAN_VOICE).toContain('one or two warm lines');
+    expect(prompt).not.toContain('My dear Abhiraj, my words got tangled');
+    expect(prompt).not.toContain('Golden Speartons');
   });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);
@@ -87,36 +94,47 @@ describe('Preserved local choices', () => {
     expect(PI_SANCTUARY).toContain('never paste a stock closing paragraph');
     expect(PI_SANCTUARY).not.toContain('begin with this exact verbal embrace');
     expect(PI_SANCTUARY).not.toContain('end with these exact words');
-    expect(PI_SCENE_STORYTELLER).toContain('Never say \'imagine yourself\'');
-    expect(PI_SCENE_STORYTELLER).toContain('peaceful, comforting ending');
+    expect(PI_HUMAN_VOICE).toContain('no scripts, no canned openers');
     expect(PI_SANCTUARY).toContain('never invent a quote');
   });
 });
 
 describe('Dynamic welcome card', () => {
-  it('reflects the latest shared words and active topics with the exact invite line', () => {
+  const morning = new Date(2026, 11, 25, 8, 30);
+  const evening = new Date(2026, 11, 25, 19, 30);
+  const night = new Date(2026, 11, 25, 23, 30);
+
+  it('reflects the latest shared words and active topics without a canned script', () => {
     const copy = buildGreetingCopy({
       threads: [{ id: 't1', title: 'Exam revision and my dream home', createdAt: 1, updatedAt: 2 }],
       memories: [{ id: 'm1', name: 'my_notes.pdf', kind: 'pdf', text: 'notes', addedAt: 1 }],
       recent: [{ id: 't1', title: 'Exam revision and my dream home', snippets: ['I studied for my exam today and felt proud'] }],
       rotation: 0,
+      now: morning,
     });
     expect(copy.paragraphs[0]).toContain('I studied for my exam today and felt proud');
     expect(copy.paragraphs[1]).toContain('your studies');
     expect(copy.vaultLine).toContain('my_notes');
-    expect(copy.invite).toBe(INVITE_LINE);
-    expect(INVITE_LINE).toBe("Whenever you're ready, tap anywhere on this card to continue where you left off. 🪷🧸💖✨");
+    expect(copy.invite).toMatch(/tap (anywhere on )?this card/i);
+    expect(`${copy.heading} ${copy.opening}`).not.toContain("Hey brother. I'm right here, like always");
   });
 
-  it('rotates warm reflections on fresh days instead of repeating one static paragraph', () => {
+  it('changes its greeting with the real time of day and rotation', () => {
+    expect(timeOfDay(morning)).toBe('morning');
+    expect(timeOfDay(evening)).toBe('evening');
+    expect(timeOfDay(night)).toBe('night');
     const base = { threads: [], memories: [], recent: [] };
-    const first = buildGreetingCopy({ ...base, rotation: 0 });
-    const second = buildGreetingCopy({ ...base, rotation: 1 });
+    const first = buildGreetingCopy({ ...base, rotation: 0, now: morning });
+    const second = buildGreetingCopy({ ...base, rotation: 1, now: morning });
+    const later = buildGreetingCopy({ ...base, rotation: 0, now: evening });
     expect(first.paragraphs).not.toEqual(second.paragraphs);
-    expect(first.paragraphs[1]).toBe(REFLECTIONS[0]);
-    expect(second.paragraphs[1]).toBe(REFLECTIONS[1]);
-    const many = Array.from({ length: REFLECTIONS.length + 1 }, (_, rotation) => buildGreetingCopy({ ...base, rotation }));
-    expect(new Set(many.map((copy) => copy.paragraphs.join(' '))).size).toBeGreaterThan(1);
+    expect(first.heading).toMatch(/morning/i);
+    expect(later.heading).toMatch(/evening/i);
+    expect(first.opening).not.toBe(later.opening);
+    const many = Array.from({ length: 10 }, (_, rotation) => buildGreetingCopy({ ...base, rotation, now: morning }));
+    expect(new Set(many.map((copy) => `${copy.heading} ${copy.opening}`)).size).toBeGreaterThan(3);
+    const emptyChat = buildWelcomeIntro(evening, 1);
+    expect(emptyChat.heading).toMatch(/evening/i);
   });
 
   it('cleans snippets and keeps only clear topics', () => {
@@ -146,6 +164,22 @@ describe('Completed tool rules', () => {
     ];
     expect(editedConversation(messages, 'reply', 'Edited reply')).toHaveLength(3);
     expect(editedConversation(messages, 'user', 'Edited message')).toEqual([{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Edited message' }] }]);
+  });
+  it('rebuilds edited history with valid alternating roles and drops empty entries', () => {
+    const messages: PiUIMessage[] = [
+      { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'Stray opener' }] },
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'First' }] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Second' }] },
+      { id: 'empty', role: 'assistant', parts: [{ type: 'text', text: '   ' }] },
+      { id: 'r1', role: 'assistant', parts: [{ type: 'text', text: 'Reply one' }] },
+      { id: 'r2', role: 'assistant', parts: [{ type: 'text', text: 'Reply two' }] },
+      { id: 'u3', role: 'user', parts: [{ type: 'text', text: 'Edited' }] },
+    ];
+    expect(editedConversation(messages, 'u3', 'Edited again')).toEqual([
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'First' }, { type: 'text', text: 'Second' }] },
+      { id: 'r2', role: 'assistant', parts: [{ type: 'text', text: 'Reply two' }] },
+      { id: 'u3', role: 'user', parts: [{ type: 'text', text: 'Edited again' }] },
+    ]);
   });
   it('preserves the full cherished scene and unique tags', () => {
     const moment = makeMoment('moment', 'Snow valley', 'First paragraph\n\nSecond paragraph', ['Dream', 'Dream', 'Peace'], 'chat', 123);

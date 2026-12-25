@@ -21,7 +21,7 @@ import { useSettings } from "../lib/pi/storage";
 
 // Runs before first paint so the saved theme shows without a flash. Night mode is the default.
 const THEME_BOOT = `try{var s=JSON.parse(localStorage.getItem('pi.settings.v1')||'{}');if(s.theme==='light'){document.documentElement.classList.remove('dark');}}catch(e){}`;
-const THEME_COLORS = { dark: "#060918", light: "#163329" } as const;
+const THEME_COLORS = { dark: "#07060d", light: "#163329" } as const;
 
 function NotFoundComponent() {
   return (
@@ -100,12 +100,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:description", content: "Abhiraj's private, deeply caring AI companion." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
+      { name: "color-scheme", content: "dark" },
       { name: "theme-color", content: THEME_COLORS.dark },
       { name: "application-name", content: "Pi, Your Personal Ai" },
       { name: "apple-mobile-web-app-title", content: "Pi, Your Personal Ai" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "mobile-web-app-capable", content: "yes" },
-      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },

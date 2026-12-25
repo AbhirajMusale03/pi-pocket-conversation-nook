@@ -54,4 +54,4 @@ export type Memory = {
   sourceType?: string;
 };
 
-export type MemoryPayload = { name: string; text: string };
+export type MemoryPayload = { name: string; text: string; /** Data URL of a saved screenshot/photo memory when it fits this message. */ image?: string };

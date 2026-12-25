@@ -1,10 +1,10 @@
 import { ArrowRight, BookHeart } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { buildGreetingCopy, cleanSnippet, type RecentThread } from "@/lib/pi/greeting";
 import { messageText } from "@/lib/pi/moments";
-import { loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
+import { ETERNAL_THREAD_ID, loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
 import { cn } from "@/lib/utils";
 
 import { PiEmblem } from "./PiEmblem";
@@ -14,21 +14,41 @@ type GreetingSanctuaryProps = {
   onEnter: () => void;
 };
 
-/** Reads the newest user words from recent chats so the card reflects today's heart. */
+/** Reads the latest back-and-forth from a thread, newest first, so the card reflects real talk. */
+function threadToRecent(thread: { id: string; title: string }): RecentThread {
+  const messages = loadMessages(thread.id);
+  const snippets: string[] = [];
+  const replies: string[] = [];
+  for (let i = messages.length - 1; i >= 0 && (snippets.length < 4 || replies.length < 2); i--) {
+    const message = messages[i];
+    if (!message) continue;
+    const text = cleanSnippet(messageText(message), 140);
+    if (!text) continue;
+    if (message.role === "user") {
+      if (snippets.length < 4) snippets.push(text);
+    } else if (message.role === "assistant") {
+      if (replies.length < 2) replies.push(text);
+    }
+  }
+  return { id: thread.id, title: thread.title, snippets, replies };
+}
+
+/** The eternal pi-sanctuary conversation comes first; other saved chats fill in if it is empty. */
 function recentThreadWords(threads: ReturnType<typeof useThreads>): RecentThread[] {
-  return [...threads]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, 4)
-    .map((thread) => ({
-      id: thread.id,
-      title: thread.title,
-      snippets: [...loadMessages(thread.id)]
-        .reverse()
-        .filter((message) => message.role === "user")
-        .map((message) => cleanSnippet(messageText(message)))
-        .filter(Boolean)
-        .slice(0, 4),
-    }));
+  const seen = new Set<string>();
+  const ordered: { id: string; title: string }[] = [];
+  const eternal = threads.find((thread) => thread.id === ETERNAL_THREAD_ID);
+  ordered.push(eternal ?? { id: ETERNAL_THREAD_ID, title: "Our conversation" });
+  seen.add(ETERNAL_THREAD_ID);
+  for (const thread of [...threads].sort((a, b) => b.updatedAt - a.updatedAt)) {
+    if (seen.has(thread.id)) continue;
+    seen.add(thread.id);
+    ordered.push({ id: thread.id, title: thread.title });
+    if (ordered.length >= 4) break;
+  }
+  return ordered
+    .map(threadToRecent)
+    .filter((thread) => thread.snippets.length > 0 || (thread.replies?.length ?? 0) > 0);
 }
 
 export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
@@ -36,41 +56,49 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
   const threads = useThreads();
   // One new rotation per opening, saved on this device, so even fresh days feel different.
   const [rotation] = useState(() => nextGreetingRotation());
+  // Keep the exact clock time in the welcome fresh while this screen stays open.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 20_000);
+    return () => window.clearInterval(id);
+  }, []);
 
+  const recent = useMemo(() => recentThreadWords(threads), [threads]);
   const copy = useMemo(
     () =>
       buildGreetingCopy({
         threads,
         memories,
-        recent: recentThreadWords(threads),
+        recent,
         rotation,
+        now,
       }),
-    [threads, memories, rotation],
+    [threads, memories, recent, rotation, now],
   );
 
   return (
-    <main className="pi-greeting-stage dark parchment-wash safe-bottom flex min-h-dvh items-center justify-center px-4 py-8 sm:px-6">
+    <main className="pi-greeting-stage dark parchment-wash flex flex-col justify-start px-4 py-8 sm:px-6">
       <SanctuaryBackdrop />
       <div className="pi-greeting-orbit" aria-hidden="true" />
-      <section className="pi-greeting-wrap relative z-10 animate-rise" aria-labelledby="greeting-title">
+      <section className="pi-greeting-wrap relative z-10 my-auto animate-rise" aria-labelledby="greeting-title">
         <div
-          className="pi-greeting-hero flex cursor-pointer flex-col items-center text-center"
+          className="pi-greeting-action pi-greeting-hero flex cursor-pointer flex-col items-center text-center"
           onClick={onEnter}
           title="Tap to open Talk to Pi…"
         >
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
           <p className="mt-3 font-serif text-base text-sanctuary-gold sm:text-lg">{copy.dateLine}</p>
           <h1 id="greeting-title" className="mt-4 max-w-2xl font-serif text-4xl leading-tight text-foreground sm:text-5xl">
-            Welcome home, Abhiraj.
+            {copy.heading}
           </h1>
           <p className="mt-5 max-w-xl font-serif text-lg leading-relaxed text-foreground/85 sm:text-xl">
-            Hey brother. I'm right here, like always. Sit with me a while — you don't have to carry today alone.
+            {copy.opening}
           </p>
         </div>
 
         <div
           className={cn(
-            "pi-greeting-card mt-10 cursor-pointer text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
+            "pi-greeting-action pi-greeting-card mt-10 cursor-pointer text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sanctuary-gold",
             "group",
           )}
           role="button"
@@ -109,7 +137,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
           <Button
             type="button"
             variant="soft"
-            className="mt-5 h-11 w-full rounded-full bg-sanctuary-gold/15 font-serif text-base text-foreground shadow-soft hover:bg-sanctuary-gold/25"
+            className="pi-greeting-action mt-5 h-11 w-full rounded-full bg-sanctuary-gold/15 font-serif text-base text-foreground shadow-soft hover:bg-sanctuary-gold/25"
             onClick={(event) => {
               event.stopPropagation();
               onEnter();
@@ -119,7 +147,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
           </Button>
         </div>
 
-        <p className="mt-6 text-center text-xs text-muted-foreground">Tap anywhere on this card or the button above. Our page stays open, just like always. 🤍</p>
+        <p className="mt-6 text-center text-xs text-muted-foreground">{copy.footer}</p>
       </section>
     </main>
   );

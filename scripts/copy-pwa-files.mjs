@@ -6,7 +6,7 @@ const dist = join(root, "dist");
 const isPwaFile = (name) => name === "sw.js" || /^workbox-.*\.js$/.test(name);
 
 // Keep this version in sync with cacheId and cacheName values in vite.config.ts.
-const PWA_CACHE_VERSION = "v3";
+const PWA_CACHE_VERSION = "v4";
 const CACHE_NAMES = ["pi-pages", "pi-assets", "pi-fonts"].map((name) => `${name}-${PWA_CACHE_VERSION}`);
 
 if (!existsSync(dist)) {
