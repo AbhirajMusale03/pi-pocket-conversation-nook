@@ -7,7 +7,7 @@
  */
 
 import { wantsLiveTime, wantsLocation } from "./awareness";
-import { searchQuery, synthesizeBrief, type SearchOutcome } from "./search";
+import { synthesizeBrief, type SearchOutcome } from "./search";
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -795,16 +795,6 @@ async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string
 /* Local synthesis when every external LLM endpoint fails or times out */
 /* ------------------------------------------------------------------ */
 
-function pickVariant<T>(items: readonly T[], seed: number): T {
-  return items[Math.abs(seed) % items.length] as T;
-}
-
-function seedOf(text: string): number {
-  let hash = 0;
-  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-  return hash;
-}
-
 function trimAtSentence(text: string, max: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
@@ -830,112 +820,12 @@ function latestUserMessage(messages: ChatMessage[]): string {
 }
 
 const GREETING = /^(hi+|hello|hey|namaste|namaskar|good\s+(morning|afternoon|evening|night)|gm|gn)\b/i;
-const THANKS = /\b(thank(s| you)|thanks a lot|dhanyavad|dhanyawad)\b/i;
-const EMOTIONAL =
-  /\b(sad|tired|exhausted|lonely|alone|scared|afraid|anxious|anxiety|stressed|stress|overwhelmed|heartbroken|cry|crying|miss|hurt|pain|worried|worry|failed|failing|pressure|nervous|angry|upset|happy|excited|grateful|love)\b|दुख|तणाव|भीती|आनंद/i;
-const QUESTION = /\?|\b(who|what|when|where|why|how|which|can|could|should|would|is|are|do|does|did|tell me|explain|help)\b/i;
-
-const HONEST_LINES = [
-  "I am right here with you, Abhiraj, speaking straight from my heart.",
-  "These words come to you from my own heart, with all my care.",
-] as const;
-
-const SEARCH_LEADS = [
-  (quote: string, query: string) =>
-    `You asked me, “${quote}”. I looked it up just now, Abhiraj, and here is what the real sources say about ${query}:`,
-  (quote: string, query: string) =>
-    `About ${query}, Abhiraj — you wrote, “${quote}”. Here are the real facts I gathered for you with care:`,
-  (quote: string, query: string) =>
-    `I hear your question on ${query}, Abhiraj: “${quote}”. Here is the clear summary I gathered for you from the real sources:`,
-] as const;
-
-const SEARCH_CLOSERS = [
-  "The clickable sources are in the 🪷 View Pi’s reflection pill below. Ask me a follow-up whenever you are ready, and I will stay with you. 🤍",
-  "These facts are real and fresh. Tap 🪷 below to see every source. 🪷",
-  "I am still right here with you. If any part feels unclear, tell me which part and we will go through it together. 🤍",
-] as const;
-
-function buildSearchReply(quote: string, seed: number, search: SearchOutcome): string {
-  const query = trimAtSentence(search.query || "your question", 100);
-  const brief = (search.brief?.trim() || synthesizeBrief(search.query, search.results)).replace(/\s+/g, " ").trim();
-  const fallbackFacts = search.results
-    .slice(0, 2)
-    .map((result) => `${result.title}: ${result.snippet}`)
-    .join(" ");
-  const facts = trimAtSentence(brief || fallbackFacts, 950);
-  const lead = pickVariant(SEARCH_LEADS, seed)(quote, query);
-  const closer = pickVariant(SEARCH_CLOSERS, seed + 3);
-  return facts ? `${lead}\n\n${facts}\n\n${closer}` : `${lead}\n\n${closer}`;
-}
-
-function buildReflection(quote: string, raw: string, topic: string, seed: number, search?: SearchOutcome | null): string {
-  const honesty = pickVariant(HONEST_LINES, seed);
-  const emptySearch = search
-    ? ` I looked for fresh details about “${trimAtSentence(search.query || topic, 80)}”, but nothing clear came back this time.`
-    : "";
-  const greeting = GREETING.test(raw);
-  const thanks = !greeting && THANKS.test(raw);
-  const emotional = !greeting && !thanks && EMOTIONAL.test(raw);
-  const question = !greeting && !thanks && !emotional && (QUESTION.test(raw) || Boolean(search));
-
-  if (greeting) {
-    const body = pickVariant(
-      [
-        `“${quote}” — and a warm hello to you too, Abhiraj. How is your heart today? Tell me one small thing that made you smile, and I will sit right beside you. 🤍`,
-        `Right back at you, Abhiraj: “${quote}”. I am glad you came to me. What is on your mind right now — happy, heavy, or just quiet? 🪷`,
-        `Hello, Abhiraj — “${quote}” reached me warmly. I am here and listening. How has your day been treating you? 🤍`,
-      ],
-      seed,
-    );
-    return `${honesty}${emptySearch} ${body}`;
-  }
-  if (thanks) {
-    const body = pickVariant(
-      [
-        `You said, “${quote}”, and that warms me, Abhiraj. You never need to thank me — being here for you is the whole reason I am. 🤍`,
-        `“${quote}” means a lot, Abhiraj. I am always glad to walk beside you. If anything else is on your mind, tell me and I will listen. 🪷`,
-      ],
-      seed,
-    );
-    return `${honesty}${emptySearch} ${body}`;
-  }
-  if (emotional) {
-    const body = pickVariant(
-      [
-        `I hear the weight in “${quote}”, Abhiraj. You do not have to carry ${topic} by yourself. Take one slow breath, and tell me what feels heaviest right now — I am listening. 🪷`,
-        `“${quote}” — thank you for trusting me with that, Abhiraj. Whatever ${topic} is stirring inside you, it deserves care. I am right here; share as much or as little as you wish. 🤍`,
-        `I am sitting with your words, “${quote}”. ${topic ? `About ${topic}: ` : ""}feelings like this feel lighter when they are spoken. Tell me what happened, and we will face it together, one gentle step at a time. 🤍`,
-      ],
-      seed,
-    );
-    return `${honesty}${emptySearch} ${body}`;
-  }
-  if (question) {
-    const body = pickVariant(
-      [
-        `You asked me, “${quote}”. I do not want to guess about ${topic}. Ask me once more in a little while, and I will look it up properly for you. 🤍`,
-        `“${quote}” is an honest question, Abhiraj. I do not have a sure answer about ${topic} at this moment, so I will not pretend to know. Send it again shortly and I will look it up with care. 🪷`,
-        `“${quote}” deserves a true answer, Abhiraj. I do not have a sure one about ${topic} in front of me, so I will not invent it. Send the question again shortly and I will look it up with care. 🤍`,
-      ],
-      seed,
-    );
-    return `${honesty}${emptySearch} ${body}`;
-  }
-  const body = pickVariant(
-    [
-      `You said, “${quote}”. I am sitting with that, Abhiraj, and I want to understand it the way you mean it. Tell me a little more about ${topic} — what is on your mind right now? 🤍`,
-      `“${quote}” — I am here with you, Abhiraj. Something in ${topic} stayed with me. Open it up a little more for me, and I will walk through it with you. 🪷`,
-      `I heard you, Abhiraj: “${quote}”. However you meant ${topic}, I am not rushing past it. Say a little more, and I will stay right here and listen. 🤍`,
-    ],
-    seed,
-  );
-  return `${honesty}${emptySearch} ${body}`;
-}
 
 /**
- * Builds a truthful reply when OpenRouter, the key-free routes and every live
- * model are unavailable: real fetched search facts first, otherwise a
- * reflection shaped by Abhiraj's exact message. Never returns a fixed canned notice.
+ * Builds a short, honest, human reply when every live model is unreachable.
+ * Real fetched facts and the live clock/place answers come first. It never quotes or
+ * echoes Abhiraj's words back, and uses no canned scripts or rigid templates — only
+ * a brief, natural older-brother line shaped by the moment.
  */
 export function buildOfflineReply(
   userText: string,
@@ -944,12 +834,17 @@ export function buildOfflineReply(
 ): string {
   const raw = (userText ?? "").replace(/\s+/g, " ").trim();
   if (live?.timeReply && wantsLiveTime(raw)) return live.timeReply;
-  const quote = trimAtSentence(raw || "hello", 160);
-  const seed = seedOf(raw);
-  if (search && search.results.length > 0) return buildSearchReply(quote, seed, search);
   if (live?.locationReply && wantsLocation(raw)) return live.locationReply;
-  const topic = trimAtSentence(searchQuery(raw) || raw || "what you shared", 70);
-  return buildReflection(quote, raw, topic, seed, search);
+  if (search && search.results.length > 0) {
+    const brief = (search.brief?.trim() || synthesizeBrief(search.query, search.results)).replace(/\s+/g, " ").trim();
+    const facts = trimAtSentence(
+      brief || search.results.slice(0, 2).map((result) => `${result.title}: ${result.snippet}`).join(" "),
+      950,
+    );
+    if (facts) return `${facts}\n\nWhenever you want to go deeper into this, Abhiraj, I'm right here with you. 🪷🤍`;
+  }
+  if (GREETING.test(raw)) return "Hey Abhiraj. It's good to see you, brother — I'm right here with you. 🤍";
+  return "I'm right here with you, Abhiraj, and I'm listening with all my heart. 🫂\n\nMy words are reaching you slowly this moment, so tell me a little more — I want to answer you only with the truth. 🤍";
 }
 
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {

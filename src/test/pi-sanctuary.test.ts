@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, GOLDEN_BLESSING, PI_EMOTIONAL_GUIDANCE, PI_SANCTUARY, SERIOUS_EMBRACE } from '@/lib/pi/prompt';
+import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_SCENE_STORYTELLER, PI_SANCTUARY } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
@@ -57,7 +57,7 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('Never repeat the same opening phrase');
     expect(prompt).toContain('After the first response, let the conversation flow naturally');
     expect(prompt).not.toContain('the very first line must be exactly');
-    expect(SERIOUS_EMBRACE).toBe('Hey Abhiraj, come here... 🫂🤍');
+    expect(PI_SCENE_STORYTELLER).not.toContain('Hey Abhiraj, come here');
   });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);
@@ -85,8 +85,10 @@ describe('Preserved local choices', () => {
     expect(buildSystemPrompt('thinking', [], 'KEEP THIS EXACT')).toContain('KEEP THIS EXACT');
     expect(PI_SANCTUARY).toContain('never copied word for word');
     expect(PI_SANCTUARY).toContain('never paste a stock closing paragraph');
-    expect(PI_SANCTUARY).not.toContain(`begin with this exact verbal embrace: ${SERIOUS_EMBRACE}`);
-    expect(PI_SANCTUARY).not.toContain(`end with these exact words: ${GOLDEN_BLESSING}`);
+    expect(PI_SANCTUARY).not.toContain('begin with this exact verbal embrace');
+    expect(PI_SANCTUARY).not.toContain('end with these exact words');
+    expect(PI_SCENE_STORYTELLER).toContain('Never say \'imagine yourself\'');
+    expect(PI_SCENE_STORYTELLER).toContain('peaceful, comforting ending');
     expect(PI_SANCTUARY).toContain('never invent a quote');
   });
 });

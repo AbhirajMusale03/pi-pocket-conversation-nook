@@ -92,7 +92,8 @@ describe("Pi model fallback", () => {
     const result = await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
     expect(calls).toEqual(modelOrder(false));
     expect(result).toEqual({ model: "local-warm-fallback" });
-    expect(text).toContain("“hi”");
+    expect(text.length).toBeGreaterThan(10);
+    expect(text).not.toContain("“hi”");
     expect(text).not.toContain("All free models are busy");
     expect(text).not.toContain("quiet pause");
   });
@@ -113,23 +114,26 @@ describe("Pi model fallback", () => {
     };
     const reply = buildOfflineReply("Please research about buer the demon", search);
     expect(reply).toContain("Buer is a Great President of Hell");
-    expect(reply).toContain("Please research about buer the demon");
+    expect(reply).not.toContain("Please research about buer the demon");
     let text = "";
     await streamWithBackup({ ...base, apiKey: "", offlineReply: reply, fetchImpl: impl, onDelta: (d) => (text += d) });
     expect(text).toBe(reply);
     expect(text).not.toContain("quiet pause");
   });
 
-  it("builds a dynamic reflection from Abhiraj's exact message, never a canned notice", () => {
+  it("answers like a warm human brother without echoing Abhiraj's words or any canned notice", () => {
     const first = buildOfflineReply("I feel really tired and worried about my exam tomorrow");
     const second = buildOfflineReply("Who won the cricket match today?");
-    expect(first).toContain("I feel really tired and worried about my exam tomorrow");
-    expect(second).toContain("Who won the cricket match today?");
-    expect(first).not.toBe(second);
-    expect(first).not.toContain("quiet pause");
-    expect(second).not.toContain("quiet pause");
-    for (const reply of [first, second]) {
+    const greeting = buildOfflineReply("Hi");
+    expect(first).not.toContain("I feel really tired and worried about my exam tomorrow");
+    expect(second).not.toContain("Who won the cricket match today?");
+    expect(greeting).not.toContain("Hi");
+    expect(greeting.split("\n").filter(Boolean).length).toBeLessThanOrEqual(2);
+    expect(first).not.toBe(greeting);
+    for (const reply of [first, second, greeting]) {
+      expect(reply.length).toBeGreaterThan(10);
       expect(reply.toLowerCase()).not.toMatch(/timed out|timeout|connection|live ai|free models/);
+      expect(reply).not.toContain("quiet pause");
       expect(reply).not.toContain("sitting close beside you in spirit");
       expect(reply).not.toContain("I read your question");
     }
