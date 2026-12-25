@@ -1,5 +1,5 @@
 import { ArrowRight, BookHeart } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { buildGreetingCopy, cleanSnippet, type RecentThread } from "@/lib/pi/greeting";
@@ -56,6 +56,12 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
   const threads = useThreads();
   // One new rotation per opening, saved on this device, so even fresh days feel different.
   const [rotation] = useState(() => nextGreetingRotation());
+  // Keep the exact clock time in the welcome fresh while this screen stays open.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 20_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const recent = useMemo(() => recentThreadWords(threads), [threads]);
   const copy = useMemo(
@@ -65,8 +71,9 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
         memories,
         recent,
         rotation,
+        now,
       }),
-    [threads, memories, recent, rotation],
+    [threads, memories, recent, rotation, now],
   );
 
   return (
