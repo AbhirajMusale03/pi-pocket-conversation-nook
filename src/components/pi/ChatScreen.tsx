@@ -132,18 +132,14 @@ function isRawHtmlReply(text: string): boolean {
   return /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i.test(text ?? "");
 }
 
-/** Warm older-brother fallback shown if a raw HTML page ever reaches the chat by mistake. */
-const PI_HTML_FALLBACK =
-  "My dear Abhiraj, my words got tangled on the way to you just now. Take one slow breath — I am still right here beside you. Please send that again whenever you are ready, and I will answer you with my whole heart. 🤍";
-
-/** Replaces any assistant message that is a raw HTML page with Pi's warm fallback reply. */
+/** Drops any assistant text that is a raw HTML page, with no scripted replacement copy. */
 function sanitizeReplyMessage(message: PiUIMessage): PiUIMessage {
   if (message.role !== "assistant") return message;
   let changed = false;
   const parts = message.parts.map((part) => {
     if (part.type !== "text" || !isRawHtmlReply(part.text)) return part;
     changed = true;
-    return { ...part, text: PI_HTML_FALLBACK };
+    return { ...part, text: "" };
   });
   return changed ? { ...message, parts } : message;
 }
@@ -637,7 +633,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const displayMessages = useMemo(() => {
     const streaming = lastMessageIsStreaming && lastMessage;
     if (!streaming) return messages.map(sanitizeReplyMessage);
-    const safeStreamText = isRawHtmlReply(smoothedStreamText) ? PI_HTML_FALLBACK : smoothedStreamText;
+    const safeStreamText = isRawHtmlReply(smoothedStreamText) ? "" : smoothedStreamText;
     return messages.map((message) => {
       if (message.id !== streaming.id) return sanitizeReplyMessage(message);
       if (safeStreamText === lastMessageRawText && !isRawHtmlReply(lastMessageRawText)) {
@@ -924,9 +920,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           {status === "error" && error && (
             <div className="flex flex-col items-start gap-2 rounded-2xl border border-destructive/30 bg-pi-card px-4 py-3 text-sm text-foreground shadow-soft animate-rise">
               <p>
-                {isRawHtmlReply(error.message ?? "")
-                  ? PI_HTML_FALLBACK
-                  : error.message || "Pi couldn't reply just now."}
+                {error.message && !isRawHtmlReply(error.message) ? error.message : "Pi couldn't reply just now."}
               </p>
               <Button size="sm" variant="soft" className="rounded-full" onClick={handleRegenerate}>
                 <RotateCcw /> Try again

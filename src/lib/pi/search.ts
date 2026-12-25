@@ -61,6 +61,60 @@ export function wantsPersonStudy(text: string): boolean {
   return PERSON_STUDY_TRIGGER.test(text) || PERSON_STUDY_DEVANAGARI.test(text);
 }
 
+/** Generic words that can never be the subject of research, so they never lock a query. */
+const SUBJECT_NOISE = new Set([
+  "about", "information", "details", "topic", "topics", "person", "people", "someone",
+  "thing", "things", "anything", "something", "lore", "story", "stories", "character",
+  "characters", "personality", "biography", "life", "real", "world", "please", "tell",
+  "know", "more", "full", "complete", "kind", "type", "nature", "mind", "heart",
+  "temperament", "background", "plot", "scene", "scenes", "study", "analyse", "analyze",
+]);
+
+/**
+ * The exact subject of Abhiraj's message and nothing else: only the names, places and things
+ * he actually asked about. Chatty filler, question words and generic topic wrappers are gone,
+ * so every research angle stays locked to that one subject.
+ */
+export function subjectKeywords(text: string): string[] {
+  const query = searchQuery(text);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of query.toLowerCase().match(/[a-z][a-z'-]+/g) ?? []) {
+    const token = raw.replace(/^-+|-+$/g, "");
+    if (token.length < 3 || QUERY_STOP.has(token) || SUBJECT_NOISE.has(token) || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+    if (out.length === 3) break;
+  }
+  return out;
+}
+
+/** True when a page truly talks about the locked subject, not just a nearby topic. */
+export function isSubjectLocked(
+  result: Pick<SearchResult, "title" | "url" | "snippet">,
+  subjects: string[],
+): boolean {
+  if (subjects.length === 0) return true;
+  const haystack = `${result.title} ${result.snippet} ${result.url}`.toLowerCase();
+  return subjects.some((subject) => haystack.includes(subject.slice(0, Math.max(4, subject.length - 1))));
+}
+
+/**
+ * The exact multi-angle research plan for one message: the locked subject itself, then, for a
+ * person or character, focused angles on genuine personality, values and life story.
+ */
+export function researchQueries(text: string): string[] {
+  const base = searchQuery(text);
+  if (!base) return [];
+  const queries = [base];
+  if (!wantsPersonStudy(text)) return queries;
+  const subject = subjectKeywords(text).join(" ");
+  if (!subject) return queries;
+  queries.push(`${subject} personality values`);
+  queries.push(`${subject} biography life story`);
+  return queries;
+}
+
 /* ------------------------------------------------------------------ */
 /* Clean English query extraction (Marathi, Hindi, Hinglish, voice)   */
 /* ------------------------------------------------------------------ */
@@ -1021,7 +1075,10 @@ export async function webSearch(
   opts: { fetchImpl?: typeof fetch; firecrawl?: FirecrawlConfig | undefined } = {},
 ): Promise<SearchOutcome> {
   const fetchImpl = opts.fetchImpl ?? fetch;
-  const query = searchQuery(text);
+  const queries = researchQueries(text);
+  const query = queries[0] ?? searchQuery(text);
+  // A person or character study stays strictly locked to that exact subject.
+  const subjects = wantsPersonStudy(text) ? subjectKeywords(text) : [];
   const timeResults = wantsLiveTime(text) ? [liveIstSearchResult()] : [];
 
   // Every zero-key source runs in parallel so live facts arrive before the model is called.
@@ -1038,6 +1095,22 @@ export async function webSearch(
   ]);
   const news = [...newsJina, ...newsRss];
 
+  // Person and topic studies read a second and third angle on the same exact subject, so Pi
+  // understands the genuine personality, values and story before answering.
+  const angles = queries.slice(1, 3);
+  const angleResults = angles.length
+    ? (
+        await Promise.all(
+          angles.map((angle) =>
+            Promise.all([
+              wikipedia(angle, fetchImpl).catch(() => [] as SearchResult[]),
+              duckInstant(angle, fetchImpl).catch(() => [] as SearchResult[]),
+            ]).then((groups) => groups.flat()),
+          ),
+        )
+      ).flat()
+    : [];
+
   // Read the top real webpages with Jina so Pi gets actual article text, not just snippets.
   const web = [...google, ...bing, ...duckWeb].slice(0, 4);
   const enriched = await Promise.all(
@@ -1050,7 +1123,7 @@ export async function webSearch(
   );
 
   const seen = new Set<string>();
-  const results = [...timeResults, ...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...news]
+  const results = [...timeResults, ...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...angleResults, ...news]
     .map((r) => ({
       title: cleanText(r.title).slice(0, 180),
       url: /^https?:\/\//i.test(r.url) ? r.url : "",
@@ -1062,6 +1135,7 @@ export async function webSearch(
     .filter((r) => !isSpamResult(r))
     .filter((r) => !isCommercialNoise(r, query))
     .filter((r) => isRelevantResult(r, query))
+    .filter((r) => isSubjectLocked(r, subjects))
     .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
     .slice(0, MAX_RESULTS);
   return { query, results, brief: synthesizeBrief(query, results) };

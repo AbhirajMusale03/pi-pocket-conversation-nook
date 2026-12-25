@@ -311,7 +311,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         continue;
       }
       if (chunk.error) {
-        if (gotText) throw new OpenRouterError('Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.', chunk.error.code ?? 502, true);
+        if (gotText) throw new OpenRouterError('Reply interrupted.', chunk.error.code ?? 502, true);
         await reader.cancel().catch(() => {});
         return {
           ok: false,
@@ -333,7 +333,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
   return { ok: true, model };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
-    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError('Pi’s connection was interrupted. Your partial reply is kept.', 502, true);
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError('Connection interrupted.', 502, true);
     return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? 'first-token deadline' : 'network' };
   } finally {
     clearTimeout(timer);
@@ -462,7 +462,7 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
           continue;
         }
         if (chunk.error) {
-          if (gotText) throw new OpenRouterError("Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.", chunk.error.code ?? 502, true);
+          if (gotText) throw new OpenRouterError("Reply interrupted.", chunk.error.code ?? 502, true);
           await reader.cancel().catch(() => {});
           return { ok: false, status: chunk.error.code ?? 502, reason: chunk.error.message ?? "stream error" };
         }
@@ -483,7 +483,7 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
     return { ok: true, model };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
-    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Connection interrupted.", 502, true);
     return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? "first-token deadline" : "network" };
   } finally {
     clearTimeout(timer);
@@ -579,7 +579,7 @@ async function tryGithub(url: string, model: string, token: string, opts: Stream
         if (chunk.error) {
           if (gotText)
             throw new OpenRouterError(
-              "Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.",
+              "Reply interrupted.",
               chunk.error.code ?? 502,
               true,
             );
@@ -602,7 +602,7 @@ async function tryGithub(url: string, model: string, token: string, opts: Stream
     if (gotText)
       throw error instanceof OpenRouterError
         ? error
-        : new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
+        : new OpenRouterError("Connection interrupted.", 502, true);
     return {
       ok: false,
       status: controller.signal.aborted ? 504 : 0,
@@ -735,7 +735,7 @@ async function keyFreeAttempt(route: KeyFreeRoute, opts: StreamOptions): Promise
     return { model: route.model };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
-    if (gotText) throw new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
+    if (gotText) throw new OpenRouterError("Connection interrupted.", 502, true);
     throw error instanceof OpenRouterError
       ? error
       : new OpenRouterError("Key-free chat was unavailable.", controller.signal.aborted ? 504 : 503);
@@ -840,7 +840,7 @@ export async function streamPollinations(opts: StreamOptions): Promise<{ model: 
       return { model };
     } catch (error) {
       if (opts.signal?.aborted) throw error;
-      if (gotText) throw new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
+      if (gotText) throw new OpenRouterError("Connection interrupted.", 502, true);
       last = error instanceof OpenRouterError
         ? error
         : new OpenRouterError("Pollinations was unavailable.", controller.signal.aborted ? 504 : 503);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, GOLDEN_BLESSING, PI_EMOTIONAL_GUIDANCE, PI_SANCTUARY, SERIOUS_EMBRACE } from '@/lib/pi/prompt';
+import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
@@ -57,7 +57,14 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('Never repeat the same opening phrase');
     expect(prompt).toContain('After the first response, let the conversation flow naturally');
     expect(prompt).not.toContain('the very first line must be exactly');
-    expect(SERIOUS_EMBRACE).toBe('Hey Abhiraj, come here... 🫂🤍');
+    expect(prompt).not.toContain('Hey Abhiraj, come here...');
+  });
+  it('speaks as a living human older brother with no rigid templates', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('खऱ्याखुऱ्या मोठ्या भावासारखा उबदार व नैसर्गिक मानवी संवाद');
+    expect(PI_HUMAN_VOICE).toContain('one or two warm lines');
+    expect(prompt).not.toContain('My dear Abhiraj, my words got tangled');
+    expect(prompt).not.toContain('Golden Speartons');
   });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);
@@ -85,8 +92,9 @@ describe('Preserved local choices', () => {
     expect(buildSystemPrompt('thinking', [], 'KEEP THIS EXACT')).toContain('KEEP THIS EXACT');
     expect(PI_SANCTUARY).toContain('never copied word for word');
     expect(PI_SANCTUARY).toContain('never paste a stock closing paragraph');
-    expect(PI_SANCTUARY).not.toContain(`begin with this exact verbal embrace: ${SERIOUS_EMBRACE}`);
-    expect(PI_SANCTUARY).not.toContain(`end with these exact words: ${GOLDEN_BLESSING}`);
+    expect(PI_SANCTUARY).not.toContain('begin with this exact verbal embrace');
+    expect(PI_SANCTUARY).not.toContain('end with these exact words');
+    expect(PI_HUMAN_VOICE).toContain('no scripts, no canned openers');
     expect(PI_SANCTUARY).toContain('never invent a quote');
   });
 });

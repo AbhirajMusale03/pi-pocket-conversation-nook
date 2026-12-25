@@ -108,19 +108,16 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const warmRetry = (status = 400) =>
-          new Response("My words got tangled on the way to you just now. Please take one slow breath and send that again — I am right here beside you. 🤍", {
-            status,
-            headers: { "Content-Type": "text/plain; charset=utf-8" },
-          });
+        // No scripted reply lives here: an unusable request just fails cleanly.
+        const invalidRequest = (status = 400) => new Response(null, { status });
         let parsed: z.infer<typeof bodySchema>;
         try {
           const body = await request.json();
           const result = bodySchema.safeParse(body && typeof body === "object" ? body : {});
-          if (!result.success) return warmRetry();
+          if (!result.success) return invalidRequest();
           parsed = result.data;
         } catch {
-          return warmRetry();
+          return invalidRequest();
         }
 
         // GEMINI_API_KEY (gemini-2.5-flash, then gemini-2.0-flash) is tried first, then
@@ -140,7 +137,7 @@ export const Route = createFileRoute("/api/chat")({
         // latest message (e.g. right after an edit), keeping only usable content.
         const messages = normalizeWireMessages(parsed.messages);
         while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
-        if (messages.length === 0) return warmRetry();
+        if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);
         // Live web search runs ONLY when Abhiraj explicitly asks to research, search, look up,
         // google or find something online, or asks for live time, date or location. Stories and
@@ -251,7 +248,7 @@ export const Route = createFileRoute("/api/chat")({
           onError: (error) => {
             if (error instanceof OpenRouterError && error.partial) return error.message;
             console.error("[pi] chat error", error);
-            return "The live AI connection did not answer. Please try again in a moment.";
+            return "Connection failed.";
           },
         });
 
