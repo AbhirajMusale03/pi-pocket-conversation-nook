@@ -66,6 +66,23 @@ describe('Preserved local choices', () => {
     expect(prompt).not.toContain('My dear Abhiraj, my words got tangled');
     expect(prompt).not.toContain('Golden Speartons');
   });
+  it('keeps the living older-brother voice free of harsh reality lectures and rich in mood emojis', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain("never hand Abhiraj dry 'harsh reality' disclaimers");
+    expect(prompt).toContain('never voice robotic doubts');
+    expect(prompt).toContain('never cold-hearted, harsh, skeptical, dry or lecturing');
+    expect(prompt).toContain('abundant, expressive, decorative emojis');
+    expect(prompt).toContain('समाधान');
+    expect(prompt).toContain('शांत संयम');
+  });
+  it('keeps the storyteller structure as flexible inspiration with a soul-soothing close', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('flexible inspiration');
+    expect(prompt).toContain('NEVER as a rigid template, a fixed script or a formula');
+    expect(prompt).toContain('[Character Name] (fresh mood emojis)');
+    expect(prompt).toContain("(their spoken words here)");
+    expect(prompt).toContain('soul-soothing ending that brings quiet peace');
+  });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);
     const deep = buildSystemPrompt('thinking', []);

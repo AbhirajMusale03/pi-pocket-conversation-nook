@@ -27,6 +27,7 @@ import { OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
+  buildSearchQuery,
   liveSearchContext,
   rememberedResearch,
   searchNote,
@@ -139,6 +140,15 @@ export const Route = createFileRoute("/api/chat")({
         while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
         if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);
+        // Recent conversation text lets research strip filler and resolve pronouns (her, he,
+        // them, it…) to the exact person or topic Abhiraj is really discussing.
+        const recentTexts: string[] = [];
+        for (const message of messages.slice(0, -1).slice(-10)) {
+          for (const part of message.parts) {
+            if (part.type === "text" && typeof part["text"] === "string") recentTexts.push(part["text"]);
+          }
+        }
+        const researchQuery = buildSearchQuery(userText, recentTexts);
         // Live web search runs ONLY when Abhiraj explicitly asks to research, search, look up,
         // google or find something online, or asks for live time, date or location. Stories and
         // ordinary chats never get random web snippets mixed in.
@@ -148,12 +158,14 @@ export const Route = createFileRoute("/api/chat")({
         // personality automatically; other chats still search only when asked explicitly.
         const personQuery = wantsPersonStudy(userText);
         const doSearch =
-          userText.trim().length > 0 && (timeQuery || locationQuery || wantsSearch(userText) || personQuery);
+          userText.trim().length > 0 &&
+          (timeQuery || locationQuery || ((wantsSearch(userText) || personQuery) && researchQuery.length > 0));
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),
           doSearch
             ? webSearch(userText, {
+                recent: recentTexts,
                 firecrawl: firecrawlKey
                   ? { apiKey: firecrawlKey, lovableKey: process.env["LOVABLE_API_KEY"] }
                   : undefined,

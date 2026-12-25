@@ -6,7 +6,7 @@ import { adaptForModel, BACKUP_MODELS, canHandle, FIRST_TOKEN_MS, FREE_MODELS, G
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
-import { bingSearchUrl, cleanReplyText, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
+import { bingSearchUrl, buildSearchQuery, cleanReplyText, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolvePronouns, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -569,6 +569,36 @@ describe("Pi web search", () => {
     expect(searchQuery("Who is Dyrroth in Mobile Legends lore?")).toBe("Dyrroth in Mobile Legends lore");
     expect(searchQuery("Please research of this again about buer the demon")).toBe("Buer demon Ars Goetia");
     expect(searchQuery("Hey Pi, please tell me the full history of the ancient city of Rome in Italy").split(" ").length).toBeLessThanOrEqual(5);
+  });
+
+  it("never searches filler phrases and strips spoken noise from the query", () => {
+    expect(buildSearchQuery("You don't need to")).toBe("");
+    expect(buildSearchQuery("You don't need to search")).toBe("");
+    expect(buildSearchQuery("You don't need to search about Lisa")).toBe("Lisa");
+    expect(buildSearchQuery("I was just wondering, honestly, can you search about Ladakh in winter please?")).toBe("Ladakh in winter");
+  });
+
+  it("resolves pronouns from recent conversation messages so research locks the exact subject", () => {
+    expect(resolvePronouns("search about her", ["I was listening to Lisa's songs all evening"])).toContain("Lisa");
+    expect(buildSearchQuery("You don't need to search about her", ["I was listening to Lisa's songs all evening"])).toBe("Lisa");
+    expect(buildSearchQuery("Who is she?", ["Lisa is a wonderful singer and a calm soul"])).toBe("Lisa");
+    expect(buildSearchQuery("search about him", ["I love Virat Kohli"])).toBe("Virat Kohli");
+    expect(buildSearchQuery("tell me about them", ["Dyrroth in Mobile Legends"])).toBe("Dyrroth Mobile Legends");
+    // A bare unresolved pronoun is never searched.
+    expect(buildSearchQuery("search about her")).toBe("");
+  });
+
+  it("uses the resolved subject when researching a pronoun follow-up", async () => {
+    const seen: string[] = [];
+    const fetchImpl = (async (url: unknown) => {
+      seen.push(String(url));
+      return Response.json({});
+    }) as typeof fetch;
+    const out = await webSearch("who is she?", { fetchImpl, recent: ["Lisa is a singer"] });
+    expect(out.query).toBe("Lisa");
+    expect(seen.some((u) => u.includes("Lisa") || decodeURIComponent(u).includes("Lisa"))).toBe(true);
+    const filler = await webSearch("You don't need to", { fetchImpl, recent: ["Lisa is a singer"] });
+    expect(filler).toEqual({ query: "", results: [], brief: "" });
   });
 
   it("turns Marathi and Hinglish voice typing into a clean English query", () => {
