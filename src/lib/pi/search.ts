@@ -47,6 +47,20 @@ export function wantsSearch(text: string): boolean {
   return TRIGGER.test(text);
 }
 
+/**
+ * True when Abhiraj asks about a real-life person or a fictional character (who someone is,
+ * their personality, nature, character, biography or how they think and feel). Pi then
+ * researches and studies that genuine personality automatically, with no search command needed.
+ */
+const PERSON_STUDY_TRIGGER =
+  /\b(?:who\s+(?:is|was|are|were)|who\s+might\s+be|personality|temperament|character\s+(?:traits?|analysis|study|personality|arc)|biography|real[\s-]life|fictional\s+character|what\s+(?:kind|type)\s+of\s+person|study\s+(?:the\s+)?(?:personality|character|nature|heart|mind)|analyse\s+(?:the\s+)?(?:personality|character)|analyze\s+(?:the\s+)?(?:personality|character)|kaun\s+(?:hai|tha|the|hain)|kon\s+(?:hai|aahe|ahe))\b|\b(?:tell\s+me|know|tell\s+us)\s+(?:more\s+)?about\s+(?!this\b|that\b|it\b|my\b|your\b|the\s+(?:weather|news|exam|history|city|country)|photosynthesis|maths?|science|rome\b)[\p{L}]/iu;
+
+const PERSON_STUDY_DEVANAGARI = /व्यक्तिमत्त्व|स्वभाव|चरित्र|कोण\s*आहे/;
+
+export function wantsPersonStudy(text: string): boolean {
+  return PERSON_STUDY_TRIGGER.test(text) || PERSON_STUDY_DEVANAGARI.test(text);
+}
+
 /* ------------------------------------------------------------------ */
 /* Clean English query extraction (Marathi, Hindi, Hinglish, voice)   */
 /* ------------------------------------------------------------------ */

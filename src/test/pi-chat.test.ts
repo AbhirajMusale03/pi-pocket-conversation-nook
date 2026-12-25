@@ -6,7 +6,7 @@ import { adaptForModel, BACKUP_MODELS, buildOfflineReply, canHandle, FIRST_TOKEN
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
-import { bingSearchUrl, cleanReplyText, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsSearch, webSearch } from "@/lib/pi/search";
+import { bingSearchUrl, cleanReplyText, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -534,6 +534,15 @@ describe("Pi web search", () => {
     expect(wantsSearch("explain photosynthesis for class 10")).toBe(false);
     expect(wantsSearch("when is the NEET exam in 2026?")).toBe(false);
     expect(wantsSearch("tell me a scene where Dyrroth fights his mother")).toBe(false);
+  });
+
+  it("studies any real-life person or fictional character automatically", () => {
+    expect(wantsPersonStudy("Who is Virat Kohli?")).toBe(true);
+    expect(wantsPersonStudy("Tell me about Dyrroth's personality")).toBe(true);
+    expect(wantsPersonStudy("What kind of person is Ratan Tata?")).toBe(true);
+    expect(wantsPersonStudy("तुझ्या आवडत्या व्यक्तीचे व्यक्तिमत्त्व कसे असेल?")).toBe(true);
+    expect(wantsPersonStudy("how is your day today? I feel a bit low")).toBe(false);
+    expect(wantsPersonStudy("tell me a scene where Dyrroth fights his mother")).toBe(false);
   });
 
   it("doesn't search for ordinary heart-to-heart messages", () => {

@@ -458,7 +458,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     [],
   );
 
-  const { messages, sendMessage, status, stop, error, regenerate, setMessages } = useChat<PiUIMessage>({
+  const { messages, sendMessage, status, stop, error, regenerate, setMessages, clearError } = useChat<PiUIMessage>({
     id: threadId,
     messages: initialMessages,
     transport,
@@ -543,8 +543,20 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
     releaseAutoScroll();
-    void regenerate();
-  }, [regenerate, releaseAutoScroll]);
+    void (async () => {
+      // Stop any stale stream first and clear old error flags so the fresh reply starts clean.
+      if (status === "submitted" || status === "streaming") {
+        await stop().catch(() => {});
+      }
+      clearError();
+      try {
+        await regenerate();
+      } catch {
+        clearError();
+        toast.error("Take one slow breath — tap Try again and I am right here with you. 🤍");
+      }
+    })();
+  }, [status, stop, clearError, regenerate, releaseAutoScroll]);
 
   const send = useCallback(
     async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
@@ -788,21 +800,25 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
-  const resetStuckReply = useCallback(() => {
+  const resetStuckReply = useCallback(async () => {
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
     setHoldReply(false);
     setPreparing(false);
-    if (status === "submitted" || status === "streaming") stop();
-  }, [status, stop]);
+    // Abort any prior stream and wait until it truly settles, then reset every error flag.
+    if (status === "submitted" || status === "streaming") {
+      await stop().catch(() => {});
+    }
+    clearError();
+  }, [status, stop, clearError]);
 
   // Tapping the edit pencil always works: stop any stuck reply, lock the bottom auto-scroll
   // and open the inline box in place (never jump to the bottom of the chat).
   const beginEdit = useCallback(
     (message: PiUIMessage) => {
-      resetStuckReply();
+      void resetStuckReply();
       releaseAutoScroll();
       autoScrollLockedRef.current = true;
       setEditing(message);
@@ -820,8 +836,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         currentEditing?.id === messageId
           ? currentEditing
           : currentMessages.find((message) => message.id === messageId);
-      if (!target) throw new Error("That message is no longer here.");
-      resetStuckReply();
+      if (!target) throw new Error("This message slipped away — take a breath, and try once more. 🤍");
+      // Abort any prior stream fully and reset all error/retry flags before rebuilding history.
+      await resetStuckReply();
       const next = editedConversation(currentMessages, messageId, value);
       if (target.role === "assistant") {
         await addMemories([makeMoment(nanoid(10), "Refined scene", value, ["Refined"], threadId, Date.now())]);
@@ -832,15 +849,22 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       setEditing(null);
       releaseAutoScroll();
       if (target.role === "user") {
+        clearError();
         holdReplyForSacredPause();
         requestPiScrollToBottom();
-        void regenerate({ messageId });
+        try {
+          // History is rebuilt strictly up to the edited message; stream a fresh reply now.
+          await regenerate({ messageId });
+        } catch {
+          clearError();
+          toast.error("Your words are saved. Take one breath and tap Try again — I am right here. 🤍");
+        }
       } else {
         toast.success("Reply and cherished scene saved on this device. Signed-in backup follows in the background.");
         requestPiScrollToBottom();
       }
     },
-    [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause, releaseAutoScroll],
+    [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause, releaseAutoScroll, clearError],
   );
 
   return (

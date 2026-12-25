@@ -157,6 +157,22 @@ describe('Completed tool rules', () => {
     expect(editedConversation(messages, 'reply', 'Edited reply')).toHaveLength(3);
     expect(editedConversation(messages, 'user', 'Edited message')).toEqual([{ id: 'user', role: 'user', parts: [{ type: 'text', text: 'Edited message' }] }]);
   });
+  it('rebuilds edited history with valid alternating roles and drops empty entries', () => {
+    const messages: PiUIMessage[] = [
+      { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'Stray opener' }] },
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'First' }] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Second' }] },
+      { id: 'empty', role: 'assistant', parts: [{ type: 'text', text: '   ' }] },
+      { id: 'r1', role: 'assistant', parts: [{ type: 'text', text: 'Reply one' }] },
+      { id: 'r2', role: 'assistant', parts: [{ type: 'text', text: 'Reply two' }] },
+      { id: 'u3', role: 'user', parts: [{ type: 'text', text: 'Edited' }] },
+    ];
+    expect(editedConversation(messages, 'u3', 'Edited again')).toEqual([
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'First' }, { type: 'text', text: 'Second' }] },
+      { id: 'r2', role: 'assistant', parts: [{ type: 'text', text: 'Reply two' }] },
+      { id: 'u3', role: 'user', parts: [{ type: 'text', text: 'Edited again' }] },
+    ]);
+  });
   it('preserves the full cherished scene and unique tags', () => {
     const moment = makeMoment('moment', 'Snow valley', 'First paragraph\n\nSecond paragraph', ['Dream', 'Dream', 'Peace'], 'chat', 123);
     expect(momentBody(moment)).toBe('First paragraph\n\nSecond paragraph');

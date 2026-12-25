@@ -17,7 +17,13 @@ import {
   type LiveLocation,
   type PlaceInfo,
 } from "@/lib/pi/awareness";
-import { latestUserText, toChatMessages, withMemoryImages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
+import {
+  latestUserText,
+  normalizeWireMessages,
+  toChatMessages,
+  withMemoryImages,
+  withStyleReferences,
+} from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
 import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
@@ -26,6 +32,7 @@ import {
   liveSearchContext,
   rememberedResearch,
   searchNote,
+  wantsPersonStudy,
   wantsSearch,
   webSearch,
   type SearchOutcome,
@@ -33,22 +40,10 @@ import {
 } from "@/lib/pi/search";
 import type { PiUIMessage } from "@/lib/pi/types";
 
-const partSchema = z.object({ type: z.string().max(64) }).passthrough();
-
 const bodySchema = z.object({
   id: z.string().max(100).optional(),
-  messages: z
-    .array(
-      z
-        .object({
-          id: z.string().max(200).optional(),
-          role: z.enum(["user", "assistant", "system"]),
-          parts: z.array(partSchema).max(40),
-        })
-        .passthrough(),
-    )
-    .min(1)
-    .max(200),
+  // History is normalized after parsing, so malformed or stale entries never break a reply.
+  messages: z.array(z.unknown()).max(400).default([]),
   mode: z.enum(["normal", "thinking"]).default("normal"),
   memories: z
     .array(z.object({ name: z.string().max(300), text: z.string().max(200_000) }))
@@ -115,11 +110,19 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const warmRetry = (status = 400) =>
+          new Response("My words got tangled on the way to you just now. Please take one slow breath and send that again — I am right here beside you. 🤍", {
+            status,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          });
         let parsed: z.infer<typeof bodySchema>;
         try {
-          parsed = bodySchema.parse(await request.json());
+          const body = await request.json();
+          const result = bodySchema.safeParse(body && typeof body === "object" ? body : {});
+          if (!result.success) return warmRetry();
+          parsed = result.data;
         } catch {
-          return Response.json({ error: "Invalid chat request." }, { status: 400 });
+          return warmRetry();
         }
 
         // GEMINI_API_KEY (AQ. or AIza keys, gemini-2.5-flash first) is tried first, then
@@ -135,15 +138,22 @@ export const Route = createFileRoute("/api/chat")({
         const githubToken = process.env["GITHUB_TOKEN"]?.trim() || "";
         const hfToken = process.env["HF_TOKEN"]?.trim() || "";
 
-        const messages = parsed.messages as unknown as WireMessage[];
+        // Rebuild a clean, valid alternating user/assistant history that ends with Abhiraj's
+        // latest message (e.g. right after an edit), keeping only usable content.
+        const messages = normalizeWireMessages(parsed.messages);
+        while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
+        if (messages.length === 0) return warmRetry();
         const userText = latestUserText(messages);
         // Live web search runs ONLY when Abhiraj explicitly asks to research, search, look up,
         // google or find something online, or asks for live time, date or location. Stories and
         // ordinary chats never get random web snippets mixed in.
         const timeQuery = wantsLiveTime(userText);
         const locationQuery = wantsLocation(userText);
+        // Questions about any real-life person or fictional character research their genuine
+        // personality automatically; other chats still search only when asked explicitly.
+        const personQuery = wantsPersonStudy(userText);
         const doSearch =
-          userText.trim().length > 0 && (timeQuery || locationQuery || wantsSearch(userText));
+          userText.trim().length > 0 && (timeQuery || locationQuery || wantsSearch(userText) || personQuery);
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),
@@ -210,35 +220,44 @@ export const Route = createFileRoute("/api/chat")({
                 },
               });
             }
-            await streamWithBackup({
-              apiKey: openRouterKey,
-              githubToken,
-              geminiApiKey: geminiKey,
-              hfToken,
-              preferredModel: parsed.model,
-              search: doSearch,
-              messages: chatMessages,
-              offlineReply: buildOfflineReply(userText, sourcesOutcome, {
-                timeReply: buildTimeReply(),
-                locationReply: buildLocationReply(liveLocation),
-              }),
-              signal: request.signal,
-              referer: origin,
-              onDelta: (delta) => {
-                if (!started) {
-                  writer.write({ type: "text-start", id: textId });
-                  started = true;
-                }
-                writer.write({ type: "text-delta", id: textId, delta });
-              },
-            });
+            try {
+              await streamWithBackup({
+                apiKey: openRouterKey,
+                githubToken,
+                geminiApiKey: geminiKey,
+                hfToken,
+                preferredModel: parsed.model,
+                search: doSearch,
+                messages: chatMessages,
+                offlineReply: buildOfflineReply(userText, sourcesOutcome, {
+                  timeReply: buildTimeReply(),
+                  locationReply: buildLocationReply(liveLocation),
+                }),
+                signal: request.signal,
+                referer: origin,
+                onDelta: (delta) => {
+                  if (!started) {
+                    writer.write({ type: "text-start", id: textId });
+                    started = true;
+                  }
+                  writer.write({ type: "text-delta", id: textId, delta });
+                },
+              });
+            } catch (error) {
+              // A stopped or replaced stream (e.g. while editing a message) ends quietly,
+              // with no technical error shown, so the next fresh reply starts clean.
+              const aborted =
+                request.signal.aborted ||
+                (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
+              if (!aborted) throw error;
+            }
             if (started) writer.write({ type: "text-end", id: textId });
             writer.write({ type: "finish" });
           },
           onError: (error) => {
-            if (error instanceof OpenRouterError) return error.message;
+            if (error instanceof OpenRouterError && error.partial) return error.message;
             console.error("[pi] chat error", error);
-            return "Pi couldn't reply just now. Please try again.";
+            return "Take one slow breath — my words got tangled on the way to you. Please try once more, and I am right here beside you. 🤍";
           },
         });
 
