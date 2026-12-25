@@ -21,7 +21,8 @@ function hostOf(url: string) {
 
 /**
  * The collapsed, optional reflection left behind Pi's reply. Tapping it softly unfolds
- * the steps Pi took while thinking, plus clean clickable source links when Pi searched live.
+ * the steps Pi took while thinking, or only the clean Google Search activity and
+ * retrieved Google links when Pi searched live.
  */
 export function PiReflectionPill({ message }: { message: PiUIMessage }) {
   const [open, setOpen] = useState(false);
@@ -53,24 +54,36 @@ export function PiReflectionPill({ message }: { message: PiUIMessage }) {
       <div className="pi-reflection-panel" data-open={open}>
         <div>
           <div className="pi-reflection-body">
-            <ul className="flex flex-col gap-1.5">
-              {steps.map((step) => (
-                <li
-                  key={step}
-                  className="flex items-start gap-2 text-xs leading-relaxed text-[#f5ead2]/80"
-                >
-                  <span
-                    className="mt-[0.42rem] size-1.5 shrink-0 rounded-full bg-sanctuary-gold/70"
-                    aria-hidden="true"
-                  />
-                  <span>{step}</span>
-                </li>
-              ))}
-            </ul>
-            {query && (
-              <p className="mt-2 text-[0.7rem] italic text-[#f5ead2]/55">
-                I looked into “{query}” for you.
-              </p>
+            {research ? (
+              <div className="flex flex-col gap-2">
+                <p className="flex items-center gap-1.5 font-serif text-[0.68rem] uppercase tracking-[0.16em] text-sanctuary-gold/85">
+                  <Globe className="size-3" aria-hidden="true" />
+                  Google Search
+                </p>
+                {query && (
+                  <p className="flex items-start gap-2 text-xs leading-relaxed text-[#fdf4dd]/90">
+                    <span className="mt-px shrink-0 text-sanctuary-gold/70" aria-hidden="true">
+                      🔍
+                    </span>
+                    <span className="min-w-0 break-words">{query}</span>
+                  </p>
+                )}
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-1.5">
+                {steps.map((step) => (
+                  <li
+                    key={step}
+                    className="flex items-start gap-2 text-xs leading-relaxed text-[#f5ead2]/80"
+                  >
+                    <span
+                      className="mt-[0.42rem] size-1.5 shrink-0 rounded-full bg-sanctuary-gold/70"
+                      aria-hidden="true"
+                    />
+                    <span>{step}</span>
+                  </li>
+                ))}
+              </ul>
             )}
             {hasLinks && (
               <div className="mt-3 border-t border-sanctuary-gold/20 pt-2.5">

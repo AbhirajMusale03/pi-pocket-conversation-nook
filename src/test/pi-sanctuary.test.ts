@@ -83,6 +83,15 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain("(their spoken words here)");
     expect(prompt).toContain('soul-soothing ending that brings quiet peace');
   });
+  it('paints the atmosphere first, then the character action, reaction and spoken words', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('always begin by vividly painting the surrounding atmosphere first');
+    expect(prompt).toContain('First, the sensory atmosphere of the moment with expressive decorative emojis');
+    expect(prompt).toContain('[Character Name] (fresh mood emojis matching their emotion)');
+    expect(prompt).toContain('Their subtle physical action and unspoken emotional reaction in that moment ✨');
+    expect(prompt).toContain("(their heartfelt spoken words here)");
+    expect(prompt).toContain('Always close with a brief, soul-soothing ending that leaves Abhiraj peaceful and satisfied.');
+  });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);
     const deep = buildSystemPrompt('thinking', []);
