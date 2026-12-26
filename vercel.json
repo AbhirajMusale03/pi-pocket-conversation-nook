@@ -2,10 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "bun install --frozen-lockfile",
-  "buildCommand": "bun run build",
-  "functions": {
-    "api/**": {
-      "maxDuration": 60
-    }
-  }
+  "buildCommand": "bun run build"
 }

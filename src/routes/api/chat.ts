@@ -94,9 +94,6 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
   return { query: query || "your location", results, brief };
 }
 
-/** Vercel serverless function limit for /api/chat (seconds). */
-export const maxDuration = 60;
-
 /** Clean HTTP 200 JSON response helper, so the client never sees a gateway error. */
 function jsonReply(body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
