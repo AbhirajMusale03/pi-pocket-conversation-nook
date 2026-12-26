@@ -121,11 +121,11 @@ export const Route = createFileRoute("/api/chat")({
           return invalidRequest();
         }
 
-        // Gemini (gemini-2.5-flash with thinking enabled, then gemini-2.0-flash) is tried
-        // first via GEMINI_API_KEY, then OpenRouter (DeepSeek R1 0528, Llama 3.3 70B,
-        // Qwen 2.5 72B, Gemma 3 27B, openrouter/free) via OPENROUTER_API_KEY. Every live
-        // model gets a 25s deadline, temperature 0.85, anti-repetition penalties, and
-        // temporary rate limits rotate silently to the next high-IQ model.
+        // Gemini (gemini-2.5-flash with a fast 1024 thinking budget, then gemini-2.0-flash,
+        // then gemini-2.5-flash-lite) is tried first via GEMINI_API_KEY, then OpenRouter
+        // (openrouter/free, Llama 3.3 70B, Gemma 3 27B, Qwen 2.5 72B, DeepSeek R1 0528)
+        // via OPENROUTER_API_KEY. A slow or failing model falls through quickly inside the
+        // 25s total budget, with temperature 0.85 and anti-repetition penalties on each call.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],

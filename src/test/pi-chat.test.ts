@@ -30,13 +30,13 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses the live OpenRouter fallback chain in order, deep-thinking models first", () => {
+  it("uses the live OpenRouter fallback chain in order, fast free models first", () => {
     expect(FREE_MODELS).toEqual([
-      "deepseek/deepseek-r1-0528:free",
-      "meta-llama/llama-3.3-70b-instruct:free",
-      "qwen/qwen-2.5-72b-instruct:free",
-      "google/gemma-3-27b-it:free",
       "openrouter/free",
+      "meta-llama/llama-3.3-70b-instruct:free",
+      "google/gemma-3-27b-it:free",
+      "qwen/qwen-2.5-72b-instruct:free",
+      "deepseek/deepseek-r1-0528:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
   });
@@ -193,8 +193,8 @@ describe("Pi model fallback", () => {
     expect(RESPONSE_TIMEOUT_MS).toBe(25_000);
   });
 
-  it("tries Gemini gemini-2.5-flash then gemini-2.0-flash before OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.0-flash"]);
+  it("tries Gemini gemini-2.5-flash, gemini-2.0-flash, then gemini-2.5-flash-lite before OpenRouter", async () => {
+    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -221,7 +221,7 @@ describe("Pi model fallback", () => {
     expect(urls[1]).toContain("gemini-2.0-flash");
   });
 
-  it("streams Gemini replies with x-goog-api-key, thinking, penalties and temperature", async () => {
+  it("streams Gemini replies with x-goog-api-key, 1024 thinking budget, penalties and temperature", async () => {
     const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
       calls.push({
@@ -255,7 +255,7 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
     expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
     expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
-    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: -1, includeThoughts: false });
+    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 1024, includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 

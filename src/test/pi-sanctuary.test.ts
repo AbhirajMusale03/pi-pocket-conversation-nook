@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIRST_TOKEN_MS, FREE_MODELS, streamWithFallback } from '@/lib/pi/openrouter';
+import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, OPENROUTER_URL, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
 import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY, PI_SYSTEM_PROMPT } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
@@ -28,6 +28,26 @@ describe('Sanctuary streaming', () => {
     expect(calls).toEqual([FREE_MODELS[0]]);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toEqual({ model: FREE_MODELS[1] });
+    expect(text).toBe('Hello');
+  });
+
+  it('falls through a hung Gemini model to OpenRouter before the total budget ends', async () => {
+    vi.useFakeTimers();
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      urls.push(String(url));
+      if (String(url).startsWith(GEMINI_API_BASE)) {
+        return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+      }
+      return response();
+    };
+    let text = '';
+    const result = streamWithBackup({ ...base, geminiApiKey: 'AIzaTestKey123', fetchImpl, onDelta: delta => { text += delta; } });
+    await vi.advanceTimersByTimeAsync(12_100);
+    await expect(result).resolves.toEqual({ model: FREE_MODELS[0] });
+    expect(urls[0]).toContain('gemini-2.5-flash');
+    expect(urls.some(url => url.startsWith(GEMINI_API_BASE))).toBe(true);
+    expect(urls.at(-1)).toBe(OPENROUTER_URL);
     expect(text).toBe('Hello');
   });
 

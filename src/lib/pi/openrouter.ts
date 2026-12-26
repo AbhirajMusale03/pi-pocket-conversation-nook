@@ -1,9 +1,11 @@
 /**
  * Pi's live chat stream with silent, automatic fallback through high-intelligence
- * providers only: Gemini (gemini-2.5-flash with thinking enabled, then gemini-2.0-flash
- * via GEMINI_API_KEY), then OpenRouter deep-thinking and flagship free models
- * (OPENROUTER_API_KEY). Every reply comes from a real live model; there are no canned
- * local reply templates and no weak key-free fallbacks.
+ * providers only: Gemini (gemini-2.5-flash with a fast 1024 thinking budget, then
+ * gemini-2.0-flash, then gemini-2.5-flash-lite via GEMINI_API_KEY), then OpenRouter
+ * free models (openrouter/free and fast flagship free models, OPENROUTER_API_KEY).
+ * A slow or failing model quickly falls through to the next one so simple greetings
+ * never hit the Connection failed timeout. Every reply comes from a real live model;
+ * there are no canned local reply templates and no weak key-free fallbacks.
  * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
@@ -22,20 +24,22 @@ export const TEMPERATURE = 0.85;
 export const PRESENCE_PENALTY = 0.7;
 export const FREQUENCY_PENALTY = 0.6;
 
-/** Thinking depth for Gemini 2.5 Flash (-1 lets the model choose its own budget). */
-export const GEMINI_THINKING_BUDGET = -1;
+/** Fast, smart thinking depth for Gemini 2.5 Flash (never long enough to hit the timeout). */
+export const GEMINI_THINKING_BUDGET = 1024;
+/** Thinking is off for gemini-2.5-flash-lite so it answers almost instantly. */
+export const GEMINI_LITE_THINKING_BUDGET = 0;
 
-/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, deep-thinking models first. */
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, fast free models first. */
 export const FREE_MODELS = [
-  "deepseek/deepseek-r1-0528:free",
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "qwen/qwen-2.5-72b-instruct:free",
-  "google/gemma-3-27b-it:free",
   "openrouter/free",
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "google/gemma-3-27b-it:free",
+  "qwen/qwen-2.5-72b-instruct:free",
+  "deepseek/deepseek-r1-0528:free",
 ] as const;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"] as const;
+export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
@@ -215,6 +219,14 @@ type StreamOptions = {
 export const FIRST_TOKEN_MS = 25_000;
 /** Total live time budget before the last provider in the chain is tried (25s). */
 export const RESPONSE_TIMEOUT_MS = 25_000;
+/** Per-model first-token cap for Gemini so a slow model cannot use the whole budget (6s). */
+export const GEMINI_ATTEMPT_MS = 6_000;
+/** Longest time Gemini may use before OpenRouter must get its turn (12s). */
+export const GEMINI_PHASE_MS = 12_000;
+/** Time kept back for OpenRouter when Gemini is slow (10s). */
+export const OPENROUTER_RESERVE_MS = 10_000;
+/** Shortest first-token share each OpenRouter model gets when the budget is shared (3s). */
+export const OPENROUTER_MIN_ATTEMPT_MS = 3_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -348,6 +360,13 @@ export function supportsThinking(model: string): boolean {
   return /gemini-(?:2\.5|3)/i.test(model);
 }
 
+/** Thinking budget for a Gemini model: 1024 for 2.5 Flash, 0 for Flash-Lite, none for 2.0. */
+export function thinkingBudgetFor(model: string): number | undefined {
+  if (!supportsThinking(model)) return undefined;
+  if (/gemini-2\.5-flash-lite/i.test(model)) return GEMINI_LITE_THINKING_BUDGET;
+  return GEMINI_THINKING_BUDGET;
+}
+
 /** Converts the chat messages into Gemini's native request shape. */
 export function toGeminiBody(messages: ChatMessage[], model: string = GEMINI_MODELS[0]): GeminiBody {
   const systemText: string[] = [];
@@ -390,8 +409,9 @@ export function toGeminiBody(messages: ChatMessage[], model: string = GEMINI_MOD
     presencePenalty: PRESENCE_PENALTY,
     frequencyPenalty: FREQUENCY_PENALTY,
   };
-  if (supportsThinking(model)) {
-    generationConfig.thinkingConfig = { thinkingBudget: GEMINI_THINKING_BUDGET, includeThoughts: false };
+  const thinkingBudget = thinkingBudgetFor(model);
+  if (thinkingBudget !== undefined) {
+    generationConfig.thinkingConfig = { thinkingBudget, includeThoughts: false };
   }
   const body: GeminiBody = { contents, generationConfig };
   if (systemText.length) body.systemInstruction = { parts: [{ text: systemText.join("\n\n") }] };
@@ -503,12 +523,21 @@ function chunkReason(buffer: string): string {
   return buffer.trim().slice(0, 100) || "empty reply";
 }
 
-/** Tries the fast Gemini flash models in order, stopping early on a rejected key. */
+/** Tries the fast Gemini flash models in order, stopping early on a rejected key.
+ *  Gemini gets only a bounded slice of the total budget, so a slow model quickly
+ *  falls through to the next Gemini model and then to OpenRouter. */
 async function streamGemini(opts: StreamOptions, geminiKey: string): Promise<{ model: string }> {
+  const now = Date.now();
+  const globalDeadline = opts.deadline ?? Number.POSITIVE_INFINITY;
+  const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
+  const reserve = Math.min(OPENROUTER_RESERVE_MS, Math.floor(totalBudget * 0.4));
+  const phaseDeadline = Math.min(globalDeadline, now + GEMINI_PHASE_MS, Math.max(now + 1, globalDeadline - reserve));
   let last: Attempt | undefined;
   for (const model of GEMINI_MODELS) {
-    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
-    const attempt = await tryGemini(model, geminiKey, opts);
+    const phaseLeft = phaseDeadline - Date.now();
+    if (phaseLeft <= 250) break;
+    const attemptCap = Math.max(1, Math.min(GEMINI_ATTEMPT_MS, phaseLeft, opts.firstTokenMs ?? FIRST_TOKEN_MS));
+    const attempt = await tryGemini(model, geminiKey, { ...opts, deadline: phaseDeadline, firstTokenMs: attemptCap });
     if (attempt.ok) return { model: attempt.model };
     last = attempt;
     console.warn(`[pi] gemini ${model} failed (${attempt.status}): ${attempt.reason}`);
@@ -563,8 +592,13 @@ async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string
       if (opts.deadline !== undefined) {
         const remaining = opts.deadline - Date.now();
         if (remaining <= 250) break;
+        // Share the remaining budget fairly across the models still waiting, so every
+        // free model gets a turn (and instant 429/402 rotations stay fast).
+        const modelsLeft = Math.max(1, models.length - index);
+        const share = Math.floor(remaining / modelsLeft);
+        const cap = Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining, Math.max(OPENROUTER_MIN_ATTEMPT_MS, share)));
         // Each model attempt gets its own deadline, capped by the total live budget left.
-        attemptOpts = { ...opts, firstTokenMs: Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)) };
+        attemptOpts = { ...opts, firstTokenMs: cap };
       }
       const attempt = await tryModel(model, attemptOpts);
       if (attempt.ok) return { model: attempt.model };
