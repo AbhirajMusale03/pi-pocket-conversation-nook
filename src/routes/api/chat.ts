@@ -121,13 +121,13 @@ export const Route = createFileRoute("/api/chat")({
           return invalidRequest();
         }
 
-        // Gemini (gemini-2.5-flash with a fast 512 thinking budget, then gemini-2.5-flash-lite,
-        // then gemini-2.0-flash) is tried first via GEMINI_API_KEY, then OpenRouter
-        // (openrouter/free, Gemma 3 27B, Llama 3.3 70B, Qwen 2.5 72B, DeepSeek R1 0528)
-        // via OPENROUTER_API_KEY, then the key-free Pollinations text lane as a safety net.
-        // A slow, rate-limited or failing model falls through quickly inside the 25s total
-        // budget, with temperature 0.85 and anti-repetition penalties on each call. Every
-        // skipped model's exact HTTP status is streamed for the reflection panel.
+        // A 10-model high-intelligence chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
+        // gemini-2.5-flash (256 thinking budget), gemini-2.5-flash-lite, gemini-2.0-flash,
+        // then OpenRouter GPT-OSS 120B, GPT-OSS 20B, openrouter/free, DeepSeek R1 0528,
+        // Llama 3.3 70B, Qwen 2.5 72B and Gemma 3 27B. Every attempt has a strict 5-second
+        // timeout; a timeout, 429 or any error instantly steps to the next model, with
+        // temperature 0.85 and anti-repetition penalties on each call. Every skipped
+        // model's exact HTTP status is streamed for the reflection panel.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],

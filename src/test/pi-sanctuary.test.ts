@@ -13,9 +13,9 @@ const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 
 const response = () => new Response('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n');
 
 describe('Sanctuary streaming', () => {
-  it('fails over at exactly 25000ms without a first token', async () => {
+  it('fails over at exactly 5000ms without a first token', async () => {
     vi.useFakeTimers();
-    expect(FIRST_TOKEN_MS).toBe(25_000);
+    expect(FIRST_TOKEN_MS).toBe(5_000);
     const calls: string[] = [];
     const fetchImpl: typeof fetch = async (_url, init) => {
       calls.push(JSON.parse(String(init?.body)).model);
@@ -24,7 +24,7 @@ describe('Sanctuary streaming', () => {
     };
     let text = '';
     const result = streamWithFallback({ ...base, fetchImpl, onDelta: delta => { text += delta; } });
-    await vi.advanceTimersByTimeAsync(24999);
+    await vi.advanceTimersByTimeAsync(4999);
     expect(calls).toEqual([FREE_MODELS[0]]);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toEqual({ model: FREE_MODELS[1] });
@@ -43,7 +43,7 @@ describe('Sanctuary streaming', () => {
     };
     let text = '';
     const result = streamWithBackup({ ...base, geminiApiKey: 'AIzaTestKey123', fetchImpl, onDelta: delta => { text += delta; } });
-    await vi.advanceTimersByTimeAsync(12_100);
+    await vi.advanceTimersByTimeAsync(15_100);
     await expect(result).resolves.toEqual({ model: FREE_MODELS[0] });
     expect(urls[0]).toContain('gemini-2.5-flash');
     expect(urls.some(url => url.startsWith(GEMINI_API_BASE))).toBe(true);

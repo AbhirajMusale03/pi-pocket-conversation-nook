@@ -1,12 +1,12 @@
 /**
- * Pi's live chat stream with silent, automatic fallback through real live models:
- * Gemini (gemini-2.5-flash with a fast 512 thinking budget, then gemini-2.5-flash-lite,
- * then gemini-2.0-flash via GEMINI_API_KEY), then OpenRouter free models
- * (openrouter/free and fast flagship free models, OPENROUTER_API_KEY), then the
- * key-free Pollinations text lane (no API key) as the final safety net.
- * A slow, rate-limited or failing model quickly falls through to the next one so simple
- * greetings never hit the Connection failed timeout. Every reply comes from a real live
- * model using the real conversation; there are no canned local reply templates.
+ * Pi's live chat stream with silent, automatic fallback through a 10-model
+ * high-intelligence chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
+ * Gemini (gemini-2.5-flash with a fast 256 thinking budget, then gemini-2.5-flash-lite,
+ * then gemini-2.0-flash), then seven flagship OpenRouter free models (OpenAI GPT-OSS
+ * 120B and 20B, OpenRouter auto-router, DeepSeek R1, Llama 3.3 70B, Qwen 2.5 72B,
+ * Gemma 3 27B). Every model attempt has a strict 5-second timeout; a timeout, 429 rate
+ * limit or any error instantly steps to the next model. Every reply comes from a real
+ * live model using the real conversation; there are no canned local reply templates.
  * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
@@ -26,17 +26,19 @@ export const PRESENCE_PENALTY = 0.7;
 export const FREQUENCY_PENALTY = 0.6;
 
 /** Fast, responsive thinking depth for Gemini 2.5 Flash (replies stay under ~3s). */
-export const GEMINI_THINKING_BUDGET = 512;
+export const GEMINI_THINKING_BUDGET = 256;
 /** Thinking is off for gemini-2.5-flash-lite so it answers almost instantly. */
 export const GEMINI_LITE_THINKING_BUDGET = 0;
 
-/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, fast free models first. */
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, high-intelligence free models first. */
 export const FREE_MODELS = [
+  "openai/gpt-oss-120b:free",
+  "openai/gpt-oss-20b:free",
   "openrouter/free",
-  "google/gemma-3-27b-it:free",
+  "deepseek/deepseek-r1-0528:free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "qwen/qwen-2.5-72b-instruct:free",
-  "deepseek/deepseek-r1-0528:free",
+  "google/gemma-3-27b-it:free",
 ] as const;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
@@ -220,34 +222,17 @@ type StreamOptions = {
 
 /** A skipped live model and the exact HTTP status that made Pi move on. */
 export type ProviderSkip = {
-  provider: "Gemini" | "OpenRouter" | "Pollinations";
+  provider: "Gemini" | "OpenRouter";
   model: string;
   status: number;
 };
 
-/** Generous first-visible-token deadline for each live model attempt (25s). */
-export const FIRST_TOKEN_MS = 25_000;
-/** Total live time budget before the last provider in the chain is tried (25s). */
-export const RESPONSE_TIMEOUT_MS = 25_000;
-/** Per-model first-token cap for Gemini so a slow model cannot use the whole budget (6s). */
-export const GEMINI_ATTEMPT_MS = 6_000;
-/** Longest time Gemini may use before OpenRouter must get its turn (12s). */
-export const GEMINI_PHASE_MS = 12_000;
-/** Time kept back for OpenRouter when Gemini is slow (10s). */
-export const OPENROUTER_RESERVE_MS = 10_000;
-/** Shortest first-token share each OpenRouter model gets when the budget is shared (3s). */
-export const OPENROUTER_MIN_ATTEMPT_MS = 3_000;
-
-/** Key-free Pollinations text lane (no API key needed), the final live safety net. */
-export const KEYFREE_URL = "https://text.pollinations.ai/openai";
-/** The one anonymous Pollinations text model (GPT-6 Luna, no reasoning). */
-export const KEYFREE_MODEL = "openai-fast";
-/** Shorter reply limit for the safety net so it returns fast. */
-export const KEYFREE_MAX_TOKENS = 1200;
-/** Longest the key-free safety net may take for a reply (9s). */
-export const KEYFREE_TIMEOUT_MS = 9_000;
-/** Time kept back from OpenRouter so the key-free safety net can still run (4.5s). */
-export const KEYFREE_RESERVE_MS = 4_500;
+/** Strict per-model timeout for every attempt (5s): timeout, 429 or any error steps to the next model. */
+export const MODEL_ATTEMPT_MS = 5_000;
+/** First-visible-token deadline for each live model attempt (5s). */
+export const FIRST_TOKEN_MS = MODEL_ATTEMPT_MS;
+/** Total live budget for the full 10-model chain: 3 Gemini + 7 OpenRouter models, 5s each (50s). */
+export const RESPONSE_TIMEOUT_MS = MODEL_ATTEMPT_MS * (GEMINI_MODELS.length + FREE_MODELS.length);
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -381,7 +366,7 @@ export function supportsThinking(model: string): boolean {
   return /gemini-(?:2\.5|3)/i.test(model);
 }
 
-/** Thinking budget for a Gemini model: 512 for 2.5 Flash, 0 for Flash-Lite, none for 2.0. */
+/** Thinking budget for a Gemini model: 256 for 2.5 Flash, 0 for Flash-Lite, none for 2.0. */
 export function thinkingBudgetFor(model: string): number | undefined {
   if (!supportsThinking(model)) return undefined;
   if (/gemini-2\.5-flash-lite/i.test(model)) return GEMINI_LITE_THINKING_BUDGET;
@@ -544,111 +529,17 @@ function chunkReason(buffer: string): string {
   return buffer.trim().slice(0, 100) || "empty reply";
 }
 
-/** Reads the reply text from Pollinations' OpenAI-style JSON (or SSE) answer. */
-function parseOpenAiText(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith("data:")) {
-    let text = "";
-    for (const line of trimmed.split("\n")) {
-      const stripped = line.trim();
-      if (!stripped.startsWith("data:")) continue;
-      const data = stripped.slice(5).trim();
-      if (!data || data === "[DONE]") continue;
-      try {
-        const chunk = JSON.parse(data) as {
-          choices?: { delta?: { content?: string | null }; message?: { content?: string | null } }[];
-        };
-        text += chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content ?? "";
-      } catch {
-        // Ignore keep-alive or partial lines.
-      }
-    }
-    return text;
-  }
-  if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed) as { choices?: { message?: { content?: string | null } }[] };
-      return parsed.choices?.[0]?.message?.content ?? "";
-    } catch {
-      return "";
-    }
-  }
-  return trimmed;
-}
-
-/** Key-free Pollinations fallback: no API key, real live model, real conversation only. */
-async function tryKeyFree(opts: StreamOptions): Promise<Attempt> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const abort = () => controller.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener("abort", abort, { once: true });
-  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : KEYFREE_TIMEOUT_MS;
-  if (remaining <= 100) {
-    opts.signal?.removeEventListener("abort", abort);
-    return { ok: false, status: 504, reason: "deadline" };
-  }
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(KEYFREE_TIMEOUT_MS, remaining)));
-  try {
-    const res = await fetchImpl(KEYFREE_URL, {
-      method: "POST",
-      signal: controller.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: KEYFREE_MODEL,
-        stream: false,
-        max_tokens: KEYFREE_MAX_TOKENS,
-        temperature: TEMPERATURE,
-        presence_penalty: PRESENCE_PENALTY,
-        frequency_penalty: FREQUENCY_PENALTY,
-        // Only the real conversation: Pi never injects a scripted or hardcoded prompt here.
-        messages: adaptForModel(opts.messages, KEYFREE_MODEL),
-      }),
-    });
-    if (isHtmlContentType(res.headers.get("content-type"))) {
-      await res.body?.cancel().catch(() => {});
-      return { ok: false, status: 502, reason: "html response" };
-    }
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      return { ok: false, status: res.status, reason: body.slice(0, 300) };
-    }
-    const raw = await res.text();
-    if (startsWithHtmlMarkup(raw)) return { ok: false, status: 502, reason: "html response" };
-    const text = parseOpenAiText(raw);
-    if (!text.trim()) return { ok: false, status: 204, reason: "empty reply" };
-    opts.onDelta(text);
-    return { ok: true, model: KEYFREE_MODEL };
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? "timeout" : "network" };
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener("abort", abort);
-  }
-}
-
-/** Tries the fast Gemini flash models in order, stopping early on a rejected key.
- *  Gemini gets only a bounded slice of the total budget, so a slow model quickly
- *  falls through to the next Gemini model and then to OpenRouter. */
+/** Tries the Gemini flash models in order; each attempt has the strict 5-second timeout. */
 async function streamGemini(opts: StreamOptions, geminiKey: string): Promise<{ model: string }> {
-  const now = Date.now();
-  const globalDeadline = opts.deadline ?? Number.POSITIVE_INFINITY;
-  const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
-  const reserve = Math.min(OPENROUTER_RESERVE_MS, Math.floor(totalBudget * 0.4));
-  const phaseDeadline = Math.min(globalDeadline, now + GEMINI_PHASE_MS, Math.max(now + 1, globalDeadline - reserve));
   let last: Attempt | undefined;
   for (const model of GEMINI_MODELS) {
-    const phaseLeft = phaseDeadline - Date.now();
-    if (phaseLeft <= 250) break;
-    const attemptCap = Math.max(1, Math.min(GEMINI_ATTEMPT_MS, phaseLeft, opts.firstTokenMs ?? FIRST_TOKEN_MS));
-    const attempt = await tryGemini(model, geminiKey, { ...opts, deadline: phaseDeadline, firstTokenMs: attemptCap });
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
+    const attemptCap = Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS);
+    const attempt = await tryGemini(model, geminiKey, { ...opts, firstTokenMs: attemptCap });
     if (attempt.ok) return { model: attempt.model };
     last = attempt;
     opts.onSkip?.({ provider: "Gemini", model, status: attempt.status });
     console.warn(`[pi] gemini ${model} failed (${attempt.status}): ${attempt.reason}`);
-    if (attempt.status === 401 || attempt.status === 403) break;
   }
   const status = last && !last.ok ? last.status : 503;
   throw new OpenRouterError("Gemini was unavailable.", status);
@@ -670,9 +561,8 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
 
 /**
  * Streams a reply, trying each free model in turn until one answers.
- * Rate limits (429) and daily limits (402) rotate to the next model immediately.
- * One bounded second pass runs when every model was busy (429/5xx/empty).
- * A rejected key (401/403) stops immediately because every model would fail the same way.
+ * Each attempt has the strict 5-second first-token timeout, and a timeout,
+ * 429 rate limit, daily limit (402) or any error rotates to the next model at once.
  */
 async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string }> {
   const ordered = modelOrder(neededModalities(opts.messages));
@@ -685,38 +575,15 @@ async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string
   const models = [...new Set([...(preferred ? [preferred] : []), ...filtered])];
   let last: Attempt | undefined;
 
-  for (let pass = 0; pass < 2; pass++) {
-    if (pass === 1) {
-      const retryable = last && !last.ok && (last.status === 429 || last.status >= 500 || last.status === 0 || last.status === 204);
-      if (!retryable) break;
-      const wait = opts.retryDelayMs ?? 1500;
-      if (opts.deadline !== undefined && opts.deadline - Date.now() <= wait + 250) break;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-    }
-    for (let index = 0; index < models.length; index += 1) {
-      const model = models[index] as string;
-      let attemptOpts = opts;
-      if (opts.deadline !== undefined) {
-        const remaining = opts.deadline - Date.now();
-        if (remaining <= 250) break;
-        // Share the remaining budget fairly across the models still waiting, so every
-        // free model gets a turn (and instant 429/402 rotations stay fast).
-        const modelsLeft = Math.max(1, models.length - index);
-        const share = Math.floor(remaining / modelsLeft);
-        const cap = Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining, Math.max(OPENROUTER_MIN_ATTEMPT_MS, share)));
-        // Each model attempt gets its own deadline, capped by the total live budget left.
-        attemptOpts = { ...opts, firstTokenMs: cap };
-      }
-      const attempt = await tryModel(model, attemptOpts);
-      if (attempt.ok) return { model: attempt.model };
-      last = attempt;
-      opts.onSkip?.({ provider: "OpenRouter", model, status: attempt.status });
-      console.warn(`[pi] ${model} failed (${attempt.status}): ${attempt.reason}`);
-      if (attempt.status === 401 || attempt.status === 403) {
-        throw new OpenRouterError("OpenRouter did not accept the key.", attempt.status);
-      }
-      // 402 (daily free limit) and 429 (busy) rotate to the next model automatically.
-    }
+  for (const model of models) {
+    const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+    if (remaining <= 250) break;
+    const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, remaining));
+    const attempt = await tryModel(model, { ...opts, firstTokenMs: cap });
+    if (attempt.ok) return { model: attempt.model };
+    last = attempt;
+    opts.onSkip?.({ provider: "OpenRouter", model, status: attempt.status });
+    console.warn(`[pi] ${model} failed (${attempt.status}): ${attempt.reason}`);
   }
 
   const status = last && !last.ok ? last.status : 503;
@@ -727,9 +594,6 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
   const deadline = start + totalBudget;
-  // Keep a small slice of the budget back so the key-free safety net can still answer.
-  const keyFreeReserve = Math.min(KEYFREE_RESERVE_MS, Math.floor(totalBudget * 0.25));
-  const openRouterDeadline = Math.max(start + 250, deadline - keyFreeReserve);
   const liveOpts: StreamOptions = { ...opts, deadline };
   const openRouterKey = opts.apiKey.trim();
   const geminiKey = opts.geminiApiKey?.trim() ?? "";
@@ -755,27 +619,14 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       console.warn(`[pi] Gemini fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  if (openRouterKey && Date.now() < openRouterDeadline) {
+  if (openRouterKey && Date.now() < deadline - 250) {
     try {
-      return await streamWithFallback({ ...liveOpts, deadline: openRouterDeadline });
+      return await streamWithFallback(liveOpts);
     } catch (error) {
       keepAbort(error);
       // Any OpenRouter limit or error reports silently without exposing technical errors.
       remember(error, "OpenRouter free models were unavailable.");
       console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
-    }
-  }
-  // Final safety net: a key-free live model, so a reply still comes even when both keys hit limits.
-  if (Date.now() < deadline - 100) {
-    try {
-      const attempt = await tryKeyFree(liveOpts);
-      if (attempt.ok) return { model: attempt.model, search: false };
-      opts.onSkip?.({ provider: "Pollinations", model: KEYFREE_MODEL, status: attempt.status });
-      console.warn(`[pi] key-free ${KEYFREE_MODEL} failed (${attempt.status}): ${attempt.reason}`);
-      lastError = new OpenRouterError("The key-free fallback was unavailable.", attempt.status);
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "The key-free fallback was unavailable.");
     }
   }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
