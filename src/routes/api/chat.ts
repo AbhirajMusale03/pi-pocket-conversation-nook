@@ -23,7 +23,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, resolveProviderKeys, streamWithBackup, type ProviderSkip } from "@/lib/pi/openrouter";
+import { OpenRouterError, resolveProviderKeys, sanitizeConversation, streamWithBackup, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -121,13 +121,13 @@ export const Route = createFileRoute("/api/chat")({
           return invalidRequest();
         }
 
-        // A 10-model high-intelligence chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
-        // gemini-2.5-flash (256 thinking budget), gemini-2.5-flash-lite, gemini-2.0-flash,
-        // then OpenRouter GPT-OSS 120B, GPT-OSS 20B, openrouter/free, DeepSeek R1 0528,
-        // Llama 3.3 70B, Qwen 2.5 72B and Gemma 3 27B. Every attempt has a strict 5-second
-        // timeout; a timeout, 429 or any error instantly steps to the next model, with
-        // temperature 0.85 and anti-repetition penalties on each call. Every skipped
-        // model's exact HTTP status is streamed for the reflection panel.
+        // An 8-model emotionally intelligent chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
+        // gemini-2.5-flash (256 thinking budget), then OpenRouter Hermes 3 Llama 3.1 405B,
+        // Llama 3.3 70B, Gemma 3 27B, DeepSeek R1 0528, Qwen 2.5 72B, GPT-OSS 120B and
+        // openrouter/free. Every attempt has a strict 5-second timeout; a timeout, 429 or
+        // any error instantly steps to the next model, with temperature 0.85 and
+        // anti-repetition penalties on each call. Every skipped model's exact HTTP status
+        // is streamed for the reflection panel.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
@@ -198,17 +198,21 @@ export const Route = createFileRoute("/api/chat")({
         // Pi always carries Abhiraj's Custom Instructions and Memory Vault, so every reply
         // sounds like a loving older brother who already knows him deeply.
         const instructions = parsed.instructions.trim() || DEFAULT_INSTRUCTIONS;
-        const chatMessages = withMemoryImages(
-          withStyleReferences(
-            toChatMessages(
-              messages,
-              // Always use the deepest, most thoughtful voice, silently in the background.
-              buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
-              links,
+        // Merge any consecutive same-role turns with a newline so roles always alternate
+        // and double-sends or retries never trigger a 400 Bad Request.
+        const chatMessages = sanitizeConversation(
+          withMemoryImages(
+            withStyleReferences(
+              toChatMessages(
+                messages,
+                // Always use the deepest, most thoughtful voice, silently in the background.
+                buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
+                links,
+              ),
+              parsed.styleImages,
             ),
-            parsed.styleImages,
+            parsed.memoryImages,
           ),
-          parsed.memoryImages,
         );
         const origin = request.headers.get("origin") ?? undefined;
 

@@ -1,12 +1,13 @@
 /**
- * Pi's live chat stream with silent, automatic fallback through a 10-model
- * high-intelligence chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
- * Gemini (gemini-2.5-flash with a fast 256 thinking budget, then gemini-2.5-flash-lite,
- * then gemini-2.0-flash), then seven flagship OpenRouter free models (OpenAI GPT-OSS
- * 120B and 20B, OpenRouter auto-router, DeepSeek R1, Llama 3.3 70B, Qwen 2.5 72B,
- * Gemma 3 27B). Every model attempt has a strict 5-second timeout; a timeout, 429 rate
- * limit or any error instantly steps to the next model. Every reply comes from a real
- * live model using the real conversation; there are no canned local reply templates.
+ * Pi's live chat stream with silent, automatic fallback through an 8-model
+ * emotionally intelligent chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
+ * Gemini gemini-2.5-flash (fast 256 thinking budget), then OpenRouter free models
+ * (Hermes 3 Llama 3.1 405B, Llama 3.3 70B, Gemma 3 27B, DeepSeek R1, Qwen 2.5 72B,
+ * OpenAI GPT-OSS 120B, OpenRouter auto-router). Every model attempt has a strict
+ * 5-second timeout; a timeout, 429 rate limit or any error instantly steps to the next
+ * model. Every reply comes from a real live model using the real conversation; there
+ * are no canned local reply templates. Conversation history is sanitized so same-role
+ * messages merge into one turn and roles always alternate (no 400 Bad Request).
  * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
@@ -30,19 +31,19 @@ export const GEMINI_THINKING_BUDGET = 256;
 /** Thinking is off for gemini-2.5-flash-lite so it answers almost instantly. */
 export const GEMINI_LITE_THINKING_BUDGET = 0;
 
-/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, high-intelligence free models first. */
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, emotionally intelligent free models first. */
 export const FREE_MODELS = [
-  "openai/gpt-oss-120b:free",
-  "openai/gpt-oss-20b:free",
-  "openrouter/free",
-  "deepseek/deepseek-r1-0528:free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
-  "qwen/qwen-2.5-72b-instruct:free",
   "google/gemma-3-27b-it:free",
+  "deepseek/deepseek-r1-0528:free",
+  "qwen/qwen-2.5-72b-instruct:free",
+  "openai/gpt-oss-120b:free",
+  "openrouter/free",
 ] as const;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
+export const GEMINI_MODELS = ["gemini-2.5-flash"] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
@@ -163,6 +164,52 @@ export function messagesHaveImages(messages: ChatMessage[]): boolean {
   return neededModalities(messages).includes("image");
 }
 
+function contentParts(content: ChatMessage["content"]): ContentPart[] {
+  return typeof content === "string" ? [{ type: "text", text: content }] : content;
+}
+
+/** Merges two same-role turns into one, joining their text with a newline. */
+function mergeTurns(prev: ChatMessage, next: ChatMessage): ChatMessage {
+  const parts: ContentPart[] = [...contentParts(prev.content), { type: "text", text: "\n" }, ...contentParts(next.content)];
+  if (parts.every((part) => part.type === "text")) {
+    return {
+      role: prev.role,
+      content: parts.map((part) => (part as { type: "text"; text: string }).text).join(""),
+    };
+  }
+  return { role: prev.role, content: parts };
+}
+
+/**
+ * Guarantees strict user / assistant alternation: adjacent same-role messages merge
+ * into one turn joined with a newline, and stray leading assistant turns are dropped.
+ * Double-sends and retries therefore never trigger a 400 Bad Request.
+ */
+export function sanitizeConversation(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  let lastTurn = -1;
+  for (const message of messages) {
+    if (message.role === "system") {
+      out.push(message);
+      continue;
+    }
+    const prev = lastTurn >= 0 ? out[lastTurn] : undefined;
+    if (!prev) {
+      if (message.role === "assistant") continue;
+      out.push(message);
+      lastTurn = out.length - 1;
+      continue;
+    }
+    if (prev.role === message.role) {
+      out[lastTurn] = mergeTurns(prev, message);
+      continue;
+    }
+    out.push(message);
+    lastTurn = out.length - 1;
+  }
+  return out;
+}
+
 const MISSING_NOTE: Record<Modality, string> = {
   image: "[Abhiraj shared a photo with you, but you can't see it right now]",
   audio: "[Abhiraj shared an audio clip, but you can't listen to it right now — tell him gently]",
@@ -231,7 +278,7 @@ export type ProviderSkip = {
 export const MODEL_ATTEMPT_MS = 5_000;
 /** First-visible-token deadline for each live model attempt (5s). */
 export const FIRST_TOKEN_MS = MODEL_ATTEMPT_MS;
-/** Total live budget for the full 10-model chain: 3 Gemini + 7 OpenRouter models, 5s each (50s). */
+/** Total live budget for the full 8-model chain: 1 Gemini + 7 OpenRouter models, 5s each (40s). */
 export const RESPONSE_TIMEOUT_MS = MODEL_ATTEMPT_MS * (GEMINI_MODELS.length + FREE_MODELS.length);
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
@@ -267,7 +314,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         temperature: TEMPERATURE,
         presence_penalty: PRESENCE_PENALTY,
         frequency_penalty: FREQUENCY_PENALTY,
-        messages: adaptForModel(opts.messages, model),
+        messages: adaptForModel(sanitizeConversation(opts.messages), model),
         // Native web grounding, only when 🌐 Google Search is ON.
         ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
       }),
@@ -377,7 +424,7 @@ export function thinkingBudgetFor(model: string): number | undefined {
 export function toGeminiBody(messages: ChatMessage[], model: string = GEMINI_MODELS[0]): GeminiBody {
   const systemText: string[] = [];
   const contents: GeminiBody["contents"] = [];
-  for (const message of messages) {
+  for (const message of sanitizeConversation(messages)) {
     if (message.role === "system") {
       const text =
         typeof message.content === "string"
