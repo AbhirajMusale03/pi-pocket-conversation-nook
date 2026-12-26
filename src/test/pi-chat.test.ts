@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
@@ -30,16 +30,15 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses the 8-model emotionally intelligent fallback chain in order", () => {
+  it("uses the 7-model emotionally intelligent fallback chain in order", () => {
     expect(FREE_MODELS).toEqual([
       "openrouter/free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
       "qwen/qwen-2.5-72b-instruct:free",
-      "deepseek/deepseek-r1-0528:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
-    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(8);
+    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(7);
   });
 
   it("merges consecutive same-role messages with a newline and keeps strict alternation", () => {
@@ -285,10 +284,11 @@ describe("Pi model fallback", () => {
     });
   });
 
-  it("gives every model attempt a strict 5-second timeout across the 8-model chain", () => {
+  it("gives every model attempt a strict timeout and caps the fast chain at 8 seconds", () => {
     expect(MODEL_ATTEMPT_MS).toBe(8_000);
     expect(FIRST_TOKEN_MS).toBe(8_000);
     expect(RESPONSE_TIMEOUT_MS).toBe(45_000);
+    expect(FAST_CHAIN_BUDGET_MS).toBe(8_000);
   });
 
   it("tries Gemini gemini-2.5-flash first, then falls back to OpenRouter", async () => {

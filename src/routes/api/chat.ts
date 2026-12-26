@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
 
 import {
@@ -23,7 +22,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, completeWithBackup, resolveProviderKeys, sanitizeConversation, streamWithBackup, FAST_CHAIN_BUDGET_MS, type ProviderSkip } from "@/lib/pi/openrouter";
+import { completeWithBackup, resolveProviderKeys, sanitizeConversation, FAST_CHAIN_BUDGET_MS, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -33,11 +32,10 @@ import {
   searchNote,
   wantsPersonStudy,
   wantsSearch,
-  webSearch,
+  webSearchSafe,
   type SearchOutcome,
   type SearchResult,
 } from "@/lib/pi/search";
-import type { PiUIMessage } from "@/lib/pi/types";
 
 const bodySchema = z.object({
   id: z.string().max(100).optional(),
@@ -94,18 +92,6 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
   }
   const brief = results.map((result) => `${result.title}: ${result.snippet}`).join(" ");
   return { query: query || "your location", results, brief };
-}
-
-/** Joins live web search and place results so both show inside the reflection pill. */
-function mergeOutcomes(a: SearchOutcome | null, b: SearchOutcome | null): SearchOutcome | null {
-  if (!a) return b;
-  if (!b) return a;
-  const seen = new Set<string>();
-  const results = [...a.results, ...b.results]
-    .filter((result) => (seen.has(result.url) ? false : (seen.add(result.url), true)))
-    .slice(0, 10);
-  const brief = [a.brief, b.brief].filter(Boolean).join(" ");
-  return { query: `${a.query} · ${b.query}`, results, brief };
 }
 
 /** Vercel serverless function limit for /api/chat (seconds). */
@@ -175,14 +161,11 @@ async function handleChatPost(request: Request): Promise<Response> {
         const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),
           doSearch
-            ? webSearch(userText, {
+            ? webSearchSafe(userText, {
                 recent: recentTexts,
                 firecrawl: firecrawlKey
                   ? { apiKey: firecrawlKey, lovableKey: process.env["LOVABLE_API_KEY"] }
                   : undefined,
-              }).catch((e: unknown): SearchOutcome | null => {
-                console.error("[pi] search failed", e);
-                return null;
               })
             : Promise.resolve(null),
           resolveLiveLocation(request.headers, parsed.location).catch(() => ({ ...DEFAULT_LOCATION })),
@@ -199,7 +182,6 @@ async function handleChatPost(request: Request): Promise<Response> {
         const placeOutcome = locationQuery
           ? buildPlaceOutcome(liveLocation, place?.places ?? [], placeQuery)
           : null;
-        const sourcesOutcome = mergeOutcomes(found, placeOutcome);
         if (found) links.notes.push(searchNote(found));
         if (placeOutcome) links.notes.push(locationContext);
         // Live facts go into both the system prompt and the latest user message so the model always sees them,
@@ -226,120 +208,46 @@ async function handleChatPost(request: Request): Promise<Response> {
           ),
         );
         const origin = request.headers.get("origin") ?? undefined;
-        const jsonMode =
-          parsed.stream === false ||
-          parsed.singlePacket === true ||
-          parsed.responseType === "json" ||
-          parsed.responseType === "single" ||
-          parsed.responseType === "single-packet";
-
-        if (jsonMode) {
-          const skips: ProviderSkip[] = [];
-          try {
-            const result = await completeWithBackup({
-              apiKey: openRouterKey,
-              geminiApiKey: geminiKey,
-              preferredModel: parsed.model,
-              search: doSearch,
-              messages: chatMessages,
-              signal: request.signal,
-              referer: origin,
-              totalTimeoutMs: FAST_CHAIN_BUDGET_MS,
-              onSkip: (skip) => {
-                skips.push(skip);
-              },
-            });
-            return new Response(
-              JSON.stringify({
-                reply: result.text,
-                text: result.text,
-                content: result.text,
-                message: result.text,
-                model: result.model,
-                skipped: skips,
-                providerStatus: { skipped: skips },
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            );
-          } catch (error) {
-            const aborted =
-              request.signal.aborted ||
-              (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
-            if (!aborted) console.error("[pi] chat error", error);
-            return jsonReply({
-              reply: "",
-              text: "",
-              content: "",
-              message: "",
-              error: aborted ? "Connection stopped." : "Connection failed.",
-              skipped: skips,
-            });
-          }
+        // Always answer with one clean, non-streaming HTTP 200 JSON packet so an
+        // upstream stream error can never crash the serverless process with a 502.
+        const skips: ProviderSkip[] = [];
+        try {
+          const result = await completeWithBackup({
+            apiKey: openRouterKey,
+            geminiApiKey: geminiKey,
+            preferredModel: parsed.model,
+            search: doSearch,
+            messages: chatMessages,
+            signal: request.signal,
+            referer: origin,
+            totalTimeoutMs: FAST_CHAIN_BUDGET_MS,
+            onSkip: (skip) => {
+              skips.push(skip);
+            },
+          });
+          return jsonReply({
+            reply: result.text,
+            text: result.text,
+            content: result.text,
+            message: result.text,
+            model: result.model,
+            skipped: skips,
+            providerStatus: { skipped: skips },
+          });
+        } catch (error) {
+          const aborted =
+            request.signal.aborted ||
+            (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
+          if (!aborted) console.error("[pi] chat error", error);
+          return jsonReply({
+            reply: "",
+            text: "",
+            content: "",
+            message: "",
+            error: aborted ? "Connection stopped." : "Connection failed.",
+            skipped: skips,
+          });
         }
-
-        const stream = createUIMessageStream<PiUIMessage>({
-          execute: async ({ writer }) => {
-            const textId = crypto.randomUUID();
-            let started = false;
-            const skips: ProviderSkip[] = [];
-            const writeSkips = () => {
-              if (skips.length === 0) return;
-              writer.write({ type: "data-providerStatus", data: { skipped: skips } });
-            };
-            writer.write({ type: "start" });
-            if (sourcesOutcome) {
-              writer.write({
-                type: "data-sources",
-                data: {
-                  query: sourcesOutcome.query,
-                  brief: sourcesOutcome.brief ?? "",
-                  results: sourcesOutcome.results.map(({ title, url, source }) => ({ title, url, source })),
-                },
-              });
-            }
-            try {
-              await streamWithBackup({
-                apiKey: openRouterKey,
-                geminiApiKey: geminiKey,
-                preferredModel: parsed.model,
-                search: doSearch,
-                messages: chatMessages,
-                signal: request.signal,
-                referer: origin,
-                onSkip: (skip) => {
-                  skips.push(skip);
-                },
-                onDelta: (delta) => {
-                  if (!started) {
-                    writer.write({ type: "text-start", id: textId });
-                    started = true;
-                  }
-                  writer.write({ type: "text-delta", id: textId, delta });
-                },
-              });
-            } catch (error) {
-              // A stopped or replaced stream (e.g. while editing a message) ends quietly,
-              // with no technical error shown, so the next fresh reply starts clean.
-              const aborted =
-                request.signal.aborted ||
-                (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
-              if (!aborted) {
-                writeSkips();
-                throw error;
-              }
-            }
-            writeSkips();
-            if (started) writer.write({ type: "text-end", id: textId });
-            writer.write({ type: "finish" });
-          },
-          onError: (error) => {
-            if (error instanceof OpenRouterError && error.partial) return error.message;
-            console.error("[pi] chat error", error);
-            return "Connection failed.";
-          },
-        });
-
-        return createUIMessageStreamResponse({ stream });
 }
 
 export const Route = createFileRoute("/api/chat")({

@@ -1233,6 +1233,34 @@ export async function webSearch(
   return { query, results, brief: synthesizeBrief(query, results) };
 }
 
+/** Strict upper bound for live research inside /api/chat (ms). */
+export const SEARCH_TIMEOUT_MS = 2_000;
+
+/**
+ * Safe web search for /api/chat. It never throws and never waits more than 2 seconds.
+ * On timeout or failure it returns null so the caller silently uses empty context.
+ */
+export async function webSearchSafe(
+  text: string,
+  opts: { fetchImpl?: typeof fetch; firecrawl?: FirecrawlConfig | undefined; recent?: string[] } = {},
+): Promise<SearchOutcome | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), SEARCH_TIMEOUT_MS);
+    });
+    const search = webSearch(text, opts).catch((error: unknown) => {
+      console.warn("[pi] search failed", error);
+      return null;
+    });
+    return await Promise.race([search, timeout]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Context passed to Pi's OpenRouter prompt                            */
 /* ------------------------------------------------------------------ */

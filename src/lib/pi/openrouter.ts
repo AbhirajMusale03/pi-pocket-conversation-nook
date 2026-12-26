@@ -44,7 +44,6 @@ export const FREE_MODELS = [
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
   "qwen/qwen-2.5-72b-instruct:free",
-  "deepseek/deepseek-r1-0528:free",
 ] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
@@ -289,7 +288,7 @@ export function isRetriableStatus(status: number): boolean {
 /** Total live budget for the parallel groups, capped at 8s so Vercel never times out. */
 export const RESPONSE_TIMEOUT_MS = 45_000;
 /** Total upstream wait for the fast single-packet chain (ms), so /api/chat never hits a gateway timeout. */
-export const FAST_CHAIN_BUDGET_MS = 8_500;
+export const FAST_CHAIN_BUDGET_MS = 8_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
