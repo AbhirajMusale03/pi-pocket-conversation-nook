@@ -36,7 +36,7 @@ describe("Pi model fallback", () => {
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
       "qwen/qwen-2.5-72b-instruct:free",
-      "nousresearch/hermes-3-llama-3.1-405b:free",
+      "deepseek/deepseek-r1-0528:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
     expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(8);

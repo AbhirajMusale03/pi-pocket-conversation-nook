@@ -23,7 +23,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, completeWithBackup, resolveProviderKeys, sanitizeConversation, streamWithBackup, RESPONSE_TIMEOUT_MS, type ProviderSkip } from "@/lib/pi/openrouter";
+import { OpenRouterError, completeWithBackup, resolveProviderKeys, sanitizeConversation, streamWithBackup, FAST_CHAIN_BUDGET_MS, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -108,10 +108,18 @@ function mergeOutcomes(a: SearchOutcome | null, b: SearchOutcome | null): Search
   return { query: `${a.query} · ${b.query}`, results, brief };
 }
 
-export const Route = createFileRoute("/api/chat")({
-  server: {
-    handlers: {
-      POST: async ({ request }) => {
+/** Vercel serverless function limit for /api/chat (seconds). */
+export const maxDuration = 60;
+
+/** Clean HTTP 200 JSON response helper, so the client never sees a gateway error. */
+function jsonReply(body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+async function handleChatPost(request: Request): Promise<Response> {
         // No scripted reply lives here: an unusable request just fails cleanly.
         const invalidRequest = (status = 400) => new Response(null, { status });
         let parsed: z.infer<typeof bodySchema>;
@@ -236,7 +244,7 @@ export const Route = createFileRoute("/api/chat")({
               messages: chatMessages,
               signal: request.signal,
               referer: origin,
-              totalTimeoutMs: RESPONSE_TIMEOUT_MS,
+              totalTimeoutMs: FAST_CHAIN_BUDGET_MS,
               onSkip: (skip) => {
                 skips.push(skip);
               },
@@ -257,11 +265,14 @@ export const Route = createFileRoute("/api/chat")({
             const aborted =
               request.signal.aborted ||
               (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
-            if (aborted) return new Response(JSON.stringify({ error: "Connection failed." }), { status: 503, headers: { "content-type": "application/json" } });
-            console.error("[pi] chat error", error);
-            return new Response(JSON.stringify({ error: "Connection failed.", skipped: skips }), {
-              status: 502,
-              headers: { "content-type": "application/json" },
+            if (!aborted) console.error("[pi] chat error", error);
+            return jsonReply({
+              reply: "",
+              text: "",
+              content: "",
+              message: "",
+              error: aborted ? "Connection stopped." : "Connection failed.",
+              skipped: skips,
             });
           }
         }
@@ -329,6 +340,29 @@ export const Route = createFileRoute("/api/chat")({
         });
 
         return createUIMessageStreamResponse({ stream });
+}
+
+export const Route = createFileRoute("/api/chat")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        // Rock-solid wrapper: /api/chat never crashes with 500/502/503.
+        try {
+          return await handleChatPost(request);
+        } catch (error) {
+          const aborted =
+            request.signal.aborted ||
+            (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
+          if (!aborted) console.error("[pi] chat fatal error", error);
+          return jsonReply({
+            reply: "",
+            text: "",
+            content: "",
+            message: "",
+            error: aborted ? "Connection stopped." : "Connection failed.",
+            skipped: [],
+          });
+        }
       },
     },
   },

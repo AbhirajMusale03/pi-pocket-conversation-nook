@@ -379,35 +379,48 @@ function compactWireMessages(messages: WireMessage[], limit: number): WireMessag
 }
 
 async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const delays = [0, 400, 900, 1600, 2500];
+  // Up to 3 silent background retries for transient mobile/tablet network hiccups.
+  const RETRY_DELAYS = [600, 1400, 2400];
   const CLIENT_TIMEOUT_MS = 45000;
-  const RETRY_STATUSES = new Set([408, 425, 429, 499, 500, 502, 503, 504]);
+  const RETRY_STATUSES = new Set([499, 502, 503]);
+  const isTimeoutError = (error: unknown) => error instanceof Error && error.name === "TimeoutError";
   let lastError: unknown;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+  for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt - 1]));
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(new Error("timeout")), CLIENT_TIMEOUT_MS);
     const externalSignal = init?.signal ?? null;
     const onExternalAbort = () => controller.abort(externalSignal?.reason);
     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    const cleanup = () => {
+      window.clearTimeout(timeoutId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    };
     try {
       const response = await fetch(input, { ...init, signal: controller.signal });
-      window.clearTimeout(timeoutId);
       if (!response.ok) {
         lastError = new Error(`HTTP ${response.status}`);
-        externalSignal?.removeEventListener("abort", onExternalAbort);
+        cleanup();
         if (!RETRY_STATUSES.has(response.status)) throw lastError;
         continue;
       }
       const contentType = response.headers.get("content-type") ?? "";
       if (contentType.includes("application/json")) {
         const json = (await response.json()) as Record<string, unknown>;
+        cleanup();
         const text =
           (typeof json["reply"] === "string" && json["reply"]) ||
           (typeof json["text"] === "string" && json["text"]) ||
           (typeof json["content"] === "string" && json["content"]) ||
           (typeof json["message"] === "string" && json["message"]) ||
           "";
+        // A 200 packet with no reply text (e.g. every live provider was busy) is
+        // treated as transient, so the retry loop runs quietly in the background.
+        if (!text) {
+          lastError = new Error("Connection failed.");
+          if (externalSignal?.aborted) throw lastError;
+          continue;
+        }
         const id =
           typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
             ? crypto.randomUUID()
@@ -421,19 +434,20 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
         ]
           .map((line) => line + "\n\n")
           .join("");
-        externalSignal?.removeEventListener("abort", onExternalAbort);
         return new Response(sse, {
           status: 200,
           headers: { "content-type": "text/event-stream" },
         });
       }
-      externalSignal?.removeEventListener("abort", onExternalAbort);
+      cleanup();
       return response;
     } catch (error) {
-      window.clearTimeout(timeoutId);
-      externalSignal?.removeEventListener("abort", onExternalAbort);
+      cleanup();
+      if (externalSignal?.aborted) {
+        throw isTimeoutError(error) ? error : error instanceof Error ? error : new Error("aborted");
+      }
       lastError = error;
-      if (externalSignal?.aborted) throw error instanceof Error ? error : new Error("aborted");
+      // Network failures (Failed to fetch, dropped mobile data) retry silently.
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Connection failed.");

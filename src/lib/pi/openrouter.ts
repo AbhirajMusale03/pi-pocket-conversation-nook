@@ -44,7 +44,7 @@ export const FREE_MODELS = [
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
   "qwen/qwen-2.5-72b-instruct:free",
-  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "deepseek/deepseek-r1-0528:free",
 ] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
@@ -288,6 +288,8 @@ export function isRetriableStatus(status: number): boolean {
 }
 /** Total live budget for the parallel groups, capped at 8s so Vercel never times out. */
 export const RESPONSE_TIMEOUT_MS = 45_000;
+/** Total upstream wait for the fast single-packet chain (ms), so /api/chat never hits a gateway timeout. */
+export const FAST_CHAIN_BUDGET_MS = 8_500;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -940,43 +942,51 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
     if (opts.signal?.aborted) throw error;
   };
 
-  // 1. Gemini sequentially with fast 3.5s timeouts.
-  if (geminiKey) {
-    for (const model of GEMINI_MODELS) {
-      if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 250) break;
-      const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, (liveOpts.deadline as number) - Date.now()));
-      try {
-        const r = await completeGeminiOnce(model, geminiKey, { ...liveOpts, firstTokenMs: cap });
-        return { model: r.model, text: r.text, search: opts.search as boolean };
-      } catch (error) {
-        keepAbort(error);
-        remember(error, "Gemini was unavailable.");
-        opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
-        console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
-      }
+  // Every attempt shares the remaining wall-clock budget evenly, so the whole
+  // fast chain finishes inside totalTimeoutMs (8.5s for /api/chat).
+  const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
+  const openRouterModels = openRouterKey ? [...FREE_MODELS] : [];
+  let slotsLeft = geminiModels.length + openRouterModels.length + 1;
+  const nextCap = (): number => {
+    const remaining = (liveOpts.deadline ?? Date.now() + MODEL_ATTEMPT_MS) - Date.now();
+    const share = slotsLeft > 0 ? Math.floor(remaining / slotsLeft) : remaining;
+    slotsLeft = Math.max(0, slotsLeft - 1);
+    return Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, remaining, Math.max(1, share)));
+  };
+
+  // 1. Gemini sequentially, each attempt inside its share of the budget.
+  for (const model of geminiModels) {
+    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
+    const cap = nextCap();
+    try {
+      const r = await completeGeminiOnce(model, geminiKey, { ...liveOpts, firstTokenMs: cap });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "Gemini was unavailable.");
+      opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
 
-  // 2. OpenRouter sequentially with fast 3.5s timeouts.
-  if (openRouterKey) {
-    for (const model of FREE_MODELS) {
-      if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 250) break;
-      const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, (liveOpts.deadline as number) - Date.now()));
-      try {
-        const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search: !!opts.search });
-        return { model: r.model, text: r.text, search: opts.search as boolean };
-      } catch (error) {
-        keepAbort(error);
-        remember(error, "OpenRouter free models were unavailable.");
-        opts.onSkip?.({ provider: "OpenRouter", model, status: error instanceof OpenRouterError ? error.status : 503 });
-        console.warn(`[pi] ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
-      }
+  // 2. OpenRouter sequentially, each attempt inside its share of the budget.
+  for (const model of openRouterModels) {
+    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
+    const cap = nextCap();
+    try {
+      const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search: !!opts.search });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "OpenRouter free models were unavailable.");
+      opts.onSkip?.({ provider: "OpenRouter", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
 
   // 3. Zero-503 final safety net: key-free Pollinations openai-fast.
   try {
-    const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, liveOpts.deadline !== undefined ? (liveOpts.deadline as number) - Date.now() : MODEL_ATTEMPT_MS));
+    const cap = nextCap();
     const r = await completePollinationsOnce({ ...liveOpts, firstTokenMs: cap });
     return { model: r.model, text: r.text, search: opts.search as boolean };
   } catch (error) {
