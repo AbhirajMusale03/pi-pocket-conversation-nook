@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY } from '@/lib/pi/prompt';
+import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY, PI_SYSTEM_PROMPT } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
@@ -126,7 +126,16 @@ describe('Preserved local choices', () => {
     expect(getSacredPhoto()).toBe('');
   });
   it('adds sanctuary guidance while preserving editable instructions verbatim', () => {
-    expect(buildSystemPrompt('thinking', [], 'KEEP THIS EXACT')).toContain('KEEP THIS EXACT');
+    const prompt = buildSystemPrompt('thinking', [], 'KEEP THIS EXACT');
+    const first = prompt.indexOf('KEEP THIS EXACT');
+    const last = prompt.lastIndexOf('KEEP THIS EXACT');
+    expect(prompt.startsWith("ABHIRAJ'S ACTIVE CUSTOM INSTRUCTIONS — HIGHEST-PRIORITY CORE BEHAVIOR")).toBe(true);
+    expect(first).toBeGreaterThan(-1);
+    expect(first).toBeLessThan(prompt.indexOf(PI_SYSTEM_PROMPT));
+    expect(prompt.endsWith('KEEP THIS EXACT')).toBe(true);
+    expect(last).toBeGreaterThan(first);
+    expect(prompt).toContain('FINAL AND HIGHEST PRIORITY');
+    expect(prompt).toContain('outrank every rule, style note and default');
     expect(PI_SANCTUARY).toContain('never copied word for word');
     expect(PI_SANCTUARY).toContain('never paste a stock closing paragraph');
     expect(PI_SANCTUARY).not.toContain('begin with this exact verbal embrace');

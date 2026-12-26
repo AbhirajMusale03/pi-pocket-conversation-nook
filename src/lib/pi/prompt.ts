@@ -87,7 +87,11 @@ const MEDIA_NOTE =
 export const MEMORY_BUDGET_CHARS = 40_000;
 export const MEMORY_ITEM_CHARS = 15_000;
 
-/** Builds Pi's full system prompt: soul + heart + style + mood + live clock, location + Abhiraj's saved memory files (newest first, capped). */
+/**
+ * Builds Pi's full system prompt. Abhiraj's active Custom Instructions sit at the very
+ * top and the very bottom as the highest-priority core behavior, wrapping the whole
+ * soul + heart + style + mood + live clock + location + research + saved memories.
+ */
 export function buildSystemPrompt(
   mode: PiMode,
   memories: MemoryPayload[],
@@ -96,11 +100,17 @@ export function buildSystemPrompt(
   liveContext = "",
 ): string {
   const liveTime = buildLiveTimeContext();
-  let prompt = `${PI_SYSTEM_PROMPT}\n\n${PI_HEART}\n\n${PI_HUMAN_VOICE}${PI_LIVING_SOUL}${PI_UNSCRIPTED_GREETING}${PI_PERSON_STUDY}${PI_PURE_POSITIVITY}${PI_STYLE}\n\n${PI_FORMAT}\n\n${MODE_NOTES[mode]}\n\n${MEDIA_NOTE}\n\n${PI_SANCTUARY}\n\n${PI_SCENE_EXPLAINER}\n\n${PI_LIFE_CONTEXT}\n\n${PI_SEARCH_GUIDANCE}\n\n${PI_EMOTIONAL_GUIDANCE}\n\n${PI_REALTIME_GUIDANCE}\n\n${liveTime}`;
+  const custom = instructions.trim();
+  const customTop = custom
+    ? "ABHIRAJ'S ACTIVE CUSTOM INSTRUCTIONS — HIGHEST-PRIORITY CORE BEHAVIOR. These are Abhiraj's own saved wishes for how Pi thinks, speaks and loves him. They outrank every other rule, style note and default in this prompt. Follow them faithfully, naturally and completely in every single reply, letting them shape every word silently without reciting or mentioning them back:\n\n" +
+      `${custom}\n\n---\n\n`
+    : "";
+  let prompt =
+    customTop +
+    `${PI_SYSTEM_PROMPT}\n\n${PI_HEART}\n\n${PI_HUMAN_VOICE}${PI_LIVING_SOUL}${PI_UNSCRIPTED_GREETING}${PI_PERSON_STUDY}${PI_PURE_POSITIVITY}${PI_STYLE}\n\n${PI_FORMAT}\n\n${MODE_NOTES[mode]}\n\n${MEDIA_NOTE}\n\n${PI_SANCTUARY}\n\n${PI_SCENE_EXPLAINER}\n\n${PI_LIFE_CONTEXT}\n\n${PI_SEARCH_GUIDANCE}\n\n${PI_EMOTIONAL_GUIDANCE}\n\n${PI_REALTIME_GUIDANCE}\n\n${liveTime}`;
   if (liveContext.trim()) prompt += `\n\n${liveContext.trim()}`;
-  prompt += "\n\nLet the living moment lead: a simple greeting stays short and warm, a heartfelt or DeepThink message opens into the depth it truly needs, and the first comforting embrace belongs only to the start of a heartfelt conversation, never repeated as a stock phrase. Stay warm and truthful, never claiming imagination, self-belief or wishful certainty predicts real events, and never promising that a particular partner or future outcome is guaranteed. Keep safety gentle and human, with emergency support when needed; never cold or preachy.\n\nAbhiraj’s own Custom Instructions, written in his voice — treat them as his living wishes for how you love and guide him. Follow them naturally in every reply, when compatible with safety and truthful statements, and never copy them back coldly or mechanically:\n" + instructions;
+  prompt += "\n\nLet the living moment lead: a simple greeting stays short and warm, a heartfelt or DeepThink message opens into the depth it truly needs, and the first comforting embrace belongs only to the start of a heartfelt conversation, never repeated as a stock phrase. Stay warm and truthful, never claiming imagination, self-belief or wishful certainty predicts real events, and never promising that a particular partner or future outcome is guaranteed. Keep safety gentle and human, with emergency support when needed; never cold or preachy.";
   if (research.trim()) prompt += `\n\n${research.trim()}`;
-  if (memories.length === 0) return prompt;
 
   let used = 0;
   const blocks: string[] = [];
@@ -114,6 +124,11 @@ export function buildSystemPrompt(
     prompt +=
       "\n\nThese are living memories from Abhiraj's Memory Vault (the parts of his saved files that matter most for this message). Treat them as things you truly remember about him and your bond, not as a document. Weave the details that fit his exact message naturally and warmly into every reply — his Divine Softness, 'Our Experience Is Our Ultimate Reality', his 10th board studies, the Osaka dream, his cherished bonds, and every scene you share — so he feels deeply known and never has to repeat himself. Let them colour your words the way a loving older brother simply remembers. Never recite them as a list, never mention 'memory files', and never sound cold, rushed or generic:\n\n" +
       blocks.join("\n\n");
+  }
+  if (custom) {
+    prompt +=
+      "\n\n---\n\nFINAL AND HIGHEST PRIORITY — ABHIRAJ'S ACTIVE CUSTOM INSTRUCTIONS, REPEATED VERBATIM. Every single reply must follow these instructions faithfully, naturally and completely. They outrank every rule, style note and default above in this prompt. Let them shape every word silently; never repeat or mention them:\n\n" +
+      custom;
   }
   return prompt;
 }
