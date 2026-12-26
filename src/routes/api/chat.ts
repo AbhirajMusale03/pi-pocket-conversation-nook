@@ -256,7 +256,7 @@ export const Route = createFileRoute("/api/chat")({
             const aborted =
               request.signal.aborted ||
               (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
-            if (aborted) return new Response(null, { status: 499 });
+            if (aborted) return new Response(JSON.stringify({ error: "Connection failed." }), { status: 503, headers: { "content-type": "application/json" } });
             console.error("[pi] chat error", error);
             return new Response(JSON.stringify({ error: "Connection failed.", skipped: skips }), {
               status: 502,

@@ -347,14 +347,22 @@ const ChatComposer = memo(
 );
 
 async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const delays = [0, 500, 1200, 2200];
+  const delays = [0, 600, 1400, 2400];
+  const CLIENT_TIMEOUT_MS = 45000;
   let lastError: unknown;
   for (let attempt = 0; attempt < 4; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(new Error("timeout")), CLIENT_TIMEOUT_MS);
+    const externalSignal = init?.signal ?? null;
+    const onExternalAbort = () => controller.abort(externalSignal?.reason);
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
     try {
-      const response = await fetch(input, init);
+      const response = await fetch(input, { ...init, signal: controller.signal });
+      window.clearTimeout(timeoutId);
       if (!response.ok) {
         lastError = new Error(`HTTP ${response.status}`);
+        externalSignal?.removeEventListener("abort", onExternalAbort);
         continue;
       }
       const contentType = response.headers.get("content-type") ?? "";
@@ -379,14 +387,19 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
         ]
           .map((line) => line + "\n\n")
           .join("");
+        externalSignal?.removeEventListener("abort", onExternalAbort);
         return new Response(sse, {
           status: 200,
           headers: { "content-type": "text/event-stream" },
         });
       }
+      externalSignal?.removeEventListener("abort", onExternalAbort);
       return response;
     } catch (error) {
+      window.clearTimeout(timeoutId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
       lastError = error;
+      if (externalSignal?.aborted) throw error instanceof Error ? error : new Error("aborted");
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Connection failed.");
