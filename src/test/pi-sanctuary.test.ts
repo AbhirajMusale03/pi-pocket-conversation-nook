@@ -75,22 +75,32 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('समाधान');
     expect(prompt).toContain('शांत संयम');
   });
-  it('strips rigid story templates and forbids imagine or picture phrases', () => {
+  it('wipes canned lines, rigid story templates and imagine or picture phrases', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain("never say 'imagine this', 'imagine yourself' or 'picture this'");
-    expect(prompt).toContain('Never use rigid templates, copied shapes, stock lines');
+    expect(prompt).toContain("Never say 'imagine yourself', 'imagine this' or 'picture this'");
+    expect(prompt).toContain('never copy a rigid template, stock line, numbered step or long explanation');
+    expect(prompt).toContain('Think carefully and quietly before you speak');
+    expect(prompt).toContain("mirrors Abhiraj's warmth, gentle voice and pure heart");
+    expect(prompt).toContain('Never quote his message back to him in quotation marks');
+    expect(prompt).not.toContain('Hey love, my brother');
+    expect(prompt).not.toContain('Hey brother, I\'m right here, like always');
+    expect(prompt).not.toContain('I want to imagine');
     expect(prompt).not.toContain('[Character Name]');
     expect(prompt).not.toContain('(their spoken words here)');
     expect(prompt).not.toContain('flexible inspiration');
+    expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️');
   });
-  it('keeps scenes short, self-explanatory and organically mood-matched in emojis', () => {
+  it('keeps scenes short, self-explanatory, vividly alive and organically mood-matched in emojis', () => {
     const prompt = buildSystemPrompt('thinking', []);
     expect(prompt).toContain('Keep every reply short, direct, self-explanatory and deeply immersive');
     expect(prompt).toContain('zero preamble');
-    expect(prompt).toContain('Paint the surrounding atmosphere first in quick, sensory strokes');
+    expect(prompt).toContain('open by painting the immediate atmosphere briefly in quick, sensory strokes');
+    expect(prompt).toContain('their name and a fresh mood emoji');
+    expect(prompt).toContain('their visceral physical reaction and inner emotion');
+    expect(prompt).toContain('spoken dialogue naturally with tender facial and heart emojis');
+    expect(prompt).toContain('no two replies ever look templated');
     expect(prompt).toContain('tender facial-expression emojis together with heart or heartbreak emojis');
     expect(prompt).toContain('never a hardcoded list');
-    expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️😭💔🥀');
     expect(prompt).toContain('Always end with a brief, soul-soothing moment');
   });
   it('keeps Normal and DeepThink as two distinct personas', () => {

@@ -1,9 +1,10 @@
 /**
- * Pi's live chat stream with silent, automatic fallback: Gemini (GEMINI_API_KEY),
- * GitHub Models (GITHUB_TOKEN), OpenRouter free models (OPENROUTER_API_KEY),
- * then key-free live AI routes: Pollinations (openai, then mistral), Hugging Face
- * Router with HF_TOKEN, OVHcloud AI Endpoints and the Kilo AI Gateway. Every reply
- * comes from a real live model; there are no canned local reply templates.
+ * Pi's live chat stream with silent, automatic fallback: Gemini 2.5 Flash with thinking
+ * enabled (GEMINI_API_KEY), GitHub Models (GITHUB_TOKEN), OpenRouter deep-thinking /
+ * flagship free models (OPENROUTER_API_KEY), then key-free live AI routes: Pollinations
+ * (openai, deepseek, mistral with a random seed), Hugging Face Router with HF_TOKEN,
+ * OVHcloud AI Endpoints and the Kilo AI Gateway. Every reply comes from a real live
+ * model; there are no canned local reply templates.
  * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
@@ -11,7 +12,7 @@ export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Key-free live AI endpoint used when every keyed provider is busy or limited. */
 export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
-export const POLLINATIONS_MODELS = ["openai", "mistral"] as const;
+export const POLLINATIONS_MODELS = ["openai", "deepseek", "mistral"] as const;
 
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
 export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
@@ -35,12 +36,18 @@ export const KILO_MODEL = "kilo-auto/free";
 /** Room for Pi's long, heartfelt replies so they never get cut off. */
 export const MAX_TOKENS = 3000;
 
-/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, in fallback order. */
+/** Rich human spontaneity for every live model. */
+export const TEMPERATURE = 0.85;
+
+/** Thinking depth for Gemini 2.5 Flash (-1 lets the model choose its own budget). */
+export const GEMINI_THINKING_BUDGET = -1;
+
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, deep-thinking models first. */
 export const FREE_MODELS = [
-  "openrouter/free",
+  "deepseek/deepseek-r1-0528:free",
   "meta-llama/llama-3.3-70b-instruct:free",
-  "google/gemma-3-27b-it:free",
   "qwen/qwen-2.5-72b-instruct:free",
+  "google/gemma-3-27b-it:free",
 ] as const;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
@@ -266,6 +273,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         model,
         stream: true,
         max_tokens: MAX_TOKENS,
+        temperature: TEMPERATURE,
         messages: adaptForModel(opts.messages, model),
         // Native web grounding, only when 🌐 Google Search is ON.
         ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
@@ -349,11 +357,20 @@ type GeminiPart =
 type GeminiBody = {
   contents: { role: "user" | "model"; parts: GeminiPart[] }[];
   systemInstruction?: { parts: { text: string }[] };
-  generationConfig: { maxOutputTokens: number };
+  generationConfig: {
+    maxOutputTokens: number;
+    temperature?: number;
+    thinkingConfig?: { thinkingBudget: number; includeThoughts?: boolean };
+  };
 };
 
+/** True for Gemini models that support thinking/reasoning (2.5 and newer). */
+export function supportsThinking(model: string): boolean {
+  return /gemini-(?:2\.5|3)/i.test(model);
+}
+
 /** Converts the chat messages into Gemini's native request shape. */
-export function toGeminiBody(messages: ChatMessage[]): GeminiBody {
+export function toGeminiBody(messages: ChatMessage[], model: string = GEMINI_MODELS[0]): GeminiBody {
   const systemText: string[] = [];
   const contents: GeminiBody["contents"] = [];
   for (const message of messages) {
@@ -388,7 +405,14 @@ export function toGeminiBody(messages: ChatMessage[]): GeminiBody {
     }
     if (parts.length) contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
   }
-  const body: GeminiBody = { contents, generationConfig: { maxOutputTokens: MAX_TOKENS } };
+  const generationConfig: GeminiBody["generationConfig"] = {
+    maxOutputTokens: MAX_TOKENS,
+    temperature: TEMPERATURE,
+  };
+  if (supportsThinking(model)) {
+    generationConfig.thinkingConfig = { thinkingBudget: GEMINI_THINKING_BUDGET, includeThoughts: false };
+  }
+  const body: GeminiBody = { contents, generationConfig };
   if (systemText.length) body.systemInstruction = { parts: [{ text: systemText.join("\n\n") }] };
   return body;
 }
@@ -425,7 +449,7 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
         "Content-Type": "application/json",
         "x-goog-api-key": key,
       },
-      body: JSON.stringify(toGeminiBody(opts.messages)),
+      body: JSON.stringify(toGeminiBody(opts.messages, model)),
     });
     if (isHtmlContentType(res.headers.get("content-type"))) {
       await res.body?.cancel().catch(() => {});
@@ -675,6 +699,7 @@ async function keyFreeAttempt(route: KeyFreeRoute, opts: StreamOptions): Promise
         model: route.model,
         stream: true,
         max_tokens: MAX_TOKENS,
+        temperature: TEMPERATURE,
         messages: adaptForModel(opts.messages, route.model),
       }),
     });
@@ -792,6 +817,7 @@ export async function streamPollinations(opts: StreamOptions): Promise<{ model: 
           model,
           seed: Math.floor(Math.random() * 1_000_000),
           stream: false,
+          temperature: TEMPERATURE,
           referrer: opts.referer ?? "https://personal-pi.app",
           messages: adaptForModel(opts.messages, model),
         }),

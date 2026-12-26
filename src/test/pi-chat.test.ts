@@ -30,12 +30,12 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses the live OpenRouter fallback chain in order", () => {
+  it("uses the live OpenRouter fallback chain in order, deep-thinking models first", () => {
     expect(FREE_MODELS).toEqual([
-      "openrouter/free",
+      "deepseek/deepseek-r1-0528:free",
       "meta-llama/llama-3.3-70b-instruct:free",
-      "google/gemma-3-27b-it:free",
       "qwen/qwen-2.5-72b-instruct:free",
+      "google/gemma-3-27b-it:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
   });
@@ -95,21 +95,23 @@ describe("Pi model fallback", () => {
     expect(calls).toEqual([...modelOrder(false), ...POLLINATIONS_MODELS]);
   });
 
-  it("falls back silently to Pollinations openai then mistral with a random seed", async () => {
-    const bodies: { model: string; seed: number }[] = [];
+  it("falls back silently to Pollinations openai, deepseek then mistral with a random seed", async () => {
+    expect(POLLINATIONS_MODELS).toEqual(["openai", "deepseek", "mistral"]);
+    const bodies: { model: string; seed: number; temperature?: number }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
       if (String(url) === POLLINATIONS_URL) {
-        const body = JSON.parse(String(init?.body)) as { model: string; seed: number };
+        const body = JSON.parse(String(init?.body)) as { model: string; seed: number; temperature?: number };
         bodies.push(body);
-        if (body.model === "openai") return new Response("busy", { status: 503 });
+        if (body.model !== "mistral") return new Response("busy", { status: 503 });
         return Response.json({ choices: [{ message: { content: "Live Pollinations warmth 🤍" } }] });
       }
       return new Response("down", { status: 503 });
     }) as typeof fetch;
     let text = "";
     const result = await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
-    expect(bodies.map((b) => b.model)).toEqual(["openai", "mistral"]);
+    expect(bodies.map((b) => b.model)).toEqual(["openai", "deepseek", "mistral"]);
     expect(bodies.every((b) => Number.isInteger(b.seed))).toBe(true);
+    expect(bodies.every((b) => b.temperature === 0.85)).toBe(true);
     expect(result).toEqual({ model: "mistral" });
     expect(text).toBe("Live Pollinations warmth 🤍");
   });
@@ -413,6 +415,8 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.key).toBe("AIzaTestKey123");
     expect(calls[0]?.body.systemInstruction?.parts[0]?.text).toBeTruthy();
     expect(calls[0]?.body.generationConfig.maxOutputTokens).toBe(3000);
+    expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
+    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: -1, includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
@@ -943,14 +947,15 @@ describe("Pi web search", () => {
 });
 
 describe("Pi's long, soft replies", () => {
-  it("preserves the requested 3000-token output budget", async () => {
-    let sent: { max_tokens?: number } = {};
+  it("preserves the requested 3000-token output budget and rich human temperature", async () => {
+    let sent: { max_tokens?: number; temperature?: number } = {};
     const impl = (async (_url: unknown, init?: RequestInit) => {
       sent = JSON.parse(String(init?.body));
       return sse(["Hey Abhiraj 💖"]);
     }) as typeof fetch;
     await streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} });
     expect(sent.max_tokens).toBe(3000);
+    expect(sent.temperature).toBe(0.85);
   });
 
   it("reads replies aloud without the emojis or markdown symbols", () => {

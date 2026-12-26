@@ -121,11 +121,12 @@ export const Route = createFileRoute("/api/chat")({
           return invalidRequest();
         }
 
-        // GEMINI_API_KEY (gemini-2.5-flash, then gemini-2.0-flash) is tried first, then
-        // GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (openrouter/free, Llama 3.3 70B,
-        // Gemma 3 27B, Qwen 2.5 72B), then key-free live AI: Pollinations (openai, mistral with
-        // a random seed), Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo.
-        // Every live model gets a generous 25s deadline and fallback is silent and automatic.
+        // GEMINI_API_KEY (gemini-2.5-flash with thinking enabled, then gemini-2.0-flash) is
+        // tried first, then GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (DeepSeek R1 0528,
+        // Llama 3.3 70B, Qwen 2.5 72B, Gemma 3 27B), then key-free live AI: Pollinations
+        // (openai, deepseek, mistral with a random seed), Hugging Face Router (HF_TOKEN),
+        // OVHcloud AI Endpoints and Kilo. Every live model gets a 25s deadline, temperature
+        // 0.85 for human spontaneity, and fallback is silent and automatic.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
