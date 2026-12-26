@@ -28,26 +28,43 @@ export const TEMPERATURE = 0.85;
 export const PRESENCE_PENALTY = 0.7;
 export const FREQUENCY_PENALTY = 0.6;
 
-/** Fast, responsive thinking depth for Gemini 2.5 Flash (replies stay under ~3s). */
-export const GEMINI_THINKING_BUDGET = 256;
+/** Thinking is off for gemini-2.5-flash so it answers instantly (parallel race). */
+export const GEMINI_THINKING_BUDGET = 0;
 /** Thinking is off for gemini-2.5-flash-lite so it answers almost instantly. */
 export const GEMINI_LITE_THINKING_BUDGET = 0;
 
-/** Live OpenRouter chain used when OPENROUTER_API_KEY is set, emotionally intelligent free models first. */
+/** Fast parallel Group 1 models (0–4s race): 2 Gemini + 2 OpenRouter. */
+export const GROUP1_MODELS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "openrouter/free",
+  "meta-llama/llama-3.3-70b-instruct:free",
+] as const;
+/** Fast parallel Group 2 models (only if Group 1 fails within 4s). */
+export const GROUP2_MODELS = [
+  "google/gemma-3-27b-it:free",
+  "qwen/qwen-2.5-72b-instruct:free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "openai/gpt-oss-120b:free",
+] as const;
+/** Aliases kept for compatibility with different naming. */
+export const GROUP_1_MODELS = GROUP1_MODELS;
+export const GROUP_2_MODELS = GROUP2_MODELS;
+export const PARALLEL_GROUP_1 = GROUP1_MODELS;
+export const PARALLEL_GROUP_2 = GROUP2_MODELS;
+
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set (fast parallel groups). */
 export const FREE_MODELS = [
   "openrouter/free",
-  "nousresearch/hermes-3-llama-3.1-405b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
   "qwen/qwen-2.5-72b-instruct:free",
-  "deepseek/deepseek-r1-0528:free",
-  "mistralai/mistral-small-3.1-24b-instruct:free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
   "openai/gpt-oss-120b:free",
-  "openai/gpt-oss-20b:free",
 ] as const;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
+export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
@@ -278,9 +295,9 @@ export type ProviderSkip = {
   status: number;
 };
 
-/** Strict per-model timeout for every attempt (5s): timeout, 429 or any error steps to the next model. */
-export const MODEL_ATTEMPT_MS = 5_000;
-/** First-visible-token deadline for each live model attempt (5s). */
+/** Strict per-model timeout for every attempt (4s): timeout, 429 or any error steps to the next model. */
+export const MODEL_ATTEMPT_MS = 4_000;
+/** First-visible-token deadline for each live model attempt (4s). */
 export const FIRST_TOKEN_MS = MODEL_ATTEMPT_MS;
 /** HTTP statuses that fail over to the next model at once, with no wait. */
 export const RETRIABLE_STATUSES: readonly number[] = [429, 500, 502, 503, 504];
@@ -288,8 +305,8 @@ export const RETRIABLE_STATUSES: readonly number[] = [429, 500, 502, 503, 504];
 export function isRetriableStatus(status: number): boolean {
   return RETRIABLE_STATUSES.includes(status);
 }
-/** Total live budget for the 12-model chain, capped at 45s so it fits inside the client timeout. */
-export const RESPONSE_TIMEOUT_MS = 45_000;
+/** Total live budget for the parallel groups, capped at 8s so Vercel never times out. */
+export const RESPONSE_TIMEOUT_MS = 8_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -789,7 +806,7 @@ async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promi
   }
 }
 
-/** Single-packet reply: tries every model in the 8-model chain once, returns the first full text. */
+/** Single-packet reply: races Group 1 then Group 2 in parallel (Promise.any) within 8s. */
 export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -805,65 +822,51 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   const keepAbort = (error: unknown) => {
     if (opts.signal?.aborted) throw error;
   };
-  if (geminiKey) {
-    for (const model of GEMINI_MODELS) {
-      if (liveOpts.deadline !== undefined && liveOpts.deadline - Date.now() <= 250) break;
+  const groupTimeout = Math.min(MODEL_ATTEMPT_MS, 4_000);
+
+  const runGroup = async (models: readonly string[], search: boolean) => {
+    const attempts = models.map(async (model) => {
+      const isGemini = model.startsWith("gemini");
+      const key = isGemini ? geminiKey : openRouterKey;
+      if (!key) throw new OpenRouterError("missing key", 503);
+      const cap = Math.max(1, Math.min(groupTimeout, (liveOpts.deadline as number) - Date.now()));
       try {
-        const attemptCap = Math.min(MODEL_ATTEMPT_MS, liveOpts.firstTokenMs ?? MODEL_ATTEMPT_MS);
-        const r = await completeGeminiOnce(model, geminiKey, { ...liveOpts, firstTokenMs: attemptCap });
-        return { model: r.model, text: r.text, search: opts.search } as { model: string; text: string; search?: boolean };
+        if (isGemini) {
+          const r = await completeGeminiOnce(model, key, { ...liveOpts, firstTokenMs: cap });
+          return { model: r.model, text: r.text, search: opts.search } as { model: string; text: string; search?: boolean };
+        }
+        const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search });
+        return { model: r.model, text: r.text, search } as { model: string; text: string; search?: boolean };
       } catch (error) {
         keepAbort(error);
-        remember(error, "Gemini was unavailable.");
-        opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
-        console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+        remember(error, isGemini ? "Gemini was unavailable." : "OpenRouter free models were unavailable.");
+        opts.onSkip?.({
+          provider: isGemini ? "Gemini" : "OpenRouter",
+          model,
+          status: error instanceof OpenRouterError ? error.status : 503,
+        });
+        throw error;
       }
+    });
+    return Promise.any(attempts);
+  };
+
+  // Group 1 race.
+  if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() > 250) {
+    try {
+      return await runGroup(GROUP1_MODELS, !!opts.search);
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "Group 1 was unavailable.");
     }
   }
-  if (openRouterKey && (liveOpts.deadline === undefined || Date.now() < (liveOpts.deadline as number) - 250)) {
-    const tryPass = async (search: boolean) => {
-      const ordered = modelOrder(neededModalities(opts.messages));
-      const available = opts.availableModels ? new Set(opts.availableModels) : null;
-      const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
-      const preferred = opts.preferredModel && new Set<string>([...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS]).has(opts.preferredModel) ? opts.preferredModel : "";
-      const models = [...new Set([...(preferred ? [preferred] : []), ...filtered])];
-      for (const model of models) {
-        const remaining = liveOpts.deadline !== undefined ? (liveOpts.deadline as number) - Date.now() : Number.POSITIVE_INFINITY;
-        if (remaining <= 250) break;
-        const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, remaining));
-        try {
-          const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search });
-          return { model: r.model, text: r.text, search } as { model: string; text: string; search?: boolean };
-        } catch (error) {
-          keepAbort(error);
-          remember(error, "OpenRouter free models were unavailable.");
-          opts.onSkip?.({ provider: "OpenRouter", model, status: error instanceof OpenRouterError ? error.status : 503 });
-          console.warn(`[pi] ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
-          const pluginBlocked = search && error instanceof OpenRouterError && (error.status === 400 || error.status === 402);
-          if (pluginBlocked) {
-            // retry the whole pass without the plugin
-            throw error;
-          }
-        }
-      }
-      throw lastError ?? new OpenRouterError("OpenRouter free models were unavailable.", 503);
-    };
-    // web plugin retry
+  // Group 2 race (only if Group 1 failed within 4s).
+  if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() > 250) {
     try {
-      return await tryPass(!!opts.search);
+      return await runGroup(GROUP2_MODELS, !!opts.search);
     } catch (error) {
-      const pluginBlocked = !!opts.search && error instanceof OpenRouterError && (error.status === 400 || error.status === 402) && !(opts.signal?.aborted);
-      if (pluginBlocked && (liveOpts.deadline === undefined || (liveOpts.deadline as number) - Date.now() > 250)) {
-        try {
-          return await tryPass(false);
-        } catch (e) {
-          keepAbort(e);
-          remember(e, "OpenRouter free models were unavailable.");
-        }
-      } else {
-        keepAbort(error);
-        remember(error, "OpenRouter free models were unavailable.");
-      }
+      keepAbort(error);
+      remember(error, "Group 2 was unavailable.");
     }
   }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);

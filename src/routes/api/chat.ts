@@ -23,7 +23,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, completeWithBackup, resolveProviderKeys, sanitizeConversation, streamWithBackup, type ProviderSkip } from "@/lib/pi/openrouter";
+import { OpenRouterError, completeWithBackup, resolveProviderKeys, sanitizeConversation, streamWithBackup, RESPONSE_TIMEOUT_MS, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -236,6 +236,7 @@ export const Route = createFileRoute("/api/chat")({
               messages: chatMessages,
               signal: request.signal,
               referer: origin,
+              totalTimeoutMs: RESPONSE_TIMEOUT_MS,
               onSkip: (skip) => {
                 skips.push(skip);
               },

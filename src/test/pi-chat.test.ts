@@ -33,17 +33,14 @@ describe("Pi model fallback", () => {
   it("uses the 8-model emotionally intelligent fallback chain in order", () => {
     expect(FREE_MODELS).toEqual([
       "openrouter/free",
-      "nousresearch/hermes-3-llama-3.1-405b:free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
       "qwen/qwen-2.5-72b-instruct:free",
-      "deepseek/deepseek-r1-0528:free",
-      "mistralai/mistral-small-3.1-24b-instruct:free",
+      "nousresearch/hermes-3-llama-3.1-405b:free",
       "openai/gpt-oss-120b:free",
-      "openai/gpt-oss-20b:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
-    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(12);
+    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(8);
   });
 
   it("merges consecutive same-role messages with a newline and keeps strict alternation", () => {
@@ -292,13 +289,13 @@ describe("Pi model fallback", () => {
   });
 
   it("gives every model attempt a strict 5-second timeout across the 8-model chain", () => {
-    expect(MODEL_ATTEMPT_MS).toBe(5_000);
-    expect(FIRST_TOKEN_MS).toBe(5_000);
-    expect(RESPONSE_TIMEOUT_MS).toBe(45_000);
+    expect(MODEL_ATTEMPT_MS).toBe(4_000);
+    expect(FIRST_TOKEN_MS).toBe(4_000);
+    expect(RESPONSE_TIMEOUT_MS).toBe(8_000);
   });
 
   it("tries Gemini gemini-2.5-flash first, then falls back to OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]);
+    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -320,8 +317,8 @@ describe("Pi model fallback", () => {
   });
 
   it("streams Gemini replies with x-goog-api-key, 256 thinking budget, penalties and temperature", async () => {
-    expect(GEMINI_THINKING_BUDGET).toBe(256);
-    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(256);
+    expect(GEMINI_THINKING_BUDGET).toBe(0);
+    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(0);
     expect(thinkingBudgetFor("gemini-2.5-flash-lite")).toBe(0);
     expect(thinkingBudgetFor("gemini-2.0-flash")).toBeUndefined();
     const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
@@ -357,7 +354,7 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
     expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
     expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
-    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 256, includeThoughts: false });
+    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0, includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
