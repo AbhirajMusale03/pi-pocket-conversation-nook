@@ -30,8 +30,8 @@ export const TEMPERATURE = 0.85;
 export const PRESENCE_PENALTY = 0.7;
 export const FREQUENCY_PENALTY = 0.6;
 
-/** Thinking is off for gemini-2.5-flash so it answers instantly (parallel race). */
-export const GEMINI_THINKING_BUDGET = 0;
+/** Thinking budget for Gemini 2.5 Flash. */
+export const GEMINI_THINKING_BUDGET = 128;
 /** Thinking is off for gemini-2.5-flash-lite so it answers almost instantly. */
 export const GEMINI_LITE_THINKING_BUDGET = 0;
 
@@ -277,8 +277,8 @@ export type ProviderSkip = {
 };
 
 /** Strict per-model timeout for every attempt (4s): timeout, 429 or any error steps to the next model. */
-export const MODEL_ATTEMPT_MS = 3_500;
-/** First-visible-token deadline for each live model attempt (3.5s). */
+export const MODEL_ATTEMPT_MS = 8_000;
+/** First-visible-token deadline for each live model attempt (8s). */
 export const FIRST_TOKEN_MS = MODEL_ATTEMPT_MS;
 /** HTTP statuses that fail over to the next model at once, with no wait. */
 export const RETRIABLE_STATUSES: readonly number[] = [429, 500, 502, 503, 504];
@@ -771,10 +771,7 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       console.warn(`[pi] Pollinations fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  // Absolute last resort: keep the conversation alive with a warm line.
-  const fallbackText = "I'm right here with you — take a breath, and tell me more. 🤍";
-  opts.onDelta?.(fallbackText);
-  return { model: "pi-safety-net", search: opts.search as boolean };
+  throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }
 
 /** Non-streaming Gemini endpoint used for single-packet replies. */
@@ -987,6 +984,5 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
     remember(error, "Pollinations was unavailable.");
     console.warn(`[pi] pollinations failed: ${error instanceof Error ? error.message : "unavailable"}`);
   }
-  // Absolute last resort: keep the conversation alive.
-  return { model: "pi-safety-net", text: "I'm right here with you — take a breath, and tell me more. 🤍", search: opts.search as boolean };
+  throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }

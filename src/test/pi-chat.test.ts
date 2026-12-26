@@ -173,7 +173,7 @@ describe("Pi model fallback", () => {
         onSkip: (skip) => skipped.push(skip),
         onDelta: () => {},
       }),
-    ).resolves.toBeTruthy();
+    ).rejects.toBeInstanceOf(OpenRouterError);
     expect(skipped[0]).toEqual({ provider: "Gemini", model: GEMINI_MODELS[0], status: 429 });
     expect(skipped.some((s) => s.provider === "OpenRouter" && s.model === FREE_MODELS[0] && s.status === 503)).toBe(true);
     expect(skipped.filter((s) => s.provider === "Gemini")).toHaveLength(GEMINI_MODELS.length);
@@ -199,7 +199,7 @@ describe("Pi model fallback", () => {
       if (String(url) === OPENROUTER_URL) calls.push(JSON.parse(String(init?.body)).model as string);
       return new Response("limit", { status: 402 });
     }) as typeof fetch;
-    await expect(streamWithBackup({ ...base, fetchImpl: impl, onDelta: () => {} })).resolves.toBeTruthy();
+    await expect(streamWithBackup({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toBeInstanceOf(OpenRouterError);
     expect(calls).toEqual(modelOrder(false));
   });
 
@@ -286,8 +286,8 @@ describe("Pi model fallback", () => {
   });
 
   it("gives every model attempt a strict 5-second timeout across the 8-model chain", () => {
-    expect(MODEL_ATTEMPT_MS).toBe(3_500);
-    expect(FIRST_TOKEN_MS).toBe(3_500);
+    expect(MODEL_ATTEMPT_MS).toBe(8_000);
+    expect(FIRST_TOKEN_MS).toBe(8_000);
     expect(RESPONSE_TIMEOUT_MS).toBe(45_000);
   });
 
@@ -314,8 +314,8 @@ describe("Pi model fallback", () => {
   });
 
   it("streams Gemini replies with x-goog-api-key, 256 thinking budget, penalties and temperature", async () => {
-    expect(GEMINI_THINKING_BUDGET).toBe(0);
-    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(0);
+    expect(GEMINI_THINKING_BUDGET).toBe(128);
+    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(128);
     expect(thinkingBudgetFor("gemini-2.5-flash-lite")).toBe(0);
     expect(thinkingBudgetFor("gemini-2.0-flash")).toBeUndefined();
     const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
@@ -379,7 +379,7 @@ describe("Pi model fallback", () => {
     const impl = (async () => new Response("down", { status: 503 })) as typeof fetch;
     await expect(
       streamWithBackup({ ...base, apiKey: "", geminiApiKey: "", fetchImpl: impl, onDelta: () => {} }),
-    ).resolves.toBeTruthy();
+    ).rejects.toBeInstanceOf(OpenRouterError);
   });
 
   it("keeps only the last 6 messages and drops old cliché assistant turns from history", () => {
