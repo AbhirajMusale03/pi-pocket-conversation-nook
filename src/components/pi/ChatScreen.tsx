@@ -346,6 +346,52 @@ const ChatComposer = memo(
   }),
 );
 
+async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const delays = [0, 500, 1200, 2200];
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    try {
+      const response = await fetch(input, init);
+      if (!response.ok) {
+        lastError = new Error(`HTTP ${response.status}`);
+        continue;
+      }
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        const json = (await response.json()) as Record<string, unknown>;
+        const text =
+          (typeof json["reply"] === "string" && json["reply"]) ||
+          (typeof json["text"] === "string" && json["text"]) ||
+          (typeof json["content"] === "string" && json["content"]) ||
+          (typeof json["message"] === "string" && json["message"]) ||
+          "";
+        const id =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : String(Date.now());
+        const sse = [
+          `data: ${JSON.stringify({ type: "start" })}`,
+          `data: ${JSON.stringify({ type: "text-start", id })}`,
+          `data: ${JSON.stringify({ type: "text-delta", id, delta: text })}`,
+          `data: ${JSON.stringify({ type: "text-end", id })}`,
+          `data: ${JSON.stringify({ type: "finish" })}`,
+        ]
+          .map((line) => line + "\n\n")
+          .join("");
+        return new Response(sse, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
+      return response;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Connection failed.");
+}
+
 export default function ChatScreen({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
   const settings = useSettings();
@@ -407,9 +453,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     () =>
       new DefaultChatTransport<PiUIMessage>({
         api: "/api/chat",
+        fetch: piSinglePacketFetch,
         prepareSendMessagesRequest: async ({ id, messages }) => {
           const current = getSettings();
-          const wireMessages = trimForRequest(messages);
+          const wireMessages = trimForRequest(messages).slice(-6);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const [relevantMemories, styleImages] = await Promise.all([
@@ -440,6 +487,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               id,
               messages: wireMessages,
               mode: "thinking",
+              stream: false,
+              singlePacket: true,
+              responseType: "json",
               memories: relevantMemories,
               instructions: current.instructions,
               model: current.model,

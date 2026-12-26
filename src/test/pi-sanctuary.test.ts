@@ -43,7 +43,7 @@ describe('Sanctuary streaming', () => {
     };
     let text = '';
     const result = streamWithBackup({ ...base, geminiApiKey: 'AIzaTestKey123', fetchImpl, onDelta: delta => { text += delta; } });
-    await vi.advanceTimersByTimeAsync(5_100);
+    await vi.advanceTimersByTimeAsync(10_100);
     await expect(result).resolves.toEqual({ model: FREE_MODELS[0] });
     expect(urls[0]).toContain('gemini-2.5-flash');
     expect(urls.some(url => url.startsWith(GEMINI_API_BASE))).toBe(true);

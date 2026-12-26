@@ -37,7 +37,6 @@ describe("Pi model fallback", () => {
       "google/gemma-3-27b-it:free",
       "deepseek/deepseek-r1-0528:free",
       "qwen/qwen-2.5-72b-instruct:free",
-      "openai/gpt-oss-120b:free",
       "openrouter/free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
@@ -296,7 +295,7 @@ describe("Pi model fallback", () => {
   });
 
   it("tries Gemini gemini-2.5-flash first, then falls back to OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash"]);
+    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -314,7 +313,7 @@ describe("Pi model fallback", () => {
     expect(result.model).toBe(FREE_MODELS[0]);
     expect(text).toBe("Gemini warmth 🤍");
     expect(urls[0]).toContain("/gemini-2.5-flash:");
-    expect(urls[1]).toBe(OPENROUTER_URL);
+    expect(urls[urls.length - 1]).toBe(OPENROUTER_URL);
   });
 
   it("streams Gemini replies with x-goog-api-key, 256 thinking budget, penalties and temperature", async () => {

@@ -1,13 +1,15 @@
 /**
- * Pi's live chat stream with silent, automatic fallback through an 8-model
+ * Pi's live chat with silent, automatic fallback through an 8-model
  * emotionally intelligent chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
- * Gemini gemini-2.5-flash (fast 256 thinking budget), then OpenRouter free models
- * (Hermes 3 Llama 3.1 405B, Llama 3.3 70B, Gemma 3 27B, DeepSeek R1, Qwen 2.5 72B,
- * OpenAI GPT-OSS 120B, OpenRouter auto-router). Every model attempt has a strict
+ * Gemini gemini-2.5-flash (fast 256 thinking budget), gemini-2.5-flash-lite, then
+ * OpenRouter free models (Hermes 3 Llama 3.1 405B, Llama 3.3 70B, Gemma 3 27B,
+ * DeepSeek R1, Qwen 2.5 72B, OpenRouter auto-router). Every model attempt has a strict
  * 5-second timeout; a timeout, 429 rate limit or any error instantly steps to the next
- * model. Every reply comes from a real live model using the real conversation; there
- * are no canned local reply templates. Conversation history is sanitized so same-role
- * messages merge into one turn and roles always alternate (no 400 Bad Request).
+ * model. Replies can arrive as one compact JSON packet (completeWithBackup) or as a
+ * stream (streamWithBackup). Every reply comes from a real live model using the real
+ * conversation; there are no canned local reply templates. Conversation history is
+ * sanitized so same-role messages merge into one turn and roles always alternate
+ * (no 400 Bad Request).
  * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
@@ -38,12 +40,11 @@ export const FREE_MODELS = [
   "google/gemma-3-27b-it:free",
   "deepseek/deepseek-r1-0528:free",
   "qwen/qwen-2.5-72b-instruct:free",
-  "openai/gpt-oss-120b:free",
   "openrouter/free",
 ] as const;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash"] as const;
+export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
@@ -245,7 +246,7 @@ export class OpenRouterError extends Error {
 type StreamOptions = {
   apiKey: string;
   messages: ChatMessage[];
-  onDelta: (delta: string) => void;
+  onDelta?: (delta: string) => void;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
   referer?: string | undefined;
@@ -373,7 +374,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         if (delta) {
           clearTimeout(timer);
           gotText = true;
-          opts.onDelta(delta);
+          opts.onDelta?.(delta);
         }
       }
       if (done) break;
@@ -554,7 +555,7 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
         if (delta) {
           clearTimeout(timer);
           gotText = true;
-          opts.onDelta(delta);
+          opts.onDelta?.(delta);
         }
       }
       if (done) break;
@@ -674,6 +675,186 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       // Any OpenRouter limit or error reports silently without exposing technical errors.
       remember(error, "OpenRouter free models were unavailable.");
       console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+  throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
+}
+
+/** Non-streaming Gemini endpoint used for single-packet replies. */
+export function geminiCompleteUrl(model: string): string {
+  return `${GEMINI_API_BASE}/${model}:generateContent`;
+}
+
+/** Single-packet Gemini attempt: one JSON response, strict 5-second timeout. */
+async function completeGeminiOnce(model: string, key: string, opts: StreamOptions): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  try {
+    const res = await fetchImpl(geminiCompleteUrl(model), {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(toGeminiBody(opts.messages, model)),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "Gemini failed", res.status);
+    }
+    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]; error?: { message?: string; code?: number } };
+    if (json.error) throw new OpenRouterError(json.error.message ?? "Gemini error", json.error.code ?? 502);
+    const text = (json.candidates?.[0]?.content?.parts ?? [])
+      .filter((p) => !p.thought && typeof p.text === "string")
+      .map((p) => p.text ?? "")
+      .join("");
+    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
+    return { model, text };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(error instanceof Error ? error.message : "Gemini network error", controller.signal.aborted ? 504 : 0);
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Single-packet OpenRouter attempt: one JSON response, strict 5-second timeout. */
+async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  try {
+    const res = await fetchImpl(OPENROUTER_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${opts.apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": opts.referer ?? "https://personal-pi.app",
+        "X-Title": "Pi, Your Personal Ai",
+      },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        max_tokens: MAX_TOKENS,
+        temperature: TEMPERATURE,
+        presence_penalty: PRESENCE_PENALTY,
+        frequency_penalty: FREQUENCY_PENALTY,
+        messages: adaptForModel(sanitizeConversation(opts.messages), model),
+        ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "OpenRouter failed", res.status);
+    }
+    const json = (await res.json()) as { choices?: { message?: { content?: string | null } }[]; error?: { message?: string; code?: number } };
+    if (json.error) throw new OpenRouterError(json.error.message ?? "OpenRouter error", json.error.code ?? 502);
+    const text = json.choices?.[0]?.message?.content ?? "";
+    if (!String(text).trim()) throw new OpenRouterError("empty reply", 204);
+    return { model, text: String(text) };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(error instanceof Error ? error.message : "OpenRouter network error", controller.signal.aborted ? 504 : 0);
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Single-packet reply: tries every model in the 8-model chain once, returns the first full text. */
+export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
+  const start = Date.now();
+  const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
+  const deadline = start + totalBudget;
+  const liveOpts: StreamOptions = { ...opts, deadline };
+  const openRouterKey = opts.apiKey.trim();
+  const geminiKey = opts.geminiApiKey?.trim() ?? "";
+  let lastError: OpenRouterError | undefined;
+  const remember = (error: unknown, fallback: string) => {
+    lastError = error instanceof OpenRouterError ? error : new OpenRouterError(error instanceof Error ? error.message : fallback, 503);
+    return lastError;
+  };
+  const keepAbort = (error: unknown) => {
+    if (opts.signal?.aborted) throw error;
+  };
+  if (geminiKey) {
+    for (const model of GEMINI_MODELS) {
+      if (liveOpts.deadline !== undefined && liveOpts.deadline - Date.now() <= 250) break;
+      try {
+        const attemptCap = Math.min(MODEL_ATTEMPT_MS, liveOpts.firstTokenMs ?? MODEL_ATTEMPT_MS);
+        const r = await completeGeminiOnce(model, geminiKey, { ...liveOpts, firstTokenMs: attemptCap });
+        return { model: r.model, text: r.text, search: opts.search } as { model: string; text: string; search?: boolean };
+      } catch (error) {
+        keepAbort(error);
+        remember(error, "Gemini was unavailable.");
+        opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
+        console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+      }
+    }
+  }
+  if (openRouterKey && (liveOpts.deadline === undefined || Date.now() < (liveOpts.deadline as number) - 250)) {
+    const tryPass = async (search: boolean) => {
+      const ordered = modelOrder(neededModalities(opts.messages));
+      const available = opts.availableModels ? new Set(opts.availableModels) : null;
+      const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
+      const preferred = opts.preferredModel && new Set<string>([...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS]).has(opts.preferredModel) ? opts.preferredModel : "";
+      const models = [...new Set([...(preferred ? [preferred] : []), ...filtered])];
+      for (const model of models) {
+        const remaining = liveOpts.deadline !== undefined ? (liveOpts.deadline as number) - Date.now() : Number.POSITIVE_INFINITY;
+        if (remaining <= 250) break;
+        const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, remaining));
+        try {
+          const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search });
+          return { model: r.model, text: r.text, search } as { model: string; text: string; search?: boolean };
+        } catch (error) {
+          keepAbort(error);
+          remember(error, "OpenRouter free models were unavailable.");
+          opts.onSkip?.({ provider: "OpenRouter", model, status: error instanceof OpenRouterError ? error.status : 503 });
+          console.warn(`[pi] ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+          const pluginBlocked = search && error instanceof OpenRouterError && (error.status === 400 || error.status === 402);
+          if (pluginBlocked) {
+            // retry the whole pass without the plugin
+            throw error;
+          }
+        }
+      }
+      throw lastError ?? new OpenRouterError("OpenRouter free models were unavailable.", 503);
+    };
+    // web plugin retry
+    try {
+      return await tryPass(!!opts.search);
+    } catch (error) {
+      const pluginBlocked = !!opts.search && error instanceof OpenRouterError && (error.status === 400 || error.status === 402) && !(opts.signal?.aborted);
+      if (pluginBlocked && (liveOpts.deadline === undefined || (liveOpts.deadline as number) - Date.now() > 250)) {
+        try {
+          return await tryPass(false);
+        } catch (e) {
+          keepAbort(e);
+          remember(e, "OpenRouter free models were unavailable.");
+        }
+      } else {
+        keepAbort(error);
+        remember(error, "OpenRouter free models were unavailable.");
+      }
     }
   }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);

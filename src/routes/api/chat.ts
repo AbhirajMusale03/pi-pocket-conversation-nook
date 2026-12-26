@@ -23,7 +23,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, resolveProviderKeys, sanitizeConversation, streamWithBackup, type ProviderSkip } from "@/lib/pi/openrouter";
+import { OpenRouterError, completeWithBackup, resolveProviderKeys, sanitizeConversation, streamWithBackup, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -52,6 +52,9 @@ const bodySchema = z.object({
   search: z.boolean().default(false),
   instructions: z.string().max(20_000).default(""),
   model: z.string().max(150).default(""),
+  stream: z.boolean().default(true),
+  singlePacket: z.boolean().default(false),
+  responseType: z.string().max(20).default(""),
   styleImages: z.array(z.string().max(3_000_000)).max(2).default([]),
   memoryImages: z.array(z.string().max(3_000_000)).max(2).default([]),
   location: z
@@ -215,6 +218,52 @@ export const Route = createFileRoute("/api/chat")({
           ),
         );
         const origin = request.headers.get("origin") ?? undefined;
+        const jsonMode =
+          parsed.stream === false ||
+          parsed.singlePacket === true ||
+          parsed.responseType === "json" ||
+          parsed.responseType === "single" ||
+          parsed.responseType === "single-packet";
+
+        if (jsonMode) {
+          const skips: ProviderSkip[] = [];
+          try {
+            const result = await completeWithBackup({
+              apiKey: openRouterKey,
+              geminiApiKey: geminiKey,
+              preferredModel: parsed.model,
+              search: doSearch,
+              messages: chatMessages,
+              signal: request.signal,
+              referer: origin,
+              onSkip: (skip) => {
+                skips.push(skip);
+              },
+            });
+            return new Response(
+              JSON.stringify({
+                reply: result.text,
+                text: result.text,
+                content: result.text,
+                message: result.text,
+                model: result.model,
+                skipped: skips,
+                providerStatus: { skipped: skips },
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          } catch (error) {
+            const aborted =
+              request.signal.aborted ||
+              (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
+            if (aborted) return new Response(null, { status: 499 });
+            console.error("[pi] chat error", error);
+            return new Response(JSON.stringify({ error: "Connection failed.", skipped: skips }), {
+              status: 502,
+              headers: { "content-type": "application/json" },
+            });
+          }
+        }
 
         const stream = createUIMessageStream<PiUIMessage>({
           execute: async ({ writer }) => {
