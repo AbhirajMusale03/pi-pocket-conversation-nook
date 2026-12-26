@@ -34,7 +34,7 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
-import { latestUserText, trimForRequest } from "@/lib/pi/convert";
+import { latestUserText, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { memoryContext } from "@/lib/pi/memory-client";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
@@ -346,11 +346,44 @@ const ChatComposer = memo(
   }),
 );
 
+/** Keeps only the last few messages, merges consecutive same-role turns, and caps text so the body stays under 2 KB. */
+function compactWireMessages(messages: WireMessage[], limit: number): WireMessage[] {
+  const recent = messages.slice(-limit);
+  const merged: WireMessage[] = [];
+  recent.forEach((message, index) => {
+    const isLatest = index === recent.length - 1;
+    const cap = isLatest ? 1200 : 180;
+    const parts = message.parts.map((part) => {
+      if (part.type === "text" && typeof part["text"] === "string") {
+        const text = part["text"].length > cap ? `${part["text"].slice(0, cap)}…` : part["text"];
+        return { ...part, text };
+      }
+      return part;
+    });
+    const clean = { ...message, parts } as WireMessage;
+    const prev = merged[merged.length - 1];
+    if (prev && prev.role === clean.role) {
+      if (clean.role === "assistant") {
+        merged[merged.length - 1] = clean;
+      } else {
+        merged[merged.length - 1] = {
+          ...prev,
+          parts: [...prev.parts, { type: "text", text: "\n" }, ...clean.parts],
+        } as WireMessage;
+      }
+      return;
+    }
+    merged.push(clean);
+  });
+  return merged;
+}
+
 async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const delays = [0, 600, 1400, 2400];
+  const delays = [0, 400, 900, 1600, 2500];
   const CLIENT_TIMEOUT_MS = 45000;
+  const RETRY_STATUSES = new Set([408, 425, 429, 499, 500, 502, 503, 504]);
   let lastError: unknown;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(new Error("timeout")), CLIENT_TIMEOUT_MS);
@@ -363,6 +396,7 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
       if (!response.ok) {
         lastError = new Error(`HTTP ${response.status}`);
         externalSignal?.removeEventListener("abort", onExternalAbort);
+        if (!RETRY_STATUSES.has(response.status)) throw lastError;
         continue;
       }
       const contentType = response.headers.get("content-type") ?? "";
@@ -469,7 +503,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         fetch: piSinglePacketFetch,
         prepareSendMessagesRequest: async ({ id, messages }) => {
           const current = getSettings();
-          const wireMessages = trimForRequest(messages).slice(-6);
+          const wireMessages = compactWireMessages(trimForRequest(messages), 4);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const [relevantMemories, styleImages] = await Promise.all([
@@ -503,8 +537,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               stream: false,
               singlePacket: true,
               responseType: "json",
-              memories: relevantMemories,
-              instructions: current.instructions,
+              memories: relevantMemories.slice(0, 2).map((memory) => ({
+                name: String(memory.name ?? "").slice(0, 80),
+                text: String(memory.text ?? "").slice(0, 120),
+              })),
+              instructions: String(current.instructions ?? "").slice(0, 300),
               model: current.model,
               styleImages,
               memoryImages,

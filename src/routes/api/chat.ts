@@ -137,9 +137,9 @@ export const Route = createFileRoute("/api/chat")({
           clientKey: parsed.apiKey,
         });
 
-        // Keep only the last 6 messages and drop old assistant turns that loop banned
+        // Keep only the last 4 messages and drop old assistant turns that loop banned
         // cliché phrases, so the model never imitates stale repetitive replies.
-        const messages = recentCleanHistory(parsed.messages, 6);
+        const messages = recentCleanHistory(parsed.messages, 4);
         while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
         if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);

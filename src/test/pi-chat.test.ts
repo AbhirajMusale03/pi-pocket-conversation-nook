@@ -32,15 +32,18 @@ const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content
 describe("Pi model fallback", () => {
   it("uses the 8-model emotionally intelligent fallback chain in order", () => {
     expect(FREE_MODELS).toEqual([
+      "openrouter/free",
       "nousresearch/hermes-3-llama-3.1-405b:free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
-      "deepseek/deepseek-r1-0528:free",
       "qwen/qwen-2.5-72b-instruct:free",
-      "openrouter/free",
+      "deepseek/deepseek-r1-0528:free",
+      "mistralai/mistral-small-3.1-24b-instruct:free",
+      "openai/gpt-oss-120b:free",
+      "openai/gpt-oss-20b:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
-    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(8);
+    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(12);
   });
 
   it("merges consecutive same-role messages with a newline and keeps strict alternation", () => {
@@ -291,11 +294,11 @@ describe("Pi model fallback", () => {
   it("gives every model attempt a strict 5-second timeout across the 8-model chain", () => {
     expect(MODEL_ATTEMPT_MS).toBe(5_000);
     expect(FIRST_TOKEN_MS).toBe(5_000);
-    expect(RESPONSE_TIMEOUT_MS).toBe(40_000);
+    expect(RESPONSE_TIMEOUT_MS).toBe(45_000);
   });
 
   it("tries Gemini gemini-2.5-flash first, then falls back to OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite"]);
+    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));

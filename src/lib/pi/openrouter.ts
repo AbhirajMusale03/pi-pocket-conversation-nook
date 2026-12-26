@@ -35,16 +35,19 @@ export const GEMINI_LITE_THINKING_BUDGET = 0;
 
 /** Live OpenRouter chain used when OPENROUTER_API_KEY is set, emotionally intelligent free models first. */
 export const FREE_MODELS = [
+  "openrouter/free",
   "nousresearch/hermes-3-llama-3.1-405b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
-  "deepseek/deepseek-r1-0528:free",
   "qwen/qwen-2.5-72b-instruct:free",
-  "openrouter/free",
+  "deepseek/deepseek-r1-0528:free",
+  "mistralai/mistral-small-3.1-24b-instruct:free",
+  "openai/gpt-oss-120b:free",
+  "openai/gpt-oss-20b:free",
 ] as const;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"] as const;
+export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
@@ -279,8 +282,14 @@ export type ProviderSkip = {
 export const MODEL_ATTEMPT_MS = 5_000;
 /** First-visible-token deadline for each live model attempt (5s). */
 export const FIRST_TOKEN_MS = MODEL_ATTEMPT_MS;
-/** Total live budget for the full 8-model chain: 1 Gemini + 7 OpenRouter models, 5s each (40s). */
-export const RESPONSE_TIMEOUT_MS = MODEL_ATTEMPT_MS * (GEMINI_MODELS.length + FREE_MODELS.length);
+/** HTTP statuses that fail over to the next model at once, with no wait. */
+export const RETRIABLE_STATUSES: readonly number[] = [429, 500, 502, 503, 504];
+/** True when an HTTP status should fail over to the next model at once. */
+export function isRetriableStatus(status: number): boolean {
+  return RETRIABLE_STATUSES.includes(status);
+}
+/** Total live budget for the 12-model chain, capped at 45s so it fits inside the client timeout. */
+export const RESPONSE_TIMEOUT_MS = 45_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
