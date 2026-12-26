@@ -23,6 +23,18 @@ export const DDG_MODELS = [
   "mistralai/Mixtral-8x7B-Instruct-v0.1",
 ] as const;
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+/** Cloudflare Workers AI: high-IQ, daily-free provider used when the keys are set. */
+export const CLOUDFLARE_AI_MODELS = [
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/google/gemma-3-12b-it",
+] as const;
+/** Strict per-attempt timeout for Cloudflare Workers AI (6s). */
+export const CLOUDFLARE_ATTEMPT_MS = 6_000;
+
+/** Cloudflare Workers AI run endpoint for one account and model. */
+export function cloudflareAiUrl(accountId: string, model: string): string {
+  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId.trim())}/ai/run/${model}`;
+}
 
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
 export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
@@ -264,6 +276,10 @@ type StreamOptions = {
   search?: boolean | undefined;
   /** Google AI Studio key (starts with AQ. or AIza) for Gemini flash models. */
   geminiApiKey?: string | undefined;
+  /** Cloudflare account id for Workers AI (with cloudflareApiToken). */
+  cloudflareAccountId?: string | undefined;
+  /** Cloudflare API token for Workers AI (with cloudflareAccountId). */
+  cloudflareApiToken?: string | undefined;
   /** Deadline only until the first visible token; never interrupts a flowing reply. */
   firstTokenMs?: number | undefined;
   /** Internal wall-clock deadline shared by every live attempt (ms since epoch). */
@@ -276,7 +292,7 @@ type StreamOptions = {
 
 /** A skipped live model and the exact HTTP status that made Pi move on. */
 export type ProviderSkip = {
-  provider: "Gemini" | "OpenRouter" | "DuckDuckGo";
+  provider: "Gemini" | "OpenRouter" | "Cloudflare" | "DuckDuckGo";
   model: string;
   status: number;
 };
@@ -776,6 +792,109 @@ async function duckDuckGoChatOnce(
   }
 }
 
+/** Flattens chat turns to plain role + text messages for Cloudflare Workers AI. */
+function plainMessages(messages: ChatMessage[]): { role: "system" | "user" | "assistant"; content: string }[] {
+  const out: { role: "system" | "user" | "assistant"; content: string }[] = [];
+  for (const message of sanitizeConversation(messages)) {
+    const content =
+      typeof message.content === "string"
+        ? message.content
+        : message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+    if (content.trim()) out.push({ role: message.role, content });
+  }
+  return out;
+}
+
+/** Single Cloudflare Workers AI attempt: compact JSON, strict 6-second AbortController timeout. */
+async function completeCloudflareOnce(
+  model: string,
+  accountId: string,
+  token: string,
+  opts: StreamOptions,
+): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(
+    () => controller.abort(),
+    Math.max(1, Math.min(opts.firstTokenMs ?? CLOUDFLARE_ATTEMPT_MS, CLOUDFLARE_ATTEMPT_MS, remaining)),
+  );
+  try {
+    const res = await fetchImpl(cloudflareAiUrl(accountId, model), {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: plainMessages(opts.messages),
+        max_tokens: 700,
+        temperature: TEMPERATURE,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "Cloudflare Workers AI failed", res.status || 502);
+    }
+    const json = (await res.json()) as {
+      success?: boolean;
+      result?: { response?: unknown };
+      errors?: { message?: string }[];
+    };
+    if (json.errors?.length) {
+      throw new OpenRouterError(json.errors[0]?.message ?? "Cloudflare Workers AI error", 502);
+    }
+    const raw = json.result?.response;
+    const text = typeof raw === "string" ? raw : "";
+    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
+    return { model: `cloudflare/${model}`, text };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(
+      error instanceof Error ? error.message : "Cloudflare network error",
+      controller.signal.aborted ? 504 : 0,
+    );
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Cloudflare Workers AI across the high-IQ models in fallback order. */
+async function streamCloudflare(
+  opts: StreamOptions,
+  accountId: string,
+  token: string,
+): Promise<{ model: string; search?: boolean }> {
+  let last: OpenRouterError | undefined;
+  for (const model of CLOUDFLARE_AI_MODELS) {
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 100) break;
+    try {
+      const r = await completeCloudflareOnce(model, accountId, token, opts);
+      opts.onDelta?.(r.text);
+      return { model: r.model, search: opts.search as boolean };
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      last =
+        error instanceof OpenRouterError
+          ? error
+          : new OpenRouterError(error instanceof Error ? error.message : "Cloudflare unavailable", 503);
+      opts.onSkip?.({ provider: "Cloudflare", model, status: last.status });
+      console.warn(`[pi] cloudflare/${model} failed: ${last.message}`);
+    }
+  }
+  throw last ?? new OpenRouterError("Cloudflare Workers AI was unavailable.", 503);
+}
+
 /** Key-free streaming fallback across DuckDuckGo AI Chat models when keys are limited. */
 async function streamDuckDuckGo(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
   let last: OpenRouterError | undefined;
@@ -804,6 +923,8 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   const liveOpts: StreamOptions = { ...opts, deadline };
   const openRouterKey = opts.apiKey.trim();
   const geminiKey = opts.geminiApiKey?.trim() ?? "";
+  const cloudflareAccountId = opts.cloudflareAccountId?.trim() ?? "";
+  const cloudflareApiToken = opts.cloudflareApiToken?.trim() ?? "";
   let lastError: OpenRouterError | undefined;
   const remember = (error: unknown, fallback: string) => {
     lastError =
@@ -834,6 +955,16 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       // Any OpenRouter limit or error reports silently without exposing technical errors.
       remember(error, "OpenRouter free models were unavailable.");
       console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+  // Cloudflare Workers AI: high-IQ, daily-free provider when account id and token are set.
+  if (cloudflareAccountId && cloudflareApiToken && Date.now() < deadline - 250) {
+    try {
+      return await streamCloudflare(liveOpts, cloudflareAccountId, cloudflareApiToken);
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "Cloudflare Workers AI was unavailable.");
+      console.warn(`[pi] Cloudflare fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
   // Key-free final safety net: DuckDuckGo AI Chat (no API key).
@@ -949,7 +1080,7 @@ async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promi
   }
 }
 
-/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then key-free DuckDuckGo AI Chat. */
+/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then Cloudflare Workers AI, then key-free DuckDuckGo AI Chat. */
 export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -957,6 +1088,8 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   const liveOpts: StreamOptions = { ...opts, deadline };
   const openRouterKey = opts.apiKey.trim();
   const geminiKey = opts.geminiApiKey?.trim() ?? "";
+  const cloudflareAccountId = opts.cloudflareAccountId?.trim() ?? "";
+  const cloudflareApiToken = opts.cloudflareApiToken?.trim() ?? "";
   let lastError: OpenRouterError | undefined;
   const remember = (error: unknown, fallback: string) => {
     lastError = error instanceof OpenRouterError ? error : new OpenRouterError(error instanceof Error ? error.message : fallback, 503);
@@ -967,10 +1100,12 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   };
 
   // Every attempt shares the remaining wall-clock budget evenly, so the whole
-  // fast chain finishes inside totalTimeoutMs (8.5s for /api/chat).
+  // fast chain finishes inside totalTimeoutMs (8s for /api/chat).
   const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
   const openRouterModels = openRouterKey ? [...FREE_MODELS] : [];
-  let slotsLeft = geminiModels.length + openRouterModels.length + DDG_MODELS.length;
+  const cloudflareModels = cloudflareAccountId && cloudflareApiToken ? [...CLOUDFLARE_AI_MODELS] : [];
+  let slotsLeft =
+    geminiModels.length + openRouterModels.length + cloudflareModels.length + DDG_MODELS.length;
   const nextCap = (): number => {
     const remaining = (liveOpts.deadline ?? Date.now() + MODEL_ATTEMPT_MS) - Date.now();
     const share = slotsLeft > 0 ? Math.floor(remaining / slotsLeft) : remaining;
@@ -1008,7 +1143,25 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
     }
   }
 
-  // 3. Key-free final safety net: DuckDuckGo AI Chat (no API key).
+  // 3. Cloudflare Workers AI (high-IQ, daily-free) when account id and token are set.
+  for (const model of cloudflareModels) {
+    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
+    const cap = nextCap();
+    try {
+      const r = await completeCloudflareOnce(model, cloudflareAccountId, cloudflareApiToken, {
+        ...liveOpts,
+        firstTokenMs: cap,
+      });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "Cloudflare Workers AI was unavailable.");
+      opts.onSkip?.({ provider: "Cloudflare", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] cloudflare/${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+
+  // 4. Key-free final safety net: DuckDuckGo AI Chat (no API key).
   for (const model of DDG_MODELS) {
     if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
     const cap = nextCap();

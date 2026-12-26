@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, completeWithBackup, DDG_CHAT_URL, DDG_MODELS, DDG_STATUS_URL, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, DDG_CHAT_URL, DDG_MODELS, DDG_STATUS_URL, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
@@ -179,6 +179,49 @@ describe("Pi model fallback", () => {
     expect(ddgModels).toEqual([DDG_MODELS[0]]);
     expect(result.model).toBe(`duckduckgo/${DDG_MODELS[0]}`);
     expect(result.text).toBe("Still here 🤍");
+  });
+
+  it("falls back to Cloudflare Workers AI when Gemini and OpenRouter hit limits", async () => {
+    expect(CLOUDFLARE_AI_MODELS).toEqual(["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-3-12b-it"]);
+    expect(CLOUDFLARE_ATTEMPT_MS).toBe(6_000);
+    expect(cloudflareAiUrl("acc123", CLOUDFLARE_AI_MODELS[0])).toBe(
+      "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    );
+    const cfCalls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/ai/run/")) {
+        cfCalls.push({
+          url: u,
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        });
+        return new Response(JSON.stringify({ success: true, result: { response: "Warm reply 🤍" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("limit", { status: 429 });
+    }) as typeof fetch;
+    const result = await completeWithBackup({
+      ...base,
+      geminiApiKey: "AIzaTestKey123",
+      cloudflareAccountId: "acc123",
+      cloudflareApiToken: "cf-token",
+      fetchImpl: impl,
+      totalTimeoutMs: 5_000,
+    });
+    expect(cfCalls).toHaveLength(1);
+    expect(cfCalls[0]?.url).toBe(
+      "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    );
+    expect(cfCalls[0]?.headers["Authorization"]).toBe("Bearer cf-token");
+    expect(cfCalls[0]?.headers["Content-Type"]).toBe("application/json");
+    expect(cfCalls[0]?.body["max_tokens"]).toBe(700);
+    expect(cfCalls[0]?.body["temperature"]).toBe(0.85);
+    expect(JSON.stringify(cfCalls[0]?.body).length).toBeLessThan(3_000);
+    expect(result.model).toBe(`cloudflare/${CLOUDFLARE_AI_MODELS[0]}`);
+    expect(result.text).toBe("Warm reply 🤍");
   });
 
   it("reports the exact HTTP status of every skipped provider for the reflection panel", async () => {

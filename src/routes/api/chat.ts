@@ -249,6 +249,8 @@ async function handleChatPost(request: Request): Promise<Response> {
           const result = await completeWithBackup({
             apiKey: openRouterKey,
             geminiApiKey: geminiKey,
+            cloudflareAccountId: process.env["CLOUDFLARE_ACCOUNT_ID"],
+            cloudflareApiToken: process.env["CLOUDFLARE_API_TOKEN"],
             preferredModel: parsed.model,
             search: doSearch,
             messages: chatMessages,
