@@ -22,7 +22,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { completeWithBackup, resolveProviderKeys, sanitizeConversation, FAST_CHAIN_BUDGET_MS, type ProviderSkip } from "@/lib/pi/openrouter";
+import { completeWithBackup, resolveProviderKeys, sanitizeConversation, FAST_CHAIN_BUDGET_MS, type ChatMessage, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -92,6 +92,43 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
   }
   const brief = results.map((result) => `${result.title}: ${result.snippet}`).join(" ");
   return { query: query || "your location", results, brief };
+}
+
+/** Whole request payload cap (chars) so HTTP 413 Payload Too Large never happens. */
+const MAX_CHAT_PAYLOAD_CHARS = 2_900;
+const MAX_SYSTEM_PROMPT_CHARS = 1_800;
+
+/**
+ * Keeps the outgoing model request tiny: system prompt <= 1,800 chars, non-text media
+ * replaced with a short note, and all messages trimmed until the JSON payload is < 3 KB.
+ */
+function compactChatPayload(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = messages.map((message) => {
+    if (typeof message.content === "string") return { ...message, content: message.content };
+    const text = message.content
+      .map((part) => (part.type === "text" ? part.text : "[shared media omitted to keep the request small]"))
+      .join("\n");
+    return { ...message, content: text };
+  });
+  for (const message of out) {
+    if (message.role === "system" && typeof message.content === "string") {
+      message.content = message.content.slice(0, MAX_SYSTEM_PROMPT_CHARS);
+    }
+  }
+  for (let guard = 0; guard < 500 && JSON.stringify(out).length > MAX_CHAT_PAYLOAD_CHARS; guard += 1) {
+    let longest = -1;
+    for (let i = 0; i < out.length; i += 1) {
+      const message = out[i];
+      if (!message || message.role === "system" || typeof message.content !== "string") continue;
+      if (longest === -1 || message.content.length > ((out[longest]?.content as string) ?? "").length) longest = i;
+    }
+    if (longest === -1) break;
+    const target = out[longest];
+    if (!target || typeof target.content !== "string" || target.content.length === 0) break;
+    const text = target.content;
+    target.content = text.length > 80 ? text.slice(0, text.length - 80) : "";
+  }
+  return sanitizeConversation(out.filter((message) => message.role === "system" || (typeof message.content === "string" && message.content.trim().length > 0)));
 }
 
 /** Clean HTTP 200 JSON response helper, so the client never sees a gateway error. */
@@ -190,7 +227,7 @@ async function handleChatPost(request: Request): Promise<Response> {
         const instructions = parsed.instructions.trim() || DEFAULT_INSTRUCTIONS;
         // Merge any consecutive same-role turns with a newline so roles always alternate
         // and double-sends or retries never trigger a 400 Bad Request.
-        const chatMessages = sanitizeConversation(
+        const chatMessages = compactChatPayload(sanitizeConversation(
           withMemoryImages(
             withStyleReferences(
               toChatMessages(
@@ -203,7 +240,7 @@ async function handleChatPost(request: Request): Promise<Response> {
             ),
             parsed.memoryImages,
           ),
-        );
+        ));
         const origin = request.headers.get("origin") ?? undefined;
         // Always answer with one clean, non-streaming HTTP 200 JSON packet so an
         // upstream stream error can never crash the serverless process with a 502.

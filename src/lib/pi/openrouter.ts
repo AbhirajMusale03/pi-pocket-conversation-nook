@@ -1,21 +1,27 @@
 /**
- * Pi's live chat with silent, automatic fallback through an 8-model
- * emotionally intelligent chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
- * Gemini gemini-2.5-flash (fast 256 thinking budget), gemini-2.5-flash-lite, then
- * OpenRouter free models (Hermes 3 Llama 3.1 405B, Llama 3.3 70B, Gemma 3 27B,
- * DeepSeek R1, Qwen 2.5 72B, OpenRouter auto-router). Every model attempt has a strict
- * 5-second timeout; a timeout, 429 rate limit or any error instantly steps to the next
- * model. Replies can arrive as one compact JSON packet (completeWithBackup) or as a
- * stream (streamWithBackup). Every reply comes from a real live model using the real
- * conversation; there are no canned local reply templates. Conversation history is
- * sanitized so same-role messages merge into one turn and roles always alternate
- * (no 400 Bad Request).
+ * Pi's live chat with silent, automatic fallback through a high-IQ chain of
+ * GEMINI_API_KEY models (gemini-2.5-flash with 256 thinking budget, gemini-2.5-flash-lite,
+ * gemini-2.0-flash), OPENROUTER_API_KEY free models (Hermes 3 Llama 3.1 405B, Llama 3.3 70B,
+ * Gemma 3 27B, DeepSeek R1, Qwen 2.5 72B, OpenRouter auto-router), and a key-free final
+ * safety net through DuckDuckGo AI Chat (key-free, no API key). Every model attempt uses a
+ * strict AbortController timeout with a shared 8-second fast budget; a timeout, 429 rate
+ * limit or any error instantly steps to the next model. Replies arrive as one compact JSON
+ * packet (completeWithBackup) or as a stream (streamWithBackup). Every reply comes from a
+ * real live model using the real conversation; there are no canned local reply templates.
+ * Conversation history is sanitized so same-role messages merge into one turn and roles
+ * always alternate (no 400 Bad Request).
  * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-/** Key-free Pollinations safety net used only when every keyed provider is busy. */
-export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
+/** Key-free DuckDuckGo AI Chat endpoints used only when every keyed provider is busy. */
+export const DDG_STATUS_URL = "https://duckduckgo.com/duckchat/v1/status";
+export const DDG_CHAT_URL = "https://duckduckgo.com/duckchat/v1/chat";
+export const DDG_MODELS = [
+  "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+  "gpt-4o-mini",
+  "mistralai/Mixtral-8x7B-Instruct-v0.1",
+] as const;
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
@@ -30,20 +36,20 @@ export const TEMPERATURE = 0.85;
 export const PRESENCE_PENALTY = 0.7;
 export const FREQUENCY_PENALTY = 0.6;
 
-/** Thinking budget for Gemini 2.5 Flash. */
-export const GEMINI_THINKING_BUDGET = 128;
-/** Thinking is off for gemini-2.5-flash-lite so it answers almost instantly. */
-export const GEMINI_LITE_THINKING_BUDGET = 0;
+/** Thinking budget for Gemini 2.5 Flash only (256). Other Gemini models get no thinkingConfig. */
+export const GEMINI_THINKING_BUDGET = 256;
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"] as const;
+export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
 
 /** Live OpenRouter chain used when OPENROUTER_API_KEY is set. */
 export const FREE_MODELS = [
-  "openrouter/free",
+  "nousresearch/hermes-3-llama-3.1-405b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
+  "deepseek/deepseek-r1-0528:free",
   "qwen/qwen-2.5-72b-instruct:free",
+  "openrouter/free",
 ] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
@@ -270,7 +276,7 @@ type StreamOptions = {
 
 /** A skipped live model and the exact HTTP status that made Pi move on. */
 export type ProviderSkip = {
-  provider: "Gemini" | "OpenRouter";
+  provider: "Gemini" | "OpenRouter" | "DuckDuckGo";
   model: string;
   status: number;
 };
@@ -422,11 +428,12 @@ export function supportsThinking(model: string): boolean {
   return /gemini-(?:2\.5|3)/i.test(model);
 }
 
-/** Thinking budget for a Gemini model: 256 for 2.5 Flash, 0 for Flash-Lite, none for 2.0. */
+/**
+ * thinkingConfig is attached ONLY to gemini-2.5-flash (budget 256).
+ * gemini-2.5-flash-lite and gemini-2.0-flash get none, so they never return HTTP 400.
+ */
 export function thinkingBudgetFor(model: string): number | undefined {
-  if (!supportsThinking(model)) return undefined;
-  if (/gemini-2\.5-flash-lite/i.test(model)) return GEMINI_LITE_THINKING_BUDGET;
-  return GEMINI_THINKING_BUDGET;
+  return /^gemini-2\.5-flash$/i.test(model.trim()) ? GEMINI_THINKING_BUDGET : undefined;
 }
 
 /** Converts the chat messages into Gemini's native request shape. */
@@ -646,8 +653,41 @@ async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string
   throw new OpenRouterError("OpenRouter free models were unavailable.", status);
 }
 
-/** Key-free Pollinations streaming safety net. */
-async function streamPollinations(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
+const DDG_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+  Accept: "text/event-stream",
+  "Accept-Language": "en-US,en;q=0.9",
+};
+
+/** Flattens our system + chat turns into DuckDuckGo's user/assistant message list. */
+function duckDuckGoMessages(messages: ChatMessage[]): { role: "user" | "assistant"; content: string }[] {
+  const out: { role: "user" | "assistant"; content: string }[] = [];
+  let system = "";
+  for (const message of sanitizeConversation(messages)) {
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+    if (!text.trim()) continue;
+    if (message.role === "system") {
+      system += text + "\n\n";
+      continue;
+    }
+    const content = message.role === "user" && system ? system + text : text;
+    if (message.role === "user") system = "";
+    const prev = out[out.length - 1];
+    if (prev && prev.role === message.role) prev.content += "\n" + content;
+    else out.push({ role: message.role, content });
+  }
+  return out;
+}
+
+/** One key-free DuckDuckGo AI Chat call with strict AbortController timeouts. */
+async function duckDuckGoChatOnce(
+  model: string,
+  opts: StreamOptions,
+  onDelta?: (delta: string) => void,
+): Promise<{ model: string; text: string }> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const controller = new AbortController();
   const abort = () => controller.abort(opts.signal?.reason);
@@ -659,68 +699,102 @@ async function streamPollinations(opts: StreamOptions): Promise<{ model: string;
     throw new OpenRouterError("deadline", 504);
   }
   const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let gotText = false;
   try {
-    const res = await fetchImpl(POLLINATIONS_URL, {
+    const statusRes = await fetchImpl(DDG_STATUS_URL, {
+      method: "GET",
+      signal: controller.signal,
+      headers: { ...DDG_HEADERS, "x-vqd-accept": "1", Accept: "application/json" },
+    });
+    const vqd = statusRes.headers.get("x-vqd-4");
+    if (!statusRes.ok || !vqd) {
+      await statusRes.body?.cancel().catch(() => {});
+      throw new OpenRouterError("DuckDuckGo status failed", statusRes.status || 502);
+    }
+    const res = await fetchImpl(DDG_CHAT_URL, {
       method: "POST",
       signal: controller.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "openai-fast",
-        stream: true,
-        seed: Math.floor(Math.random() * 2_147_483_647),
-        max_tokens: MAX_TOKENS,
-        temperature: TEMPERATURE,
-        presence_penalty: PRESENCE_PENALTY,
-        frequency_penalty: FREQUENCY_PENALTY,
-        messages: sanitizeConversation(opts.messages),
-      }),
+      headers: {
+        ...DDG_HEADERS,
+        "Content-Type": "application/json",
+        "x-vqd-4": vqd,
+        Referer: "https://duckduckgo.com/",
+        Origin: "https://duckduckgo.com",
+      },
+      body: JSON.stringify({ model, messages: duckDuckGoMessages(opts.messages) }),
     });
     if (!res.ok || !res.body) {
       const body = await res.text().catch(() => "");
-      throw new OpenRouterError(body.slice(0, 300) || "Pollinations failed", res.status);
+      throw new OpenRouterError(body.slice(0, 300) || "DuckDuckGo AI Chat failed", res.status || 502);
     }
-    reader = res.body.getReader();
+    const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (controller.signal.aborted) throw new Error("Request stopped");
-      buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
-      let newline: number;
-      while ((newline = buffer.indexOf("\n")) !== -1) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (data === "[DONE]") continue;
-        try {
-          const chunk = JSON.parse(data) as { choices?: { delta?: { content?: string | null } }[] };
-          const delta = chunk.choices?.[0]?.delta?.content;
-          if (delta) {
-            clearTimeout(timer);
-            gotText = true;
-            opts.onDelta?.(delta);
+    let text = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (controller.signal.aborted) throw new Error("Request stopped");
+        buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+        let newline: number;
+        while ((newline = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === "[DONE]") continue;
+          let chunk: { message?: string; action?: string; type?: string };
+          try {
+            chunk = JSON.parse(data) as { message?: string; action?: string; type?: string };
+          } catch {
+            continue;
           }
-        } catch {
-          // ignore parse errors
+          if (chunk.action === "error" || (chunk.type && chunk.type.startsWith("ERR_"))) {
+            throw new OpenRouterError(chunk.type ?? "DuckDuckGo error", 502);
+          }
+          if (typeof chunk.message === "string" && chunk.message) {
+            text += chunk.message;
+            onDelta?.(chunk.message);
+          }
         }
+        if (done) break;
       }
-      if (done) break;
+    } finally {
+      await reader.cancel().catch(() => {});
     }
-    if (!gotText) throw new OpenRouterError("empty reply", 204);
-    return { model: "openai-fast", search: opts.search as boolean };
+    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
+    return { model: `duckduckgo/${model}`, text };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
-    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Connection interrupted.", 502, true);
     if (error instanceof OpenRouterError) throw error;
-    throw new OpenRouterError(error instanceof Error ? error.message : "Pollinations network error", controller.signal.aborted ? 504 : 0);
+    throw new OpenRouterError(
+      error instanceof Error ? error.message : "DuckDuckGo network error",
+      controller.signal.aborted ? 504 : 0,
+    );
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener("abort", abort);
-    await reader?.cancel().catch(() => {});
   }
+}
+
+/** Key-free streaming fallback across DuckDuckGo AI Chat models when keys are limited. */
+async function streamDuckDuckGo(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
+  let last: OpenRouterError | undefined;
+  for (const model of DDG_MODELS) {
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 100) break;
+    try {
+      const r = await duckDuckGoChatOnce(model, opts, opts.onDelta);
+      return { model: r.model, search: opts.search as boolean };
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      last =
+        error instanceof OpenRouterError
+          ? error
+          : new OpenRouterError(error instanceof Error ? error.message : "DuckDuckGo unavailable", 503);
+      opts.onSkip?.({ provider: "DuckDuckGo", model, status: last.status });
+      console.warn(`[pi] duckduckgo/${model} failed: ${last.message}`);
+    }
+  }
+  throw last ?? new OpenRouterError("DuckDuckGo AI Chat was unavailable.", 503);
 }
 
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
@@ -762,14 +836,14 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  // Zero-503 final safety net: key-free Pollinations openai-fast stream.
-  if (Date.now() < deadline - 250 || true) {
+  // Key-free final safety net: DuckDuckGo AI Chat (no API key).
+  if (Date.now() < deadline - 250) {
     try {
-      return await streamPollinations(liveOpts);
+      return await streamDuckDuckGo(liveOpts);
     } catch (error) {
       keepAbort(error);
-      remember(error, "Pollinations was unavailable.");
-      console.warn(`[pi] Pollinations fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+      remember(error, "DuckDuckGo AI Chat was unavailable.");
+      console.warn(`[pi] DuckDuckGo fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
@@ -875,56 +949,7 @@ async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promi
   }
 }
 
-/** Single-packet reply: races Group 1 then Group 2 in parallel (Promise.any) within 8s. */
-/** Key-free final safety net: Pollinations openai-fast with a fresh random seed. */
-async function completePollinationsOnce(opts: StreamOptions): Promise<{ model: string; text: string }> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const abort = () => controller.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener("abort", abort, { once: true });
-  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
-  if (remaining <= 0) {
-    opts.signal?.removeEventListener("abort", abort);
-    throw new OpenRouterError("deadline", 504);
-  }
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
-  try {
-    const res = await fetchImpl(POLLINATIONS_URL, {
-      method: "POST",
-      signal: controller.signal,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "openai-fast",
-        stream: false,
-        seed: Math.floor(Math.random() * 2_147_483_647),
-        max_tokens: MAX_TOKENS,
-        temperature: TEMPERATURE,
-        presence_penalty: PRESENCE_PENALTY,
-        frequency_penalty: FREQUENCY_PENALTY,
-        messages: sanitizeConversation(opts.messages),
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new OpenRouterError(body.slice(0, 300) || "Pollinations failed", res.status);
-    }
-    const json = (await res.json()) as { choices?: { message?: { content?: string | null } }[]; error?: { message?: string; code?: number } };
-    if (json.error) throw new OpenRouterError(json.error.message ?? "Pollinations error", json.error.code ?? 502);
-    const text = json.choices?.[0]?.message?.content ?? "";
-    if (!String(text).trim()) throw new OpenRouterError("empty reply", 204);
-    return { model: "openai-fast", text: String(text) };
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    if (error instanceof OpenRouterError) throw error;
-    throw new OpenRouterError(error instanceof Error ? error.message : "Pollinations network error", controller.signal.aborted ? 504 : 0);
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener("abort", abort);
-  }
-}
-
-/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then key-free Pollinations. */
+/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then key-free DuckDuckGo AI Chat. */
 export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -945,7 +970,7 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   // fast chain finishes inside totalTimeoutMs (8.5s for /api/chat).
   const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
   const openRouterModels = openRouterKey ? [...FREE_MODELS] : [];
-  let slotsLeft = geminiModels.length + openRouterModels.length + 1;
+  let slotsLeft = geminiModels.length + openRouterModels.length + DDG_MODELS.length;
   const nextCap = (): number => {
     const remaining = (liveOpts.deadline ?? Date.now() + MODEL_ATTEMPT_MS) - Date.now();
     const share = slotsLeft > 0 ? Math.floor(remaining / slotsLeft) : remaining;
@@ -983,15 +1008,19 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
     }
   }
 
-  // 3. Zero-503 final safety net: key-free Pollinations openai-fast.
-  try {
+  // 3. Key-free final safety net: DuckDuckGo AI Chat (no API key).
+  for (const model of DDG_MODELS) {
+    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
     const cap = nextCap();
-    const r = await completePollinationsOnce({ ...liveOpts, firstTokenMs: cap });
-    return { model: r.model, text: r.text, search: opts.search as boolean };
-  } catch (error) {
-    keepAbort(error);
-    remember(error, "Pollinations was unavailable.");
-    console.warn(`[pi] pollinations failed: ${error instanceof Error ? error.message : "unavailable"}`);
+    try {
+      const r = await duckDuckGoChatOnce(model, { ...liveOpts, firstTokenMs: cap });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "DuckDuckGo AI Chat was unavailable.");
+      opts.onSkip?.({ provider: "DuckDuckGo", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] duckduckgo/${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
   }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }

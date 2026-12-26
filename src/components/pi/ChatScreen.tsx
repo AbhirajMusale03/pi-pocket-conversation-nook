@@ -84,20 +84,6 @@ function SubmitButton({
   );
 }
 
-async function imageDataUrl(url: string): Promise<string> {
-  if (url.startsWith("data:")) return url;
-  const blob = await fetch(url).then((response) => {
-    if (!response.ok) throw new Error("Style image unavailable");
-    return response.blob();
-  });
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
-
 /** Minimum time "Pi is typing" stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
@@ -358,7 +344,8 @@ function compactWireMessages(messages: WireMessage[], limit: number): WireMessag
         const text = part["text"].length > cap ? `${part["text"].slice(0, cap)}…` : part["text"];
         return { ...part, text };
       }
-      return part;
+      // Media data is large; keep the request tiny so HTTP 413 never happens.
+      return { type: "text", text: "[shared media omitted to keep the request small]" };
     });
     const clean = { ...message, parts } as WireMessage;
     const prev = merged[merged.length - 1];
@@ -520,29 +507,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           const wireMessages = compactWireMessages(trimForRequest(messages), 4);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
-          const [relevantMemories, styleImages] = await Promise.all([
-            memoryContext(saved, query),
-            Promise.all(
-              saved
-                .filter(
-                  (memory) =>
-                    memory.purpose === "style" &&
-                    memory.sourceType?.startsWith("image/") &&
-                    memory.sourceUrl,
-                )
-                .slice(0, 2)
-                .map((memory) => imageDataUrl(memory.sourceUrl ?? "").catch(() => "")),
-            ).then((urls) => urls.filter(Boolean)),
-          ]);
-          // Screenshots/photos saved in the Memory Vault that matched this message travel with it.
-          const memoryImages = (
-            await Promise.all(
-              relevantMemories
-                .filter((memory) => typeof memory.image === "string" && memory.image)
-                .slice(0, 2)
-                .map((memory) => imageDataUrl(memory.image ?? "").catch(() => "")),
-            )
-          ).filter(Boolean);
+          const relevantMemories = await memoryContext(saved, query);
+          // Images are not sent: the whole request must stay well under 3 KB (no HTTP 413).
+          const styleImages: string[] = [];
+          const memoryImages: string[] = [];
           return {
             body: {
               id,
@@ -555,7 +523,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 name: String(memory.name ?? "").slice(0, 80),
                 text: String(memory.text ?? "").slice(0, 120),
               })),
-              instructions: String(current.instructions ?? "").slice(0, 300),
+              instructions: String(current.instructions ?? "").slice(0, 180),
               model: current.model,
               styleImages,
               memoryImages,

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, completeWithBackup, DDG_CHAT_URL, DDG_MODELS, DDG_STATUS_URL, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
-import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
+import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
 import { bingSearchUrl, buildSearchQuery, cleanReplyText, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolvePronouns, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
@@ -30,15 +30,17 @@ function mockFetch(responses: Record<string, () => Response>) {
 const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content: "hi" }], retryDelayMs: 0 };
 
 describe("Pi model fallback", () => {
-  it("uses the 7-model emotionally intelligent fallback chain in order", () => {
+  it("uses the high-IQ fallback chain in order", () => {
     expect(FREE_MODELS).toEqual([
-      "openrouter/free",
+      "nousresearch/hermes-3-llama-3.1-405b:free",
       "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
+      "deepseek/deepseek-r1-0528:free",
       "qwen/qwen-2.5-72b-instruct:free",
+      "openrouter/free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
-    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(7);
+    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(9);
   });
 
   it("merges consecutive same-role messages with a newline and keeps strict alternation", () => {
@@ -154,6 +156,29 @@ describe("Pi model fallback", () => {
     expect(openRouterCalls).toEqual([...FREE_MODELS]);
     expect(result.model).toBe(last);
     expect(text).toBe("Still here 🤍");
+  });
+
+  it("falls back to key-free DuckDuckGo AI Chat when every keyed model hits a limit", async () => {
+    const ddgModels: string[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u === DDG_STATUS_URL) return new Response("", { status: 200, headers: { "x-vqd-4": "vqd-token" } });
+      if (u === DDG_CHAT_URL) {
+        ddgModels.push(JSON.parse(String(init?.body)).model as string);
+        const body = `data: ${JSON.stringify({ message: "Still " })}\n\ndata: ${JSON.stringify({ message: "here 🤍" })}\n\ndata: [DONE]\n\n`;
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }
+      return new Response("busy", { status: 429 });
+    }) as typeof fetch;
+    const result = await completeWithBackup({
+      ...base,
+      geminiApiKey: "AIzaTestKey123",
+      fetchImpl: impl,
+      totalTimeoutMs: 5_000,
+    });
+    expect(ddgModels).toEqual([DDG_MODELS[0]]);
+    expect(result.model).toBe(`duckduckgo/${DDG_MODELS[0]}`);
+    expect(result.text).toBe("Still here 🤍");
   });
 
   it("reports the exact HTTP status of every skipped provider for the reflection panel", async () => {
@@ -292,7 +317,7 @@ describe("Pi model fallback", () => {
   });
 
   it("tries Gemini gemini-2.5-flash first, then falls back to OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"]);
+    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -309,14 +334,14 @@ describe("Pi model fallback", () => {
     });
     expect(result.model).toBe(FREE_MODELS[0]);
     expect(text).toBe("Gemini warmth 🤍");
-    expect(urls[0]).toContain("/gemini-2.5-flash-lite:");
+    expect(urls[0]).toContain("/gemini-2.5-flash:");
     expect(urls[urls.length - 1]).toBe(OPENROUTER_URL);
   });
 
-  it("streams Gemini replies with x-goog-api-key, 256 thinking budget, penalties and temperature", async () => {
-    expect(GEMINI_THINKING_BUDGET).toBe(128);
-    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(128);
-    expect(thinkingBudgetFor("gemini-2.5-flash-lite")).toBe(0);
+  it("streams Gemini replies with x-goog-api-key, 256 thinking budget only on 2.5 Flash, penalties and temperature", async () => {
+    expect(GEMINI_THINKING_BUDGET).toBe(256);
+    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(256);
+    expect(thinkingBudgetFor("gemini-2.5-flash-lite")).toBeUndefined();
     expect(thinkingBudgetFor("gemini-2.0-flash")).toBeUndefined();
     const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
@@ -351,7 +376,7 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
     expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
     expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
-    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0, includeThoughts: false });
+    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 256, includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
@@ -416,13 +441,13 @@ describe("Pi model fallback", () => {
 });
 
 describe("Pi prompt and history", () => {
-  it("always starts with Pi's exact system prompt", () => {
+  it("always starts with Pi's concise core system prompt", () => {
     const messages = toChatMessages(
       [{ role: "user", parts: [{ type: "text", text: "hello" }] }],
       buildSystemPrompt("normal", []),
     );
     expect(messages[0]?.role).toBe("system");
-    expect(String(messages[0]?.content).startsWith(PI_SYSTEM_PROMPT)).toBe(true);
+    expect(String(messages[0]?.content).startsWith(PI_CORE_PROMPT)).toBe(true);
     expect(messages[1]).toEqual({ role: "user", content: "hello" });
   });
 
@@ -490,9 +515,11 @@ describe("Pi on-device storage", () => {
 });
 
 describe("Pi's heart", () => {
-  it("keeps the exact soul prompt first and adds the dream-believing heart after it", () => {
+  it("keeps the core prompt concise under 1,800 chars and adds the mode note after it", () => {
     const prompt = buildSystemPrompt("normal", []);
-    expect(prompt.startsWith(`${PI_SYSTEM_PROMPT}\n\n${PI_HEART}`)).toBe(true);
+    expect(prompt.startsWith(`${PI_CORE_PROMPT}\n\n`)).toBe(true);
+    expect(prompt).toContain("Quick & Heartfelt");
+    expect(prompt.length).toBeLessThanOrEqual(1_800);
   });
 });
 
@@ -864,7 +891,7 @@ describe("Pi web search", () => {
     const note = searchOffNote("Ladakh in winter");
     expect(note).toContain("🌐 Google Search");
     expect(note).toContain("Never");
-    expect(buildSystemPrompt("normal", [])).toContain(PI_SEARCH_GUIDANCE);
+    expect(buildSystemPrompt("normal", [])).toContain("Google Search");
     expect(PI_SEARCH_GUIDANCE).toContain("🌐 Turn On Google Search & Research");
   });
 

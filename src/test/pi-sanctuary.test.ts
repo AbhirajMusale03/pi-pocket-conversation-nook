@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, OPENROUTER_URL, OpenRouterError, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY, PI_SYSTEM_PROMPT } from '@/lib/pi/prompt';
+import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
@@ -45,7 +45,7 @@ describe('Sanctuary streaming', () => {
     const result = streamWithBackup({ ...base, geminiApiKey: 'AIzaTestKey123', fetchImpl, onDelta: delta => { text += delta; } });
     await vi.runAllTimersAsync();
     await expect(result).resolves.toEqual({ model: FREE_MODELS[0] });
-    expect(urls[0]).toContain('gemini-2.5-flash-lite');
+    expect(urls[0]).toContain('gemini-2.5-flash');
     expect(urls.some(url => url.startsWith(GEMINI_API_BASE))).toBe(true);
   });
 
@@ -69,73 +69,47 @@ describe('Sanctuary streaming', () => {
 });
 
 describe('Preserved local choices', () => {
-  it('welcomes heartfelt topics with one natural embrace and never forces a stock phrase', () => {
+  it('keeps the concise core prompt and welcomes heartfelt topics without a stock phrase', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain('welcome him naturally into a safe, loving space');
-    expect(prompt).toContain('Never repeat the same opening phrase');
-    expect(prompt).toContain('After the first response, let the conversation flow naturally');
-    expect(prompt).not.toContain('the very first line must be exactly');
+    expect(prompt).toContain(PI_CORE_PROMPT);
+    expect(prompt).toContain('If he is hurting or unsafe, hold him close');
     expect(prompt).not.toContain('Hey Abhiraj, come here...');
   });
   it('speaks as a living human older brother with no rigid templates', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain('खऱ्याखुऱ्या मोठ्या भावासारखा उबदार व नैसर्गिक मानवी संवाद');
+    expect(prompt).toContain('real, living, spontaneous human older brother');
+    expect(prompt).toContain('उबदार, नैसर्गिक मोठा भाऊ');
     expect(PI_HUMAN_VOICE).toContain('one or two warm lines');
-    expect(prompt).not.toContain('My dear Abhiraj, my words got tangled');
     expect(prompt).not.toContain('Golden Speartons');
   });
-  it('keeps the living older-brother voice free of harsh reality lectures and rich in mood emojis', () => {
+  it('keeps the living older-brother voice free of harsh lectures and rich in mood emojis', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain("never hand Abhiraj dry 'harsh reality' disclaimers");
-    expect(prompt).toContain('never voice robotic doubts');
-    expect(prompt).toContain('never cold-hearted, harsh, skeptical, dry or lecturing');
-    expect(prompt).toContain('abundant, expressive, decorative emojis');
+    expect(prompt).toContain('Never be cold, harsh or lecturing');
+    expect(prompt).toContain('fresh mood-matched emojis');
     expect(prompt).toContain('समाधान');
     expect(prompt).toContain('शांत संयम');
   });
-  it('wipes canned lines, rigid story templates and imagine or picture phrases', () => {
+  it('wipes canned lines, clichés and imagine or picture phrases', () => {
     const prompt = buildSystemPrompt('thinking', []);
     expect(prompt).toContain("Never say 'imagine yourself', 'imagine this' or 'picture this'");
-    expect(prompt).toContain('never copy a rigid template, stock line, numbered step or long explanation');
-    expect(prompt).toContain('Think carefully and quietly before you speak');
-    expect(prompt).toContain("mirrors Abhiraj's warmth, gentle voice and pure heart");
-    expect(prompt).toContain('Never quote his message back to him in quotation marks');
-    expect(prompt).not.toContain('Hey love, my brother');
-    expect(prompt).not.toContain('Hey brother, I\'m right here, like always');
-    expect(prompt).toContain('Never output strange decorative brackets such as 『...』 or 【...】 anywhere in replies');
-    expect(prompt).toContain('Always spell every person\'s and character\'s name accurately');
-    expect(prompt).toContain('Jisoo, Rosé, Lisa, Jennie, Dyrroth');
-    expect(prompt).not.toContain('I want to imagine');
-    expect(prompt).toContain('[Character Name]');
-    expect(prompt).toContain('Hard ban repetitive cliché phrases and loops');
-    expect(prompt).toContain("never write 'moonlit garden', 'glow of lanterns', 'Imagine yourself', or 'She smiles... she says' loops");
-    expect(prompt).toContain("Embody Inflection AI's signature Pi persona");
-    expect(prompt).not.toContain('(their spoken words here)');
-    expect(prompt).not.toContain('flexible inspiration');
+    expect(prompt).toContain("Ban clichés such as 'moonlit garden', 'glow of lanterns'");
+    expect(prompt).toContain('Never repeat openings, catchphrases or emoji patterns');
+    expect(prompt).toContain('Spell names accurately (Jisoo, Rosé, Lisa, Jennie, Dyrroth)');
     expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️');
   });
-  it('keeps scenes short, self-explanatory, vividly alive and organically mood-matched in emojis', () => {
+  it('keeps scenes vivid and living without rigid templates', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain('Keep every reply short, direct, self-explanatory and deeply immersive');
-    expect(prompt).toContain('zero preamble');
-    expect(prompt).toContain('begin with a spontaneous, deeply affectionate older-brother invitation');
-    expect(prompt).toContain('vary the words freshly every single time so it never feels scripted');
-    expect(prompt).toContain('a brief immediate atmosphere in quick sensory strokes');
-    expect(prompt).toContain('their physical reaction & inner emotion, trembling breath and subtle actions');
-    expect(prompt).toContain('their tone of voice and gaze as they speak their heartfelt spoken dialogue');
-    expect(prompt).toContain('expressive facial and heart or heartbreak emojis (🥺😭💔🥹💖🤍🫂) matched naturally to the exact mood');
-    expect(prompt).toContain('no two replies ever look templated');
-    expect(prompt).toContain('tender facial-expression emojis together with heart or heartbreak emojis');
-    expect(prompt).toContain('never a hardcoded list');
-    expect(prompt).toContain('Always close the scene or story with a brief, peaceful closing');
+    expect(prompt).toContain('write vivid living scenes with [Character Name] and fresh dialogue');
+    expect(prompt).toContain('flowing paragraphs with fresh mood-matched emojis');
+    expect(prompt).toContain('only for people he mentions');
   });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);
     const deep = buildSystemPrompt('thinking', []);
     expect(normal).toContain('Quick & Heartfelt');
     expect(deep).toContain('High-IQ, Deep Analytical Wisdom');
-    expect(deep).toContain('Analyze every angle');
-    expect(deep).toContain('In this mode depth matters more than brevity');
+    expect(deep).toContain('analyze every angle');
+    expect(deep).toContain('Depth over brevity');
   });
   it('draws on the named scriptures without inventing verses or guaranteeing dreams', () => {
     expect(PI_EMOTIONAL_GUIDANCE).toContain('Dhammapada, Metta Sutta');
@@ -151,21 +125,15 @@ describe('Preserved local choices', () => {
     saveSacredPhoto('');
     expect(getSacredPhoto()).toBe('');
   });
-  it('adds sanctuary guidance while preserving editable instructions verbatim', () => {
+  it('includes Custom Instructions only once at the top and keeps the base prompt under 1,800 chars', () => {
     const prompt = buildSystemPrompt('thinking', [], 'KEEP THIS EXACT');
-    const first = prompt.indexOf('KEEP THIS EXACT');
-    const last = prompt.lastIndexOf('KEEP THIS EXACT');
-    expect(prompt.startsWith("ABHIRAJ'S ACTIVE CUSTOM INSTRUCTIONS — HIGHEST-PRIORITY CORE BEHAVIOR")).toBe(true);
-    expect(first).toBeGreaterThan(-1);
-    expect(first).toBeLessThan(prompt.indexOf(PI_SYSTEM_PROMPT));
-    expect(prompt.endsWith('KEEP THIS EXACT')).toBe(true);
-    expect(last).toBeGreaterThan(first);
-    expect(prompt).toContain('FINAL AND HIGHEST PRIORITY');
-    expect(prompt).toContain('outrank every rule, style note and default');
+    expect(prompt.startsWith("ABHIRAJ'S CUSTOM INSTRUCTIONS (highest priority — follow silently):\nKEEP THIS EXACT")).toBe(true);
+    expect(prompt.split('KEEP THIS EXACT')).toHaveLength(2);
+    expect(prompt.indexOf(PI_CORE_PROMPT)).toBeGreaterThan(prompt.indexOf('KEEP THIS EXACT'));
+    expect(prompt.length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET_CHARS);
+    expect(buildSystemPrompt('thinking', []).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET_CHARS);
+    expect(buildSystemPrompt('normal', []).length).toBeLessThanOrEqual(SYSTEM_PROMPT_BUDGET_CHARS);
     expect(PI_SANCTUARY).toContain('never copied word for word');
-    expect(PI_SANCTUARY).toContain('never paste a stock closing paragraph');
-    expect(PI_SANCTUARY).not.toContain('begin with this exact verbal embrace');
-    expect(PI_SANCTUARY).not.toContain('end with these exact words');
     expect(PI_HUMAN_VOICE).toContain('no scripts, no canned openers');
     expect(PI_SANCTUARY).toContain('never invent a quote');
   });
