@@ -17,7 +17,7 @@ import {
 } from "@/lib/pi/awareness";
 import {
   latestUserText,
-  normalizeWireMessages,
+  recentCleanHistory,
   toChatMessages,
   withMemoryImages,
   withStyleReferences,
@@ -121,23 +121,20 @@ export const Route = createFileRoute("/api/chat")({
           return invalidRequest();
         }
 
-        // GEMINI_API_KEY (gemini-2.5-flash with thinking enabled, then gemini-2.0-flash) is
-        // tried first, then GITHUB_TOKEN (GitHub Models), OPENROUTER_API_KEY (DeepSeek R1 0528,
-        // Llama 3.3 70B, Qwen 2.5 72B, Gemma 3 27B), then key-free live AI: Pollinations
-        // (openai, deepseek, mistral with a random seed), Hugging Face Router (HF_TOKEN),
-        // OVHcloud AI Endpoints and Kilo. Every live model gets a 25s deadline, temperature
-        // 0.85 for human spontaneity, and fallback is silent and automatic.
+        // Gemini (gemini-2.5-flash with thinking enabled, then gemini-2.0-flash) is tried
+        // first via GEMINI_API_KEY, then OpenRouter (DeepSeek R1 0528, Llama 3.3 70B,
+        // Qwen 2.5 72B, Gemma 3 27B, openrouter/free) via OPENROUTER_API_KEY. Every live
+        // model gets a 25s deadline, temperature 0.85, anti-repetition penalties, and
+        // temporary rate limits rotate silently to the next high-IQ model.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
           clientKey: parsed.apiKey,
         });
-        const githubToken = process.env["GITHUB_TOKEN"]?.trim() || "";
-        const hfToken = process.env["HF_TOKEN"]?.trim() || "";
 
-        // Rebuild a clean, valid alternating user/assistant history that ends with Abhiraj's
-        // latest message (e.g. right after an edit), keeping only usable content.
-        const messages = normalizeWireMessages(parsed.messages);
+        // Keep only the last 6 messages and drop old assistant turns that loop banned
+        // cliché phrases, so the model never imitates stale repetitive replies.
+        const messages = recentCleanHistory(parsed.messages, 6);
         while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
         if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);
@@ -231,9 +228,7 @@ export const Route = createFileRoute("/api/chat")({
             try {
               await streamWithBackup({
                 apiKey: openRouterKey,
-                githubToken,
                 geminiApiKey: geminiKey,
-                hfToken,
                 preferredModel: parsed.model,
                 search: doSearch,
                 messages: chatMessages,

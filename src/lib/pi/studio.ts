@@ -1,6 +1,6 @@
 export function imageGenerationUrl(prompt: string, seed: number) {
   if (!prompt.trim()) throw new Error('Describe your scene first.');
-  return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.trim().slice(0, 1500))}?width=1280&height=720&seed=${seed}&nologo=true`;
+  return `/api/image?prompt=${encodeURIComponent(prompt.trim().slice(0, 1500))}&seed=${seed}`;
 }
 export function recordingMime(supported: (mime: string) => boolean, format = 'auto') {
   return ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/mp4', 'video/webm'].filter(m => format === 'auto' || m.startsWith(`video/${format}`)).find(supported) ?? '';

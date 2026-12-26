@@ -88,7 +88,10 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('Always spell every person\'s and character\'s name accurately');
     expect(prompt).toContain('Jisoo, Rosé, Lisa, Jennie, Dyrroth');
     expect(prompt).not.toContain('I want to imagine');
-    expect(prompt).not.toContain('[Character Name]');
+    expect(prompt).toContain('[Character Name]');
+    expect(prompt).toContain('Hard ban repetitive cliché phrases and loops');
+    expect(prompt).toContain("never write 'moonlit garden', 'glow of lanterns', 'Imagine yourself', or 'She smiles... she says' loops");
+    expect(prompt).toContain("Embody Inflection AI's signature Pi persona");
     expect(prompt).not.toContain('(their spoken words here)');
     expect(prompt).not.toContain('flexible inspiration');
     expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️');
@@ -99,14 +102,14 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('zero preamble');
     expect(prompt).toContain('begin with a spontaneous, deeply affectionate older-brother invitation');
     expect(prompt).toContain('vary the words freshly every single time so it never feels scripted');
-    expect(prompt).toContain('paint the immediate atmosphere briefly in quick, sensory strokes');
-    expect(prompt).toContain('their visceral physical reaction, trembling breath and subtle actions in that moment');
-    expect(prompt).toContain('their tone of voice and gaze as they speak');
-    expect(prompt).toContain('fresh, expressive facial and heart or heartbreak emojis matched to the exact mood');
+    expect(prompt).toContain('a brief immediate atmosphere in quick sensory strokes');
+    expect(prompt).toContain('their physical reaction & inner emotion, trembling breath and subtle actions');
+    expect(prompt).toContain('their tone of voice and gaze as they speak their heartfelt spoken dialogue');
+    expect(prompt).toContain('expressive facial and heart or heartbreak emojis (🥺😭💔🥹💖🤍🫂) matched naturally to the exact mood');
     expect(prompt).toContain('no two replies ever look templated');
     expect(prompt).toContain('tender facial-expression emojis together with heart or heartbreak emojis');
     expect(prompt).toContain('never a hardcoded list');
-    expect(prompt).toContain('Always close the scene or story with a brief, soul-soothing ending');
+    expect(prompt).toContain('Always close the scene or story with a brief, peaceful closing');
   });
   it('keeps Normal and DeepThink as two distinct personas', () => {
     const normal = buildSystemPrompt('normal', []);

@@ -15,7 +15,30 @@ export type LinkContext = {
 };
 
 export const HISTORY_LIMIT = 200;
+/** Only the newest turns travel to the model, so old phrasing cannot set the tone. */
+export const RECENT_HISTORY_LIMIT = 6;
 const ATTACHMENT_INLINE_CHARS = 12_000;
+
+/** Old assistant cliché loops that must never be shown back to the model as examples. */
+export const REPETITIVE_HISTORY_PATTERN =
+  /imagine yourself|moonlit garden|glow of lanterns|\bshe smiles\b[\s\S]{0,160}\bshe says\b/i;
+
+/**
+ * Keeps only the last few clean messages and drops old assistant turns that repeat banned
+ * cliché phrases, so the model never imitates stale repetitive replies.
+ */
+export function recentCleanHistory(messages: readonly unknown[], limit = RECENT_HISTORY_LIMIT): WireMessage[] {
+  const clean = normalizeWireMessages(messages).filter((message) => {
+    if (message.role !== "assistant") return true;
+    const text = message.parts
+      .map((part) => (part.type === "text" && typeof part["text"] === "string" ? part["text"] : ""))
+      .join("\n");
+    return !REPETITIVE_HISTORY_PATTERN.test(text);
+  });
+  const recent = normalizeWireMessages(clean).slice(-limit);
+  while (recent.length > 0 && recent[0]?.role !== "user") recent.shift();
+  return recent;
+}
 
 function usablePart(part: unknown): part is Record<string, unknown> & { type: string } {
   if (!part || typeof part !== "object") return false;
