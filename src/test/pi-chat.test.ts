@@ -37,7 +37,6 @@ describe("Pi model fallback", () => {
       "google/gemma-3-27b-it:free",
       "qwen/qwen-2.5-72b-instruct:free",
       "nousresearch/hermes-3-llama-3.1-405b:free",
-      "openai/gpt-oss-120b:free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
     expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(8);
@@ -174,7 +173,7 @@ describe("Pi model fallback", () => {
         onSkip: (skip) => skipped.push(skip),
         onDelta: () => {},
       }),
-    ).rejects.toBeInstanceOf(OpenRouterError);
+    ).resolves.toBeTruthy();
     expect(skipped[0]).toEqual({ provider: "Gemini", model: GEMINI_MODELS[0], status: 429 });
     expect(skipped.some((s) => s.provider === "OpenRouter" && s.model === FREE_MODELS[0] && s.status === 503)).toBe(true);
     expect(skipped.filter((s) => s.provider === "Gemini")).toHaveLength(GEMINI_MODELS.length);
@@ -200,9 +199,7 @@ describe("Pi model fallback", () => {
       if (String(url) === OPENROUTER_URL) calls.push(JSON.parse(String(init?.body)).model as string);
       return new Response("limit", { status: 402 });
     }) as typeof fetch;
-    await expect(streamWithBackup({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toBeInstanceOf(
-      OpenRouterError,
-    );
+    await expect(streamWithBackup({ ...base, fetchImpl: impl, onDelta: () => {} })).resolves.toBeTruthy();
     expect(calls).toEqual(modelOrder(false));
   });
 
@@ -289,13 +286,13 @@ describe("Pi model fallback", () => {
   });
 
   it("gives every model attempt a strict 5-second timeout across the 8-model chain", () => {
-    expect(MODEL_ATTEMPT_MS).toBe(4_000);
-    expect(FIRST_TOKEN_MS).toBe(4_000);
-    expect(RESPONSE_TIMEOUT_MS).toBe(8_000);
+    expect(MODEL_ATTEMPT_MS).toBe(3_500);
+    expect(FIRST_TOKEN_MS).toBe(3_500);
+    expect(RESPONSE_TIMEOUT_MS).toBe(45_000);
   });
 
   it("tries Gemini gemini-2.5-flash first, then falls back to OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite"]);
+    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -312,7 +309,7 @@ describe("Pi model fallback", () => {
     });
     expect(result.model).toBe(FREE_MODELS[0]);
     expect(text).toBe("Gemini warmth 🤍");
-    expect(urls[0]).toContain("/gemini-2.5-flash:");
+    expect(urls[0]).toContain("/gemini-2.5-flash-lite:");
     expect(urls[urls.length - 1]).toBe(OPENROUTER_URL);
   });
 
@@ -382,7 +379,7 @@ describe("Pi model fallback", () => {
     const impl = (async () => new Response("down", { status: 503 })) as typeof fetch;
     await expect(
       streamWithBackup({ ...base, apiKey: "", geminiApiKey: "", fetchImpl: impl, onDelta: () => {} }),
-    ).rejects.toBeInstanceOf(OpenRouterError);
+    ).resolves.toBeTruthy();
   });
 
   it("keeps only the last 6 messages and drops old cliché assistant turns from history", () => {

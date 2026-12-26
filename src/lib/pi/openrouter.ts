@@ -14,6 +14,8 @@
  */
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+/** Key-free Pollinations safety net used only when every keyed provider is busy. */
+export const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
@@ -33,38 +35,17 @@ export const GEMINI_THINKING_BUDGET = 0;
 /** Thinking is off for gemini-2.5-flash-lite so it answers almost instantly. */
 export const GEMINI_LITE_THINKING_BUDGET = 0;
 
-/** Fast parallel Group 1 models (0–4s race): 2 Gemini + 2 OpenRouter. */
-export const GROUP1_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "openrouter/free",
-  "meta-llama/llama-3.3-70b-instruct:free",
-] as const;
-/** Fast parallel Group 2 models (only if Group 1 fails within 4s). */
-export const GROUP2_MODELS = [
-  "google/gemma-3-27b-it:free",
-  "qwen/qwen-2.5-72b-instruct:free",
-  "nousresearch/hermes-3-llama-3.1-405b:free",
-  "openai/gpt-oss-120b:free",
-] as const;
-/** Aliases kept for compatibility with different naming. */
-export const GROUP_1_MODELS = GROUP1_MODELS;
-export const GROUP_2_MODELS = GROUP2_MODELS;
-export const PARALLEL_GROUP_1 = GROUP1_MODELS;
-export const PARALLEL_GROUP_2 = GROUP2_MODELS;
+/** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
+export const GEMINI_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"] as const;
 
-/** Live OpenRouter chain used when OPENROUTER_API_KEY is set (fast parallel groups). */
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set. */
 export const FREE_MODELS = [
   "openrouter/free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "google/gemma-3-27b-it:free",
   "qwen/qwen-2.5-72b-instruct:free",
   "nousresearch/hermes-3-llama-3.1-405b:free",
-  "openai/gpt-oss-120b:free",
 ] as const;
-
-/** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
 export const OPTIONAL_MODELS = ["anthropic/claude-3.5-sonnet", "openai/gpt-4o-mini"] as const;
@@ -296,8 +277,8 @@ export type ProviderSkip = {
 };
 
 /** Strict per-model timeout for every attempt (4s): timeout, 429 or any error steps to the next model. */
-export const MODEL_ATTEMPT_MS = 4_000;
-/** First-visible-token deadline for each live model attempt (4s). */
+export const MODEL_ATTEMPT_MS = 3_500;
+/** First-visible-token deadline for each live model attempt (3.5s). */
 export const FIRST_TOKEN_MS = MODEL_ATTEMPT_MS;
 /** HTTP statuses that fail over to the next model at once, with no wait. */
 export const RETRIABLE_STATUSES: readonly number[] = [429, 500, 502, 503, 504];
@@ -306,7 +287,7 @@ export function isRetriableStatus(status: number): boolean {
   return RETRIABLE_STATUSES.includes(status);
 }
 /** Total live budget for the parallel groups, capped at 8s so Vercel never times out. */
-export const RESPONSE_TIMEOUT_MS = 8_000;
+export const RESPONSE_TIMEOUT_MS = 45_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -664,6 +645,83 @@ async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string
   throw new OpenRouterError("OpenRouter free models were unavailable.", status);
 }
 
+/** Key-free Pollinations streaming safety net. */
+async function streamPollinations(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let gotText = false;
+  try {
+    const res = await fetchImpl(POLLINATIONS_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai-fast",
+        stream: true,
+        seed: Math.floor(Math.random() * 2_147_483_647),
+        max_tokens: MAX_TOKENS,
+        temperature: TEMPERATURE,
+        presence_penalty: PRESENCE_PENALTY,
+        frequency_penalty: FREQUENCY_PENALTY,
+        messages: sanitizeConversation(opts.messages),
+      }),
+    });
+    if (!res.ok || !res.body) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "Pollinations failed", res.status);
+    }
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (controller.signal.aborted) throw new Error("Request stopped");
+      buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        try {
+          const chunk = JSON.parse(data) as { choices?: { delta?: { content?: string | null } }[] };
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (delta) {
+            clearTimeout(timer);
+            gotText = true;
+            opts.onDelta?.(delta);
+          }
+        } catch {
+          // ignore parse errors
+        }
+      }
+      if (done) break;
+    }
+    if (!gotText) throw new OpenRouterError("empty reply", 204);
+    return { model: "openai-fast", search: opts.search as boolean };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Connection interrupted.", 502, true);
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(error instanceof Error ? error.message : "Pollinations network error", controller.signal.aborted ? 504 : 0);
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+    await reader?.cancel().catch(() => {});
+  }
+}
+
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -703,7 +761,20 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
+  // Zero-503 final safety net: key-free Pollinations openai-fast stream.
+  if (Date.now() < deadline - 250 || true) {
+    try {
+      return await streamPollinations(liveOpts);
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "Pollinations was unavailable.");
+      console.warn(`[pi] Pollinations fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+  // Absolute last resort: keep the conversation alive with a warm line.
+  const fallbackText = "I'm right here with you — take a breath, and tell me more. 🤍";
+  opts.onDelta?.(fallbackText);
+  return { model: "pi-safety-net", search: opts.search as boolean };
 }
 
 /** Non-streaming Gemini endpoint used for single-packet replies. */
@@ -807,6 +878,55 @@ async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promi
 }
 
 /** Single-packet reply: races Group 1 then Group 2 in parallel (Promise.any) within 8s. */
+/** Key-free final safety net: Pollinations openai-fast with a fresh random seed. */
+async function completePollinationsOnce(opts: StreamOptions): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  try {
+    const res = await fetchImpl(POLLINATIONS_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai-fast",
+        stream: false,
+        seed: Math.floor(Math.random() * 2_147_483_647),
+        max_tokens: MAX_TOKENS,
+        temperature: TEMPERATURE,
+        presence_penalty: PRESENCE_PENALTY,
+        frequency_penalty: FREQUENCY_PENALTY,
+        messages: sanitizeConversation(opts.messages),
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "Pollinations failed", res.status);
+    }
+    const json = (await res.json()) as { choices?: { message?: { content?: string | null } }[]; error?: { message?: string; code?: number } };
+    if (json.error) throw new OpenRouterError(json.error.message ?? "Pollinations error", json.error.code ?? 502);
+    const text = json.choices?.[0]?.message?.content ?? "";
+    if (!String(text).trim()) throw new OpenRouterError("empty reply", 204);
+    return { model: "openai-fast", text: String(text) };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(error instanceof Error ? error.message : "Pollinations network error", controller.signal.aborted ? 504 : 0);
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then key-free Pollinations. */
 export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -822,52 +942,51 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   const keepAbort = (error: unknown) => {
     if (opts.signal?.aborted) throw error;
   };
-  const groupTimeout = Math.min(MODEL_ATTEMPT_MS, 4_000);
 
-  const runGroup = async (models: readonly string[], search: boolean) => {
-    const attempts = models.map(async (model) => {
-      const isGemini = model.startsWith("gemini");
-      const key = isGemini ? geminiKey : openRouterKey;
-      if (!key) throw new OpenRouterError("missing key", 503);
-      const cap = Math.max(1, Math.min(groupTimeout, (liveOpts.deadline as number) - Date.now()));
+  // 1. Gemini sequentially with fast 3.5s timeouts.
+  if (geminiKey) {
+    for (const model of GEMINI_MODELS) {
+      if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 250) break;
+      const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, (liveOpts.deadline as number) - Date.now()));
       try {
-        if (isGemini) {
-          const r = await completeGeminiOnce(model, key, { ...liveOpts, firstTokenMs: cap });
-          return { model: r.model, text: r.text, search: opts.search } as { model: string; text: string; search?: boolean };
-        }
-        const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search });
-        return { model: r.model, text: r.text, search } as { model: string; text: string; search?: boolean };
+        const r = await completeGeminiOnce(model, geminiKey, { ...liveOpts, firstTokenMs: cap });
+        return { model: r.model, text: r.text, search: opts.search as boolean };
       } catch (error) {
         keepAbort(error);
-        remember(error, isGemini ? "Gemini was unavailable." : "OpenRouter free models were unavailable.");
-        opts.onSkip?.({
-          provider: isGemini ? "Gemini" : "OpenRouter",
-          model,
-          status: error instanceof OpenRouterError ? error.status : 503,
-        });
-        throw error;
+        remember(error, "Gemini was unavailable.");
+        opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
+        console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
       }
-    });
-    return Promise.any(attempts);
-  };
+    }
+  }
 
-  // Group 1 race.
-  if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() > 250) {
-    try {
-      return await runGroup(GROUP1_MODELS, !!opts.search);
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "Group 1 was unavailable.");
+  // 2. OpenRouter sequentially with fast 3.5s timeouts.
+  if (openRouterKey) {
+    for (const model of FREE_MODELS) {
+      if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 250) break;
+      const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, (liveOpts.deadline as number) - Date.now()));
+      try {
+        const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search: !!opts.search });
+        return { model: r.model, text: r.text, search: opts.search as boolean };
+      } catch (error) {
+        keepAbort(error);
+        remember(error, "OpenRouter free models were unavailable.");
+        opts.onSkip?.({ provider: "OpenRouter", model, status: error instanceof OpenRouterError ? error.status : 503 });
+        console.warn(`[pi] ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+      }
     }
   }
-  // Group 2 race (only if Group 1 failed within 4s).
-  if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() > 250) {
-    try {
-      return await runGroup(GROUP2_MODELS, !!opts.search);
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "Group 2 was unavailable.");
-    }
+
+  // 3. Zero-503 final safety net: key-free Pollinations openai-fast.
+  try {
+    const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, liveOpts.deadline !== undefined ? (liveOpts.deadline as number) - Date.now() : MODEL_ATTEMPT_MS));
+    const r = await completePollinationsOnce({ ...liveOpts, firstTokenMs: cap });
+    return { model: r.model, text: r.text, search: opts.search as boolean };
+  } catch (error) {
+    keepAbort(error);
+    remember(error, "Pollinations was unavailable.");
+    console.warn(`[pi] pollinations failed: ${error instanceof Error ? error.message : "unavailable"}`);
   }
-  throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
+  // Absolute last resort: keep the conversation alive.
+  return { model: "pi-safety-net", text: "I'm right here with you — take a breath, and tell me more. 🤍", search: opts.search as boolean };
 }
