@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, geminiUrl, isGeminiKey, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, streamWithBackup, streamWithFallback, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, KEYFREE_MODEL, KEYFREE_URL, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_HEART, PI_SEARCH_GUIDANCE, PI_SYSTEM_PROMPT } from "@/lib/pi/prompt";
@@ -33,8 +33,8 @@ describe("Pi model fallback", () => {
   it("uses the live OpenRouter fallback chain in order, fast free models first", () => {
     expect(FREE_MODELS).toEqual([
       "openrouter/free",
-      "meta-llama/llama-3.3-70b-instruct:free",
       "google/gemma-3-27b-it:free",
+      "meta-llama/llama-3.3-70b-instruct:free",
       "qwen/qwen-2.5-72b-instruct:free",
       "deepseek/deepseek-r1-0528:free",
     ]);
@@ -83,7 +83,70 @@ describe("Pi model fallback", () => {
     await expect(streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} })).rejects.toBeInstanceOf(
       OpenRouterError,
     );
-    expect(calls).toHaveLength(modelOrder(false).length * 2);
+    expect(calls).toEqual([...modelOrder(false), ...modelOrder(false)]);
+  });
+
+  it("falls to the key-free live model after every OpenRouter model is busy", async () => {
+    const { impl, calls } = mockFetch({
+      [KEYFREE_MODEL]: () =>
+        Response.json({ choices: [{ message: { content: "Key-free live reply 🤍" } }] }),
+    });
+    let text = "";
+    const result = await streamWithBackup({ ...base, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(result.model).toBe(KEYFREE_MODEL);
+    expect(text).toBe("Key-free live reply 🤍");
+    expect(calls.at(-1)).toBe(KEYFREE_MODEL);
+  });
+
+  it("sends the real conversation to the key-free model, never a hardcoded prompt", async () => {
+    let sentUrl = "";
+    let sent: { model?: string; messages?: { role: string; content: unknown }[]; stream?: boolean } = {};
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      if (String(url) === KEYFREE_URL) {
+        sentUrl = String(url);
+        sent = JSON.parse(String(init?.body)) as typeof sent;
+        return Response.json({ choices: [{ message: { content: "Here with you 🤍" } }] });
+      }
+      return new Response("busy", { status: 429 });
+    }) as typeof fetch;
+    const messages = [
+      { role: "system" as const, content: "You are Pi." },
+      { role: "user" as const, content: "I missed you today" },
+    ];
+    let text = "";
+    await streamWithBackup({ ...base, apiKey: "", geminiApiKey: "", messages, fetchImpl: impl, onDelta: (d) => (text += d) });
+    expect(sentUrl).toBe(KEYFREE_URL);
+    expect(sent.model).toBe(KEYFREE_MODEL);
+    expect(sent.stream).toBe(false);
+    expect(sent.messages).toEqual(messages);
+    expect(JSON.stringify(sent)).not.toContain("moonlit garden");
+    expect(text).toBe("Here with you 🤍");
+  });
+
+  it("reports the exact HTTP status of every skipped provider for the reflection panel", async () => {
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      if (String(url) === KEYFREE_URL) {
+        return Response.json({ choices: [{ message: { content: "Still answered 🤍" } }] });
+      }
+      if (String(url).startsWith(GEMINI_API_BASE)) return new Response("busy", { status: 429 });
+      const model = JSON.parse(String(init?.body)).model as string;
+      return new Response("busy", { status: model === FREE_MODELS[0] ? 503 : 429 });
+    }) as typeof fetch;
+    const skipped: { provider: string; model: string; status: number }[] = [];
+    let text = "";
+    const result = await streamWithBackup({
+      ...base,
+      geminiApiKey: "AIzaTestKey123",
+      fetchImpl: impl,
+      retryDelayMs: 0,
+      onSkip: (skip) => skipped.push(skip),
+      onDelta: (d) => (text += d),
+    });
+    expect(result.model).toBe(KEYFREE_MODEL);
+    expect(text).toBe("Still answered 🤍");
+    expect(skipped[0]).toEqual({ provider: "Gemini", model: GEMINI_MODELS[0], status: 429 });
+    expect(skipped.some((s) => s.provider === "OpenRouter" && s.model === FREE_MODELS[0] && s.status === 503)).toBe(true);
+    expect(skipped.every((s) => typeof s.status === "number")).toBe(true);
   });
 
   it("stops immediately when the OpenRouter key is rejected", async () => {
@@ -193,13 +256,13 @@ describe("Pi model fallback", () => {
     expect(RESPONSE_TIMEOUT_MS).toBe(25_000);
   });
 
-  it("tries Gemini gemini-2.5-flash, gemini-2.0-flash, then gemini-2.5-flash-lite before OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]);
+  it("tries Gemini gemini-2.5-flash, gemini-2.5-flash-lite, then gemini-2.0-flash before OpenRouter", async () => {
+    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
-      if (String(url).includes("gemini-2.5-flash")) return new Response("busy", { status: 429 });
-      if (String(url).includes("gemini-2.0-flash")) {
+      if (String(url).includes("/gemini-2.5-flash:")) return new Response("busy", { status: 429 });
+      if (String(url).includes("gemini-2.5-flash-lite")) {
         return new Response(
           `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "Gemini warmth 🤍" }] } }] })}\n\n`,
           { status: 200, headers: { "content-type": "text/event-stream" } },
@@ -215,13 +278,17 @@ describe("Pi model fallback", () => {
       fetchImpl: impl,
       onDelta: (d) => (text += d),
     });
-    expect(result.model).toBe("gemini-2.0-flash");
+    expect(result.model).toBe("gemini-2.5-flash-lite");
     expect(text).toBe("Gemini warmth 🤍");
-    expect(urls[0]).toContain("gemini-2.5-flash");
-    expect(urls[1]).toContain("gemini-2.0-flash");
+    expect(urls[0]).toContain("/gemini-2.5-flash:");
+    expect(urls[1]).toContain("gemini-2.5-flash-lite");
   });
 
-  it("streams Gemini replies with x-goog-api-key, 1024 thinking budget, penalties and temperature", async () => {
+  it("streams Gemini replies with x-goog-api-key, 512 thinking budget, penalties and temperature", async () => {
+    expect(GEMINI_THINKING_BUDGET).toBe(512);
+    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(512);
+    expect(thinkingBudgetFor("gemini-2.5-flash-lite")).toBe(0);
+    expect(thinkingBudgetFor("gemini-2.0-flash")).toBeUndefined();
     const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
       calls.push({
@@ -255,7 +322,7 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
     expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
     expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
-    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 1024, includeThoughts: false });
+    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 512, includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 

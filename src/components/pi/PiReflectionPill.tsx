@@ -35,6 +35,9 @@ export function PiReflectionPill({ message }: { message: PiUIMessage }) {
   const sourceCount = results.length;
   const steps = reflectionSteps(Boolean(research));
   const hasLinks = sourceCount > 0;
+  const providerStatus = message.parts.find((part) => part.type === "data-providerStatus");
+  const skipped =
+    providerStatus && providerStatus.type === "data-providerStatus" ? providerStatus.data.skipped : [];
 
   return (
     <div className="pi-reflection animate-rise">
@@ -133,6 +136,30 @@ export function PiReflectionPill({ message }: { message: PiUIMessage }) {
                     See more on Google
                   </a>
                 )}
+              </div>
+            )}
+            {skipped.length > 0 && (
+              <div className="mt-3 border-t border-sanctuary-gold/20 pt-2.5">
+                <p className="flex items-center gap-1.5 font-serif text-[0.68rem] uppercase tracking-[0.16em] text-sanctuary-gold/85">
+                  <Globe className="size-3" aria-hidden="true" />
+                  Provider fallback
+                </p>
+                <ul className="mt-2 flex flex-col gap-1.5">
+                  {skipped.map((skip, index) => (
+                    <li
+                      key={`${skip.provider}-${skip.model}-${index}`}
+                      className="flex items-start gap-2 text-xs leading-relaxed text-[#f5ead2]/80"
+                    >
+                      <span className="mt-px shrink-0" aria-hidden="true">
+                        ⚠️
+                      </span>
+                      <span className="min-w-0 break-words">
+                        {skip.provider} · {skip.model} skipped —{" "}
+                        {skip.status > 0 ? `HTTP ${skip.status}` : "no HTTP response (network)"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </div>

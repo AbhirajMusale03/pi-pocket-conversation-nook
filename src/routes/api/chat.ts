@@ -23,7 +23,7 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
+import { OpenRouterError, resolveProviderKeys, streamWithBackup, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -121,11 +121,13 @@ export const Route = createFileRoute("/api/chat")({
           return invalidRequest();
         }
 
-        // Gemini (gemini-2.5-flash with a fast 1024 thinking budget, then gemini-2.0-flash,
-        // then gemini-2.5-flash-lite) is tried first via GEMINI_API_KEY, then OpenRouter
-        // (openrouter/free, Llama 3.3 70B, Gemma 3 27B, Qwen 2.5 72B, DeepSeek R1 0528)
-        // via OPENROUTER_API_KEY. A slow or failing model falls through quickly inside the
-        // 25s total budget, with temperature 0.85 and anti-repetition penalties on each call.
+        // Gemini (gemini-2.5-flash with a fast 512 thinking budget, then gemini-2.5-flash-lite,
+        // then gemini-2.0-flash) is tried first via GEMINI_API_KEY, then OpenRouter
+        // (openrouter/free, Gemma 3 27B, Llama 3.3 70B, Qwen 2.5 72B, DeepSeek R1 0528)
+        // via OPENROUTER_API_KEY, then the key-free Pollinations text lane as a safety net.
+        // A slow, rate-limited or failing model falls through quickly inside the 25s total
+        // budget, with temperature 0.85 and anti-repetition penalties on each call. Every
+        // skipped model's exact HTTP status is streamed for the reflection panel.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
@@ -214,6 +216,11 @@ export const Route = createFileRoute("/api/chat")({
           execute: async ({ writer }) => {
             const textId = crypto.randomUUID();
             let started = false;
+            const skips: ProviderSkip[] = [];
+            const writeSkips = () => {
+              if (skips.length === 0) return;
+              writer.write({ type: "data-providerStatus", data: { skipped: skips } });
+            };
             writer.write({ type: "start" });
             if (sourcesOutcome) {
               writer.write({
@@ -234,6 +241,9 @@ export const Route = createFileRoute("/api/chat")({
                 messages: chatMessages,
                 signal: request.signal,
                 referer: origin,
+                onSkip: (skip) => {
+                  skips.push(skip);
+                },
                 onDelta: (delta) => {
                   if (!started) {
                     writer.write({ type: "text-start", id: textId });
@@ -248,8 +258,12 @@ export const Route = createFileRoute("/api/chat")({
               const aborted =
                 request.signal.aborted ||
                 (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
-              if (!aborted) throw error;
+              if (!aborted) {
+                writeSkips();
+                throw error;
+              }
             }
+            writeSkips();
             if (started) writer.write({ type: "text-end", id: textId });
             writer.write({ type: "finish" });
           },

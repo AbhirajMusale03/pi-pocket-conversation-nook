@@ -21,12 +21,17 @@ export type AttachmentData = {
 
 export type SourceLink = { title: string; url: string; source: string };
 
+/** A skipped live model with the exact HTTP status that made Pi move on. */
+export type ProviderSkip = { provider: string; model: string; status: number };
+
 export type PiDataParts = {
   attachment: AttachmentData;
   /** Web pages Pi looked at for this reply. */
   sources: { query: string; brief?: string; results: SourceLink[] };
   /** Research request while the 🌐 Google Search toggle is OFF. */
   searchHint: { query: string };
+  /** Live models skipped before the reply arrived, with exact HTTP status codes. */
+  providerStatus: { skipped: ProviderSkip[] };
 };
 
 export type PiUIMessage = UIMessage<never, PiDataParts>;
