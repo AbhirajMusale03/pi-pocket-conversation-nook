@@ -1126,7 +1126,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <Settings className="size-4" />
       </button>
 
-      <Conversation className="min-h-0 flex-1" targetScrollTop={holdStreamScroll}>
+      <Conversation
+        className="min-h-0 flex-1"
+        initial={messages.length === 0 ? false : "smooth"}
+        targetScrollTop={holdStreamScroll}
+      >
         <ScrollToBottomOnSignal />
         <ConversationContent
           scrollClassName="pi-scroll-surface"

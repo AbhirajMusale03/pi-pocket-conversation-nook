@@ -79,24 +79,35 @@ export const requestPiScrollToBottom = () => {
 
 /** Smoothly scrolls the chat to the very bottom when `signal` changes or a direct scroll request arrives. */
 export const ScrollToBottomOnSignal = ({ signal = 0 }: { signal?: number }) => {
-  const { scrollToBottom } = useStickToBottomContext();
+  const { scrollToBottom, scrollRef } = useStickToBottomContext();
   const scrollToBottomRef = useRef(scrollToBottom);
   const requestFrame = useRef(0);
   scrollToBottomRef.current = scrollToBottom;
+
+  // An empty chat shows the welcome screen, which can be taller than the phone.
+  // Keep its top in view instead of scrolling the heading up under the header.
+  const scrollToLatest = useCallback(() => {
+    const element = scrollRef.current;
+    if (element?.querySelector(".pi-welcome")) {
+      element.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    void scrollToBottomRef.current({ animation: "smooth" });
+  }, [scrollRef]);
 
   useEffect(() => {
     if (signal === 0) return;
     let inner = 0;
     const outer = window.requestAnimationFrame(() => {
       inner = window.requestAnimationFrame(() => {
-        void scrollToBottomRef.current({ animation: "smooth" });
+        scrollToLatest();
       });
     });
     return () => {
       window.cancelAnimationFrame(outer);
       window.cancelAnimationFrame(inner);
     };
-  }, [signal]);
+  }, [signal, scrollToLatest]);
 
   // Coalesce direct requests (for example typing in the isolated composer) into one frame.
   useEffect(() => {
@@ -104,15 +115,16 @@ export const ScrollToBottomOnSignal = ({ signal = 0 }: { signal?: number }) => {
       if (requestFrame.current) return;
       requestFrame.current = window.requestAnimationFrame(() => {
         requestFrame.current = 0;
-        void scrollToBottomRef.current({ animation: "smooth" });
+        scrollToLatest();
       });
     };
+
     window.addEventListener(PI_SCROLL_REQUEST_EVENT, onRequest);
     return () => {
       window.removeEventListener(PI_SCROLL_REQUEST_EVENT, onRequest);
       window.cancelAnimationFrame(requestFrame.current);
     };
-  }, []);
+  }, [scrollToLatest]);
 
   return null;
 };
