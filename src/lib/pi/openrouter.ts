@@ -171,6 +171,40 @@ export function modelOrder(needs: Modality[] | boolean): string[] {
     .map((x) => x.model);
 }
 
+/**
+ * Models that read tender creative scenes with nuance and emotional intelligence,
+ * tried first so wholesome storytelling never hits a false-positive refusal.
+ */
+export const SCENE_MODELS = [
+  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "deepseek/deepseek-r1-0528:free",
+] as const;
+
+/** Creative scene request pattern: scene, story, romance, intimacy, seasonal tale, character dialogue. */
+const SCENE_PATTERN =
+  /\b(scene|story|storytelling|unfold|romantic|romance|intimacy|intimate|tender|cuddle|embrace|seasonal|winter|monsoon|autumn|spring|novel|chapter|dialogue|fanfic|roleplay|character|poem|poetic|दृश्य|कथा|कविता)\b/i;
+
+/** True when Abhiraj's latest message asks to unfold a creative scene or story. */
+export function isCreativeScene(messages: ChatMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message || message.role !== "user") continue;
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : message.content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
+    return SCENE_PATTERN.test(text);
+  }
+  return false;
+}
+
+/** Model order for creative scenes: nuanced storytellers first, then the rest in normal order. */
+export function sceneModelOrder(needs: Modality[] | boolean = false): string[] {
+  const base = modelOrder(needs);
+  const priority: string[] = SCENE_MODELS.filter((model) => base.includes(model));
+  return [...priority, ...base.filter((model) => !priority.includes(model))];
+}
+
 export function messagesHaveImages(messages: ChatMessage[]): boolean {
   return neededModalities(messages).includes("image");
 }
@@ -636,7 +670,8 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
  * 429 rate limit, daily limit (402) or any error rotates to the next model at once.
  */
 async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string }> {
-  const ordered = modelOrder(neededModalities(opts.messages));
+  const needs = neededModalities(opts.messages);
+  const ordered = isCreativeScene(opts.messages) ? sceneModelOrder(needs) : modelOrder(needs);
   const available = opts.availableModels ? new Set(opts.availableModels) : null;
   const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
   const preferred =
@@ -971,7 +1006,11 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   // keyed phase finishes inside totalTimeoutMs. Cloudflare gets its own dedicated
   // 6-second phase deadline below, so it is never starved.
   const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
-  const openRouterModels = openRouterKey ? [...FREE_MODELS] : [];
+  const openRouterModels = openRouterKey
+    ? isCreativeScene(opts.messages)
+      ? sceneModelOrder(false)
+      : [...FREE_MODELS]
+    : [];
   const cloudflareModels = cloudflareAccountId && cloudflareApiToken ? [...CLOUDFLARE_AI_MODELS] : [];
   let slotsLeft = geminiModels.length + openRouterModels.length;
   const nextCap = (): number => {
