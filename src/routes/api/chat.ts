@@ -15,8 +15,11 @@ import {
   type PlaceInfo,
 } from "@/lib/pi/awareness";
 import {
+  cleanThreadHistory,
   latestUserText,
   recentCleanHistory,
+  THREAD_TIMELINE_HEADER,
+  threadTimeline,
   toChatMessages,
   withMemoryImages,
   withStyleReferences,
@@ -95,12 +98,13 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
 }
 
 /** Whole request payload cap (chars) so HTTP 413 Payload Too Large never happens. */
-const MAX_CHAT_PAYLOAD_CHARS = 3_500;
-const MAX_SYSTEM_PROMPT_CHARS = 1_800;
+const MAX_CHAT_PAYLOAD_CHARS = 3_700;
+const MAX_SYSTEM_PROMPT_CHARS = 2_650;
 
 /**
- * Keeps the outgoing model request tiny: system prompt <= 1,800 chars, non-text media
- * replaced with a short note, and all messages trimmed until the JSON payload is < 3.5 KB.
+ * Keeps the outgoing model request tiny: base system prompt <= 1,800 chars (plus the compact
+ * #1-to-now thread timeline), non-text media replaced with a short note, and all messages
+ * trimmed until the JSON payload is < 3.8 KB.
  */
 function compactChatPayload(messages: ChatMessage[]): ChatMessage[] {
   const out: ChatMessage[] = messages.map((message) => {
@@ -193,6 +197,10 @@ async function handleChatPost(request: Request): Promise<Response> {
           clientKey: parsed.apiKey,
         });
 
+        // Complete start-to-now thread memory: one compact chronological timeline of every user
+        // topic from message #1 to now, plus the newest 10 sanitized messages verbatim.
+        const timelineRows = threadTimeline(cleanThreadHistory(parsed.messages));
+        const timeline = timelineRows ? `${THREAD_TIMELINE_HEADER}\n${timelineRows}` : "";
         // Keep up to the last 10 sanitized messages and drop old assistant turns that loop
         // banned cliché phrases, so Pi recalls this thread without imitating stale replies.
         const messages = recentCleanHistory(parsed.messages, 10);
@@ -261,7 +269,7 @@ async function handleChatPost(request: Request): Promise<Response> {
               toChatMessages(
                 messages,
                 // Always use the deepest, most thoughtful voice, silently in the background.
-                buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
+                buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext, timeline),
                 links,
               ),
               parsed.styleImages,

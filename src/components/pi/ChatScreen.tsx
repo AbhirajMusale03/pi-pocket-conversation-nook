@@ -34,7 +34,7 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
-import { latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { HISTORY_LIMIT, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { memoryContext } from "@/lib/pi/memory-client";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
@@ -396,13 +396,15 @@ function cleanPiMessages(messages: PiUIMessage[]): PiUIMessage[] {
   return stripFailedTurns(messages as unknown as WireMessage[]) as unknown as PiUIMessage[];
 }
 
-/** Keeps only the last few messages, merges consecutive same-role turns, and caps text so the body stays under 2 KB. */
+/** Sends the whole thread compactly (full history so Pi can build its #1-to-now timeline), merges consecutive same-role turns, and caps each message. */
 function compactWireMessages(messages: WireMessage[], limit: number): WireMessage[] {
   const recent = stripFailedTurns(messages).slice(-limit);
   const merged: WireMessage[] = [];
   recent.forEach((message, index) => {
-    const isLatest = index === recent.length - 1;
-    const cap = isLatest ? 1200 : 180;
+    const fromEnd = recent.length - 1 - index;
+    const isLatest = fromEnd === 0;
+    // The newest 10 messages keep detail; older ones stay tiny for the server's timeline.
+    const cap = isLatest ? 1200 : fromEnd < 10 ? 180 : message.role === "user" ? 120 : 60;
     const parts = message.parts.map((part) => {
       if (part.type === "text" && typeof part["text"] === "string") {
         const text = part["text"].length > cap ? `${part["text"].slice(0, cap)}…` : part["text"];
@@ -570,7 +572,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         fetch: piSinglePacketFetch,
         prepareSendMessagesRequest: async ({ id, messages }) => {
           const current = getSettings();
-          const wireMessages = compactWireMessages(trimForRequest(messages), 10);
+          const wireMessages = compactWireMessages(trimForRequest(messages), HISTORY_LIMIT);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const relevantMemories = await memoryContext(saved, query);
