@@ -240,13 +240,31 @@ const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: bo
               strokeLinejoin="round"
             />
             <path d="M36 13.5 L36 40" stroke="#FFC83D" strokeWidth="1.4" strokeLinecap="round" />
-            <g className="pi-book-lines" stroke="#7A5512" strokeWidth="1" strokeLinecap="round" opacity="0.55">
-              <path d="M12 20 C18 17.5 24 17.5 29 20" className="pi-book-line pi-book-line-1" />
-              <path d="M12 25 C18 22.5 24 22.5 29 25" className="pi-book-line pi-book-line-2" />
-              <path d="M12 30 C18 27.5 24 27.5 29 30" className="pi-book-line pi-book-line-3" />
-              <path d="M43 20 C48 17.5 54 17.5 60 20" className="pi-book-line pi-book-line-2" />
-              <path d="M43 25 C48 22.5 54 22.5 60 25" className="pi-book-line pi-book-line-3" />
-              <path d="M43 30 C48 27.5 54 27.5 60 30" className="pi-book-line pi-book-line-1" />
+            {/* Faint handwritten script waiting on the pages. */}
+            <g className="pi-book-script" fill="none" stroke="#7A5512" strokeWidth="0.9" strokeLinecap="round">
+              <path d="M11 20 C18 17.5 24 17.5 29.5 20" />
+              <path d="M11 25 C18 22.5 24 22.5 29.5 25" />
+              <path d="M11 30 C18 27.5 24 27.5 29.5 30" />
+              <path d="M42.5 20 C48 17.5 54 17.5 61 20" />
+              <path d="M42.5 25 C48 22.5 54 22.5 61 25" />
+              <path d="M42.5 30 C48 27.5 54 27.5 61 30" />
+            </g>
+            {/* Glowing golden scripture traced line by line by the sacred quill. */}
+            <g className="pi-book-lines" fill="none" stroke="#FFB21F" strokeWidth="1.15" strokeLinecap="round">
+              <path d="M11 20 C18 17.5 24 17.5 29.5 20" className="pi-book-line pi-book-line-1" />
+              <path d="M11 25 C18 22.5 24 22.5 29.5 25" className="pi-book-line pi-book-line-2" />
+              <path d="M11 30 C18 27.5 24 27.5 29.5 30" className="pi-book-line pi-book-line-3" />
+              <path d="M42.5 20 C48 17.5 54 17.5 61 20" className="pi-book-line pi-book-line-4" />
+              <path d="M42.5 25 C48 22.5 54 22.5 61 25" className="pi-book-line pi-book-line-5" />
+              <path d="M42.5 30 C48 27.5 54 27.5 61 30" className="pi-book-line pi-book-line-6" />
+            </g>
+            <g className="pi-book-traces" fill="none" stroke="#FFF0B8" strokeWidth="2.6" strokeLinecap="round">
+              <path d="M11 20 C18 17.5 24 17.5 29.5 20" className="pi-book-line pi-book-trace-glow pi-book-line-1" />
+              <path d="M11 25 C18 22.5 24 22.5 29.5 25" className="pi-book-line pi-book-trace-glow pi-book-line-2" />
+              <path d="M11 30 C18 27.5 24 27.5 29.5 30" className="pi-book-line pi-book-trace-glow pi-book-line-3" />
+              <path d="M42.5 20 C48 17.5 54 17.5 61 20" className="pi-book-line pi-book-trace-glow pi-book-line-4" />
+              <path d="M42.5 25 C48 22.5 54 22.5 61 25" className="pi-book-line pi-book-trace-glow pi-book-line-5" />
+              <path d="M42.5 30 C48 27.5 54 27.5 61 30" className="pi-book-line pi-book-trace-glow pi-book-line-6" />
             </g>
           </g>
           <g className="pi-book-dust">
@@ -254,17 +272,39 @@ const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: bo
             <circle cx="55" cy="12" r="0.9" className="pi-book-spark pi-book-spark-2" fill="#FFD700" />
             <circle cx="46" cy="42" r="1" className="pi-book-spark pi-book-spark-3" fill="#FFE9A8" />
             <circle cx="24" cy="44" r="0.8" className="pi-book-spark pi-book-spark-2" fill="#FFD700" />
+            <circle cx="8" cy="27" r="0.75" className="pi-book-spark pi-book-spark-4" fill="#FFF3C4" />
+            <circle cx="65" cy="34" r="0.8" className="pi-book-spark pi-book-spark-4" fill="#FFE9A8" />
+            <g transform="translate(36 7)">
+              <path d="M0 -3.1 Q0.6 -0.6 3.1 0 Q0.6 0.6 0 3.1 Q-0.6 0.6 -3.1 0 Q-0.6 -0.6 0 -3.1 Z" className="pi-book-spark pi-book-spark-1" fill="#FFF6D8" />
+            </g>
+            <g transform="translate(63 16)">
+              <path d="M0 -2.4 Q0.5 -0.5 2.4 0 Q0.5 0.5 0 2.4 Q-0.5 0.5 -2.4 0 Q-0.5 -0.5 0 -2.4 Z" className="pi-book-spark pi-book-spark-3" fill="#FFD700" />
+            </g>
+            <g transform="translate(10 42)">
+              <path d="M0 -2.2 Q0.45 -0.45 2.2 0 Q0.45 0.45 0 2.2 Q-0.45 0.45 -2.2 0 Q-0.45 -0.45 0 -2.2 Z" className="pi-book-spark pi-book-spark-2" fill="#FFE9A8" />
+            </g>
           </g>
           <g className="pi-book-pen">
+            <circle cx="33.4" cy="25.2" r="3.4" fill="url(#pi-book-aura)" className="pi-book-nib-glow" />
+            {/* Sacred golden quill feather. */}
             <path
-              d="M44 8 C47 13 46 19 40 24 L35 28 L33.5 25 L38 21.5 C42 16.5 42.5 12 44 8 Z"
+              d="M48 4.5 C53 5 55 9.5 50.5 15 C47.8 18.3 44.2 21 40.8 22.8 L39 20.4 C42.6 17.4 45 13.8 45.8 9.8 C46.3 7.2 46.8 5.6 48 4.5 Z"
               fill="url(#pi-book-ink)"
               stroke="#FFD700"
-              strokeWidth="0.9"
+              strokeWidth="0.8"
               strokeLinejoin="round"
             />
-            <path d="M33.5 25 L35 28 L32 27.5 Z" fill="#9A6B16" />
-            <circle className="pi-book-ripple" cx="33" cy="28" r="2.4" stroke="#FFE9A8" strokeWidth="0.8" />
+            <path d="M43.4 7.4 C47.2 9 48.6 12.4 46.2 16.2" fill="none" stroke="#FFF6D8" strokeWidth="0.55" strokeLinecap="round" opacity="0.8" />
+            <path d="M45 12.6 C46.1 13.2 47 14.2 47.6 15.4" fill="none" stroke="#B8862B" strokeWidth="0.45" strokeLinecap="round" opacity="0.7" />
+            <path
+              d="M45 7 C43.2 11.6 40 16.4 36.2 20.8 C35 22.2 34 23.7 33.4 25.2"
+              fill="none"
+              stroke="#FFE9A8"
+              strokeWidth="1"
+              strokeLinecap="round"
+            />
+            <path d="M33.4 25.2 L35.4 28.6 L31.9 28.1 Z" fill="#B8862B" stroke="#FFD700" strokeWidth="0.5" strokeLinejoin="round" />
+            <circle className="pi-book-ripple" cx="33.4" cy="25.6" r="2.2" stroke="#FFE9A8" strokeWidth="0.8" fill="none" />
           </g>
         </svg>
       </span>
@@ -531,14 +571,14 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   // smooth eased glide that reveals the opening lines of a new reply, then holds still.
   const autoScrollLockedRef = useRef(false);
   const openingFrameRef = useRef<number | null>(null);
-  const openedReplyIdRef = useRef<string | null>(null);
+  const startedReplyIdRef = useRef<string | null>(null);
   const releaseAutoScroll = useCallback(() => {
     if (openingFrameRef.current !== null) {
       window.cancelAnimationFrame(openingFrameRef.current);
       openingFrameRef.current = null;
     }
     autoScrollLockedRef.current = false;
-    openedReplyIdRef.current = null;
+    startedReplyIdRef.current = null;
   }, []);
 
   const centerEditBox = useCallback(() => {
@@ -861,45 +901,64 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     return () => window.cancelAnimationFrame(frame);
   }, [editingId, centerEditBox]);
 
-  // Sacred Golden Grantha reading: glide Pi's reply into view only until the opening ten lines
-  // (~240px) are clearly visible, using one smooth eased requestAnimationFrame motion with no
-  // sudden jumps. As soon as those opening lines sit in view, every auto-scroll stops and the
-  // view holds perfectly still for the rest of the message and after streaming finishes
-  // (onFinish / done). The lock releases only when Abhiraj sends, edits or regenerates.
-  const replyStreaming = status === "streaming" && !holdReply;
-  const streamingReplyId = lastMessage?.id ?? null;
-  const hasVisibleReplyText = smoothedStreamText.length > 0;
+  // Sacred Golden Grantha reading: when Pi's fresh reply finishes writing and appears, glide
+  // the book gently upward just enough so the opening 8–10 lines of the reply sit comfortably
+  // in view, using one smooth eased requestAnimationFrame motion with no sudden jumps. The
+  // target is measured from the reply's real line height (nine lines plus a soft bottom margin),
+  // so a long reply never jumps past its opening lines to the bottom. Once framed, auto-scroll
+  // holds perfectly still for the rest of the message. The lock releases only when Abhiraj
+  // sends, edits or regenerates.
+  const OPENING_REPLY_LINES = 9;
+  const OPENING_MARGIN_PX = 24;
+  const OPENING_GLIDE_MS = 760;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const freshReplyId =
+    lastMessage?.role === "assistant" && lastUserIndex < messages.length - 1 ? lastMessage.id : null;
+  const freshReplyVisible =
+    !holdReply && freshReplyId !== null && lastMessageRawText.length > 0 && lastReplyText.length > 0;
   useEffect(() => {
-    if (!replyStreaming || !hasVisibleReplyText || !streamingReplyId) return;
-    if (openedReplyIdRef.current === streamingReplyId) return;
-    openedReplyIdRef.current = streamingReplyId;
+    if (!freshReplyVisible || !freshReplyId) return;
+    if (startedReplyIdRef.current === freshReplyId) return;
+    startedReplyIdRef.current = freshReplyId;
     // Our eased glide owns the scroll position from here on; stick-to-bottom holds still.
     autoScrollLockedRef.current = true;
     let cancelled = false;
-    const OPENING_REPLY_PX = 240;
-    const OPENING_MARGIN_PX = 24;
-    const GLIDE_MS = 620;
-    const findSurface = () => {
-      const scrollElement = document.querySelector<HTMLElement>(".pi-scroll-surface");
+    let attempts = 0;
+    const findSurface = () => document.querySelector<HTMLElement>(".pi-scroll-surface");
+    const findReply = () => {
+      const scrollElement = findSurface();
       const replies = scrollElement?.querySelectorAll<HTMLElement>('[data-pi-role="assistant"]');
       const reply = replies?.[replies.length - 1];
       return scrollElement && reply ? { scrollElement, reply } : null;
     };
-    const followOpening = () => {
-      if (cancelled) return;
-      const found = findSurface();
-      if (!found || found.reply.getBoundingClientRect().height < OPENING_REPLY_PX) {
-        openingFrameRef.current = window.requestAnimationFrame(followOpening);
+    const openingHeight = (reply: HTMLElement) => {
+      const body = reply.querySelector<HTMLElement>("[data-pi-reply-body]");
+      const styles = body ? window.getComputedStyle(body) : null;
+      const fontSize = styles ? parseFloat(styles.fontSize) || 17 : 17;
+      const rawLineHeight = styles ? parseFloat(styles.lineHeight) : NaN;
+      const lineHeight =
+        Number.isFinite(rawLineHeight) && rawLineHeight > 0 ? rawLineHeight : fontSize * 1.75;
+      return lineHeight * OPENING_REPLY_LINES;
+    };
+    const beginGlide = () => {
+      const found = findReply();
+      if (!found) {
+        openingFrameRef.current = null;
         return;
       }
       const { scrollElement, reply } = found;
+      const openingPx = openingHeight(reply);
+      const replyHeight = reply.getBoundingClientRect().height;
       const surfaceRect = scrollElement.getBoundingClientRect();
       const replyRect = reply.getBoundingClientRect();
       const replyTop = replyRect.top - surfaceRect.top + scrollElement.scrollTop;
-      const sliceBottom = replyTop + OPENING_REPLY_PX + OPENING_MARGIN_PX;
+      // Frame the opening nine lines (or the whole reply when it is shorter) with soft breathing room.
+      const sliceBottom =
+        replyTop + Math.min(openingPx, Math.max(replyHeight, 1)) + OPENING_MARGIN_PX;
       const maxScroll = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
       const desired = Math.min(maxScroll, sliceBottom - scrollElement.clientHeight);
-      // Glide gently downward only if the opening ten lines are not fully in view yet.
+      // Glide gently downward only if the opening lines are not fully in view yet.
       const start = scrollElement.scrollTop;
       const target = Math.max(start, desired);
       const distance = target - start;
@@ -910,12 +969,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       const startedAt = performance.now();
       const glide = (now: number) => {
         if (cancelled) return;
-        const element = document.querySelector<HTMLElement>(".pi-scroll-surface");
+        const element = findSurface();
         if (!element) {
           openingFrameRef.current = null;
           return;
         }
-        const progress = Math.min(1, (now - startedAt) / GLIDE_MS);
+        const progress = Math.min(1, (now - startedAt) / OPENING_GLIDE_MS);
         const eased = 1 - Math.pow(1 - progress, 3);
         element.scrollTop = start + distance * eased;
         if (progress < 1) {
@@ -927,6 +986,22 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       };
       openingFrameRef.current = window.requestAnimationFrame(glide);
     };
+    const followOpening = () => {
+      if (cancelled) return;
+      const found = findReply();
+      if (!found) {
+        if (attempts++ < 900) openingFrameRef.current = window.requestAnimationFrame(followOpening);
+        return;
+      }
+      const openingPx = openingHeight(found.reply);
+      const replyHeight = found.reply.getBoundingClientRect().height;
+      // While words still arrive, wait until the reply has grown enough to frame its opening lines.
+      if (replyHeight < openingPx && statusRef.current === "streaming" && attempts++ < 900) {
+        openingFrameRef.current = window.requestAnimationFrame(followOpening);
+        return;
+      }
+      beginGlide();
+    };
     openingFrameRef.current = window.requestAnimationFrame(followOpening);
     return () => {
       cancelled = true;
@@ -935,16 +1010,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         openingFrameRef.current = null;
       }
     };
-  }, [replyStreaming, hasVisibleReplyText, streamingReplyId]);
-  // Short replies that finish before 240px, or a stopped reply, hold still at once when done.
-  useEffect(() => {
-    if (replyStreaming || !openedReplyIdRef.current) return;
-    if (openingFrameRef.current !== null) {
-      window.cancelAnimationFrame(openingFrameRef.current);
-      openingFrameRef.current = null;
-    }
-    autoScrollLockedRef.current = true;
-  }, [replyStreaming]);
+  }, [freshReplyVisible, freshReplyId]);
   const holdStreamScroll = useCallback(
     (target: number, { scrollElement }: { scrollElement: HTMLElement; contentElement: HTMLElement }) =>
       autoScrollLockedRef.current ? scrollElement.scrollTop : target,

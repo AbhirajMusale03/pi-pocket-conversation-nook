@@ -308,20 +308,27 @@
 .pi-typing-halo::after { content: ""; position: absolute; inset: 0.55rem; border-radius: 9999px; border: 1px solid rgba(255, 224, 130, 0.55); box-shadow: 0 0 9px rgba(255, 215, 0, 0.55), inset 0 0 7px rgba(255, 215, 0, 0.3); }
 .pi-typing-logo { position: relative; z-index: 1; transform: translate3d(0, 0, 0); will-change: transform; animation: pi-typing-lotus 3.2s ease-in-out infinite; }
 .pi-typing-logo > div { box-shadow: 0 0 0 1px rgba(255, 230, 150, 0.65), 0 0 10px rgba(255, 215, 0, 0.75), 0 0 22px rgba(255, 196, 64, 0.5); }
-.pi-typing-emblem { width: 3.1rem; height: 2.35rem; }
+.pi-typing-emblem { width: 3.35rem; height: 2.5rem; }
 .pi-book-svg { position: relative; z-index: 1; width: 100%; height: 100%; overflow: visible; transform: translate3d(0, 0, 0); will-change: transform; animation: pi-book-float 4.2s ease-in-out infinite; }
 .pi-book-glow { transform-box: fill-box; transform-origin: 50% 50%; animation: pi-book-glow 3.4s ease-in-out infinite; }
 .pi-book-pages { transform-box: fill-box; transform-origin: 50% 70%; animation: pi-book-breath 4.2s ease-in-out infinite; }
-.pi-book-line { stroke-dasharray: 22; stroke-dashoffset: 22; animation: pi-book-write 4.8s ease-in-out infinite; }
-.pi-book-line-1 { animation-delay: 0.1s; }
-.pi-book-line-2 { animation-delay: 0.55s; }
-.pi-book-line-3 { animation-delay: 1s; }
+.pi-book-script { opacity: 0.42; }
+.pi-book-line { stroke-dasharray: 22; stroke-dashoffset: 22; animation: pi-book-write 5.4s linear infinite; }
+.pi-book-trace-glow { stroke-opacity: 0.4; }
+.pi-book-line-1 { animation-delay: 0s; }
+.pi-book-line-2 { animation-delay: 0.65s; }
+.pi-book-line-3 { animation-delay: 1.3s; }
+.pi-book-line-4 { animation-delay: 1.95s; }
+.pi-book-line-5 { animation-delay: 2.6s; }
+.pi-book-line-6 { animation-delay: 3.25s; }
 .pi-book-spark { transform-box: fill-box; transform-origin: 50% 50%; animation: pi-book-spark 3.2s ease-in-out infinite; }
 .pi-book-spark-1 { animation-delay: 0s; }
 .pi-book-spark-2 { animation-delay: 0.9s; }
 .pi-book-spark-3 { animation-delay: 1.7s; }
-.pi-book-pen { transform-box: fill-box; transform-origin: 25% 85%; will-change: transform; animation: pi-book-pen 3.6s ease-in-out infinite; }
-.pi-book-ripple { transform-box: fill-box; transform-origin: 50% 50%; animation: pi-book-ripple 1.8s ease-out infinite; }
+.pi-book-spark-4 { animation-delay: 2.4s; }
+.pi-book-pen { transform-box: fill-box; transform-origin: 25% 85%; will-change: transform; animation: pi-book-pen-glide 5.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.pi-book-nib-glow { animation: pi-book-nib-glow 1.6s ease-in-out infinite; }
+.pi-book-ripple { transform-box: fill-box; transform-origin: 50% 50%; animation: pi-book-ripple 1.5s ease-out infinite; }
 .pi-typing-words { position: relative; display: inline-flex; align-items: baseline; min-width: 0; }
 .pi-typing-text, .pi-typing-shimmer { margin: 0; font-family: "Cormorant Garamond", var(--font-serif); font-size: 1.24rem; font-weight: 600; font-style: italic; letter-spacing: 0.03em; line-height: 1.35; white-space: nowrap; }
 .pi-typing-text { display: block; color: #FFD700; text-shadow: 0 0 8px rgba(255, 215, 0, 0.72), 0 0 20px rgba(255, 200, 62, 0.5), 0 0 38px rgba(255, 186, 48, 0.3), 0 1px 2px rgba(0, 0, 0, 0.94); }
@@ -335,12 +342,29 @@
 @keyframes pi-book-float { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(0, -2px, 0); } }
 @keyframes pi-book-glow { 0%, 100% { opacity: 0.62; transform: scale(0.92); } 50% { opacity: 1; transform: scale(1.08); } }
 @keyframes pi-book-breath { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
-@keyframes pi-book-write { 0% { stroke-dashoffset: 22; opacity: 0.25; } 30%, 72% { stroke-dashoffset: 0; opacity: 0.62; } 100% { stroke-dashoffset: 0; opacity: 0.3; } }
-@keyframes pi-book-spark { 0%, 100% { opacity: 0.2; transform: scale(0.65) translateY(0); } 50% { opacity: 1; transform: scale(1.15) translateY(-2px); } }
-@keyframes pi-book-pen { 0% { transform: translate3d(0, 0, 0) rotate(0deg); } 22% { transform: translate3d(2px, 6px, 0) rotate(-3deg); } 46% { transform: translate3d(-5px, 9px, 0) rotate(3deg); } 68% { transform: translate3d(4px, 7px, 0) rotate(-2deg); } 86% { transform: translate3d(-2px, 3px, 0) rotate(1.5deg); } 100% { transform: translate3d(0, 0, 0) rotate(0deg); } }
-@keyframes pi-book-ripple { 0% { opacity: 0.8; transform: scale(0.4); } 100% { opacity: 0; transform: scale(2.4); } }
+@keyframes pi-book-write { 0% { stroke-dashoffset: 22; opacity: 0.3; } 12% { stroke-dashoffset: 0; opacity: 1; } 94% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes pi-book-spark { 0%, 100% { opacity: 0.15; transform: scale(0.55) translateY(0); } 50% { opacity: 1; transform: scale(1.2) translateY(-2px); } }
+/* The quill nib glides line by line across the open pages: left page top to bottom, then right page top to bottom, then softly lifts back to the first line. */
+@keyframes pi-book-pen-glide {
+  0% { transform: translate3d(-22.4px, -5.2px, 0) rotate(-4deg); }
+  11.5% { transform: translate3d(-4.2px, -5.2px, 0) rotate(1.5deg); }
+  12.5% { transform: translate3d(-22.4px, -0.2px, 0) rotate(-3deg); }
+  23.5% { transform: translate3d(-4.2px, -0.2px, 0) rotate(1deg); }
+  24.5% { transform: translate3d(-22.4px, 4.8px, 0) rotate(-3.5deg); }
+  35.5% { transform: translate3d(-4.2px, 4.8px, 0) rotate(1.5deg); }
+  38% { transform: translate3d(8.9px, -5.2px, 0) rotate(-3.5deg); }
+  48% { transform: translate3d(27.4px, -5.2px, 0) rotate(1.5deg); }
+  50% { transform: translate3d(8.9px, -0.2px, 0) rotate(-3deg); }
+  60% { transform: translate3d(27.4px, -0.2px, 0) rotate(1deg); }
+  62% { transform: translate3d(8.9px, 4.8px, 0) rotate(-3deg); }
+  72% { transform: translate3d(27.4px, 4.8px, 0) rotate(1.5deg); }
+  80% { transform: translate3d(4px, -9px, 0) rotate(-7deg); }
+  100% { transform: translate3d(-22.4px, -5.2px, 0) rotate(-4deg); }
+}
+@keyframes pi-book-nib-glow { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes pi-book-ripple { 0% { opacity: 0.85; transform: scale(0.35); } 100% { opacity: 0; transform: scale(2.6); } }
 @keyframes pi-book-caption { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .pi-typing, .pi-typing-halo, .pi-typing-shimmer, .pi-book-svg, .pi-book-glow, .pi-book-pages, .pi-book-line, .pi-book-spark, .pi-book-pen, .pi-book-ripple, .pi-book-caption { animation: none; } .pi-typing-shimmer { opacity: 0; } .pi-typing-leaving { transition: none; } .pi-book-line { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .pi-typing, .pi-typing-halo, .pi-typing-shimmer, .pi-book-svg, .pi-book-glow, .pi-book-pages, .pi-book-line, .pi-book-spark, .pi-book-pen, .pi-book-nib-glow, .pi-book-ripple, .pi-book-caption { animation: none; } .pi-typing-shimmer { opacity: 0; } .pi-typing-leaving { transition: none; } .pi-book-line { stroke-dashoffset: 0; opacity: 1; } .pi-book-pen { transform: translate3d(-22.4px, -5.2px, 0) rotate(-4deg); } .pi-book-nib-glow { opacity: 0.8; } }
 
 /* Gentle golden 4-point and 5-point starfall: pure CSS GPU transforms, no canvas loop, no lines or trails. */
 .pi-starfall { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; overflow: hidden; contain: strict; }
