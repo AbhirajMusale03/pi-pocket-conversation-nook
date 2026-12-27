@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, DDG_CHAT_URL, DDG_MODELS, DDG_STATUS_URL, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
@@ -158,27 +158,26 @@ describe("Pi model fallback", () => {
     expect(text).toBe("Still here 🤍");
   });
 
-  it("falls back to key-free DuckDuckGo AI Chat when every keyed model hits a limit", async () => {
-    const ddgModels: string[] = [];
-    const impl = (async (url: unknown, init?: RequestInit) => {
-      const u = String(url);
-      if (u === DDG_STATUS_URL) return new Response("", { status: 200, headers: { "x-vqd-4": "vqd-token" } });
-      if (u === DDG_CHAT_URL) {
-        ddgModels.push(JSON.parse(String(init?.body)).model as string);
-        const body = `data: ${JSON.stringify({ message: "Still " })}\n\ndata: ${JSON.stringify({ message: "here 🤍" })}\n\ndata: [DONE]\n\n`;
-        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-      }
+  it("uses only the three keyed providers and never calls a key-free fallback", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: unknown) => {
+      urls.push(String(url));
       return new Response("busy", { status: 429 });
     }) as typeof fetch;
-    const result = await completeWithBackup({
-      ...base,
-      geminiApiKey: "AIzaTestKey123",
-      fetchImpl: impl,
-      totalTimeoutMs: 5_000,
-    });
-    expect(ddgModels).toEqual([DDG_MODELS[0]]);
-    expect(result.model).toBe(`duckduckgo/${DDG_MODELS[0]}`);
-    expect(result.text).toBe("Still here 🤍");
+    const skipped: { provider: string; model: string; status: number }[] = [];
+    await expect(
+      completeWithBackup({
+        ...base,
+        geminiApiKey: "AIzaTestKey123",
+        cloudflareAccountId: "acc123",
+        cloudflareApiToken: "cf-token",
+        fetchImpl: impl,
+        totalTimeoutMs: 5_000,
+        onSkip: (skip) => skipped.push(skip),
+      }),
+    ).rejects.toBeInstanceOf(OpenRouterError);
+    expect(urls.some((u) => u.includes("duckduckgo"))).toBe(false);
+    expect(new Set(skipped.map((s) => s.provider))).toEqual(new Set(["Gemini", "OpenRouter", "Cloudflare"]));
   });
 
   it("falls back to Cloudflare Workers AI when Gemini and OpenRouter hit limits", async () => {
