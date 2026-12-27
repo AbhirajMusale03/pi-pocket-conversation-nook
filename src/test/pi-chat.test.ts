@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
 import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, DDG_CHAT_URL, DDG_MODELS, DDG_STATUS_URL, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
@@ -222,6 +222,83 @@ describe("Pi model fallback", () => {
     expect(JSON.stringify(cfCalls[0]?.body).length).toBeLessThan(3_000);
     expect(result.model).toBe(`cloudflare/${CLOUDFLARE_AI_MODELS[0]}`);
     expect(result.text).toBe("Warm reply 🤍");
+  });
+
+  it("reads the Cloudflare choices message shape as well as result.response", async () => {
+    const impl = (async (url: unknown) => {
+      if (String(url).includes("/ai/run/")) {
+        return new Response(
+          JSON.stringify({ success: true, result: { choices: [{ message: { content: "Choice reply 🤍" } }] } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("busy", { status: 429 });
+    }) as typeof fetch;
+    const result = await completeWithBackup({
+      ...base,
+      apiKey: "",
+      geminiApiKey: "",
+      cloudflareAccountId: "acc123",
+      cloudflareApiToken: "cf-token",
+      fetchImpl: impl,
+      totalTimeoutMs: 1_000,
+    });
+    expect(result.model).toBe(`cloudflare/${CLOUDFLARE_AI_MODELS[0]}`);
+    expect(result.text).toBe("Choice reply 🤍");
+  });
+
+  it("gives Cloudflare its own dedicated 6s budget after the shared 8s cap runs out", async () => {
+    const cfModels: string[] = [];
+    const impl = (async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/ai/run/")) {
+        cfModels.push(u);
+        return new Response(JSON.stringify({ success: true, result: { response: "Cloudflare here 🤍" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      // Slow earlier provider: burns past the shared fast-chain budget before failing.
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      return new Response("limit", { status: 429 });
+    }) as typeof fetch;
+    const result = await completeWithBackup({
+      ...base,
+      geminiApiKey: "AIzaTestKey123",
+      cloudflareAccountId: "acc123",
+      cloudflareApiToken: "cf-token",
+      fetchImpl: impl,
+      totalTimeoutMs: 250,
+    });
+    expect(cfModels).toEqual([cloudflareAiUrl("acc123", CLOUDFLARE_AI_MODELS[0])]);
+    expect(result.model).toBe(`cloudflare/${CLOUDFLARE_AI_MODELS[0]}`);
+    expect(result.text).toBe("Cloudflare here 🤍");
+  });
+
+  it("strips failed/empty error turns and merges adjacent user turns for old threads", () => {
+    const cleaned = stripFailedTurns([
+      { role: "user", parts: [{ type: "text", text: "old question" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Connection failed." }] },
+      { role: "user", parts: [{ type: "text", text: "are you there?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "   " }] },
+      { role: "user", parts: [{ type: "text", text: "hello again" }] },
+    ] as WireMessage[]);
+    expect(cleaned).toHaveLength(1);
+    expect(cleaned[0]?.role).toBe("user");
+    expect(cleaned[0]?.parts.map((part) => part["text"])).toEqual(["old question", "are you there?", "hello again"]);
+  });
+
+  it("drops failed connection turns from recent server history", () => {
+    const clean = recentCleanHistory(
+      [
+        { role: "user", parts: [{ type: "text", text: "hi" }] },
+        { role: "assistant", parts: [{ type: "text", text: "Connection failed." }] },
+        { role: "user", parts: [{ type: "text", text: "still there?" }] },
+      ],
+      4,
+    );
+    expect(clean.map((m) => m.role)).toEqual(["user"]);
+    expect(clean[0]?.parts.map((p) => p["text"])).toEqual(["hi", "still there?"]);
   });
 
   it("reports the exact HTTP status of every skipped provider for the reflection panel", async () => {

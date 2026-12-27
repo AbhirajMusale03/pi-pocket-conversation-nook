@@ -131,6 +131,34 @@ function compactChatPayload(messages: ChatMessage[]): ChatMessage[] {
   return sanitizeConversation(out.filter((message) => message.role === "system" || (typeof message.content === "string" && message.content.trim().length > 0)));
 }
 
+/** Short, exact reason why every provider failed, shown in the Connection failed note. */
+function shortFailureReason(error: unknown, skips: ProviderSkip[]): string {
+  let reason = error instanceof Error ? error.message.replace(/\s+/g, " ").trim() : "";
+  if (reason.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(reason) as {
+        error?: { message?: unknown } | string;
+        message?: unknown;
+        errors?: { message?: unknown }[];
+      };
+      const fromJson =
+        (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ??
+        parsed.message ??
+        parsed.errors?.[0]?.message;
+      if (typeof fromJson === "string" && fromJson.trim()) reason = fromJson.replace(/\s+/g, " ").trim();
+    } catch {
+      // Keep the trimmed raw text.
+    }
+  }
+  const lastSkip = skips.length > 0 ? skips[skips.length - 1] : undefined;
+  if (lastSkip) {
+    const tag = `${lastSkip.provider} ${lastSkip.status}`;
+    reason = reason ? `${tag}: ${reason}` : tag;
+  }
+  if (!reason) reason = "all AI providers were unavailable";
+  return reason.length > 140 ? `${reason.slice(0, 139).trimEnd()}…` : reason;
+}
+
 /** Clean HTTP 200 JSON response helper, so the client never sees a gateway error. */
 function jsonReply(body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
@@ -280,7 +308,7 @@ async function handleChatPost(request: Request): Promise<Response> {
             text: "",
             content: "",
             message: "",
-            error: aborted ? "Connection stopped." : "Connection failed.",
+            error: aborted ? "Connection stopped." : `Connection failed. ${shortFailureReason(error, skips)}`,
             skipped: skips,
           });
         }
@@ -303,7 +331,7 @@ export const Route = createFileRoute("/api/chat")({
             text: "",
             content: "",
             message: "",
-            error: aborted ? "Connection stopped." : "Connection failed.",
+            error: aborted ? "Connection stopped." : `Connection failed. ${shortFailureReason(error, [])}`,
             skipped: [],
           });
         }

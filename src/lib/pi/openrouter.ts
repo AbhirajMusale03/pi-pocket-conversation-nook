@@ -846,14 +846,35 @@ async function completeCloudflareOnce(
     }
     const json = (await res.json()) as {
       success?: boolean;
-      result?: { response?: unknown };
+      result?: {
+        response?: unknown;
+        choices?: { message?: { content?: unknown } }[];
+      };
+      choices?: { message?: { content?: unknown } }[];
       errors?: { message?: string }[];
     };
     if (json.errors?.length) {
       throw new OpenRouterError(json.errors[0]?.message ?? "Cloudflare Workers AI error", 502);
     }
-    const raw = json.result?.response;
-    const text = typeof raw === "string" ? raw : "";
+    const contentOf = (value: unknown): string => {
+      if (typeof value === "string") return value;
+      if (Array.isArray(value)) {
+        return value
+          .map((part) =>
+            part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+              ? (part as { text: string }).text
+              : "",
+          )
+          .join("");
+      }
+      return "";
+    };
+    // Cloudflare text models return result.response, while OpenAI-style models return
+    // result.choices[0].message.content (or top-level choices). Accept every shape.
+    const text =
+      contentOf(json.result?.response) ||
+      contentOf(json.result?.choices?.[0]?.message?.content) ||
+      contentOf(json.choices?.[0]?.message?.content);
     if (!text.trim()) throw new OpenRouterError("empty reply", 204);
     return { model: `cloudflare/${model}`, text };
   } catch (error) {
@@ -958,24 +979,35 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
     }
   }
   // Cloudflare Workers AI: high-IQ, daily-free provider when account id and token are set.
-  if (cloudflareAccountId && cloudflareApiToken && Date.now() < deadline - 250) {
+  // It gets its own dedicated 6-second phase deadline so earlier provider caps never starve it.
+  if (cloudflareAccountId && cloudflareApiToken) {
     try {
-      return await streamCloudflare(liveOpts, cloudflareAccountId, cloudflareApiToken);
+      return await streamCloudflare(
+        {
+          ...liveOpts,
+          deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS * CLOUDFLARE_AI_MODELS.length,
+          firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
+        },
+        cloudflareAccountId,
+        cloudflareApiToken,
+      );
     } catch (error) {
       keepAbort(error);
       remember(error, "Cloudflare Workers AI was unavailable.");
       console.warn(`[pi] Cloudflare fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  // Key-free final safety net: DuckDuckGo AI Chat (no API key).
-  if (Date.now() < deadline - 250) {
-    try {
-      return await streamDuckDuckGo(liveOpts);
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "DuckDuckGo AI Chat was unavailable.");
-      console.warn(`[pi] DuckDuckGo fallback: ${error instanceof Error ? error.message : "unavailable"}`);
-    }
+  // Key-free final safety net: DuckDuckGo AI Chat (no API key), its own 6-second phase.
+  try {
+    return await streamDuckDuckGo({
+      ...liveOpts,
+      deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS,
+      firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
+    });
+  } catch (error) {
+    keepAbort(error);
+    remember(error, "DuckDuckGo AI Chat was unavailable.");
+    console.warn(`[pi] DuckDuckGo fallback: ${error instanceof Error ? error.message : "unavailable"}`);
   }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }
@@ -1099,13 +1131,13 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
     if (opts.signal?.aborted) throw error;
   };
 
-  // Every attempt shares the remaining wall-clock budget evenly, so the whole
-  // fast chain finishes inside totalTimeoutMs (8s for /api/chat).
+  // Gemini and OpenRouter attempts share the remaining wall-clock budget evenly, so the
+  // keyed phase finishes inside totalTimeoutMs. Cloudflare and DuckDuckGo each get their
+  // own dedicated 6-second phase deadline below, so they are never starved.
   const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
   const openRouterModels = openRouterKey ? [...FREE_MODELS] : [];
   const cloudflareModels = cloudflareAccountId && cloudflareApiToken ? [...CLOUDFLARE_AI_MODELS] : [];
-  let slotsLeft =
-    geminiModels.length + openRouterModels.length + cloudflareModels.length + DDG_MODELS.length;
+  let slotsLeft = geminiModels.length + openRouterModels.length;
   const nextCap = (): number => {
     const remaining = (liveOpts.deadline ?? Date.now() + MODEL_ATTEMPT_MS) - Date.now();
     const share = slotsLeft > 0 ? Math.floor(remaining / slotsLeft) : remaining;
@@ -1144,13 +1176,14 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   }
 
   // 3. Cloudflare Workers AI (high-IQ, daily-free) when account id and token are set.
+  // Each model gets its own dedicated 6-second timeout, never a share of the earlier 8s cap.
   for (const model of cloudflareModels) {
-    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
-    const cap = nextCap();
+    const cloudflareDeadline = Date.now() + CLOUDFLARE_ATTEMPT_MS;
     try {
       const r = await completeCloudflareOnce(model, cloudflareAccountId, cloudflareApiToken, {
         ...liveOpts,
-        firstTokenMs: cap,
+        deadline: cloudflareDeadline,
+        firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
       });
       return { model: r.model, text: r.text, search: opts.search as boolean };
     } catch (error) {
@@ -1161,12 +1194,17 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
     }
   }
 
-  // 4. Key-free final safety net: DuckDuckGo AI Chat (no API key).
+  // 4. Key-free final safety net: DuckDuckGo AI Chat (no API key), its own 6-second phase.
+  const ddgDeadline = Date.now() + CLOUDFLARE_ATTEMPT_MS;
+  let ddgSlotsLeft: number = DDG_MODELS.length;
   for (const model of DDG_MODELS) {
-    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
-    const cap = nextCap();
+    const remaining = ddgDeadline - Date.now();
+    if (remaining <= 100) break;
+    const share = ddgSlotsLeft > 0 ? Math.floor(remaining / ddgSlotsLeft) : remaining;
+    ddgSlotsLeft = Math.max(0, ddgSlotsLeft - 1);
+    const cap = Math.max(1, Math.min(CLOUDFLARE_ATTEMPT_MS, remaining, Math.max(1, share)));
     try {
-      const r = await duckDuckGoChatOnce(model, { ...liveOpts, firstTokenMs: cap });
+      const r = await duckDuckGoChatOnce(model, { ...liveOpts, deadline: ddgDeadline, firstTokenMs: cap });
       return { model: r.model, text: r.text, search: opts.search as boolean };
     } catch (error) {
       keepAbort(error);

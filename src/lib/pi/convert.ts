@@ -23,17 +23,44 @@ const ATTACHMENT_INLINE_CHARS = 12_000;
 export const REPETITIVE_HISTORY_PATTERN =
   /imagine yourself|moonlit garden|glow of lanterns|\bshe smiles\b[\s\S]{0,160}\bshe says\b/i;
 
+/** Short error notices that must never be sent back to a model as an assistant turn. */
+export const FAILED_REPLY_PATTERN =
+  /^\s*(?:connection (?:failed|stopped)\.?|pi couldn'?t reply just now\.?|http \d{3})\s*$/i;
+const RAW_HTML_PATTERN = /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i;
+
+function wireText(message: WireMessage): string {
+  return message.parts
+    .map((part) => (part.type === "text" && typeof part["text"] === "string" ? part["text"] : ""))
+    .join("\n")
+    .trim();
+}
+
+/** True when a turn is an empty or failed error turn that must not travel to the model. */
+export function isFailedWireTurn(message: WireMessage): boolean {
+  const text = wireText(message);
+  if (!text) return !message.parts.some((part) => part.type !== "text");
+  if (message.role !== "assistant") return false;
+  return FAILED_REPLY_PATTERN.test(text) || RAW_HTML_PATTERN.test(text);
+}
+
 /**
- * Keeps only the last few clean messages and drops old assistant turns that repeat banned
- * cliché phrases, so the model never imitates stale repetitive replies.
+ * Strips prior failed/empty error turns and merges adjacent same-role turns, so an old thread
+ * that hit "Connection failed." recovers cleanly on Try again or when a new message is sent.
+ */
+export function stripFailedTurns<T extends WireMessage>(messages: readonly T[]): T[] {
+  const filtered = normalizeWireMessages(messages).filter((message) => !isFailedWireTurn(message));
+  return normalizeWireMessages(filtered) as T[];
+}
+
+/**
+ * Keeps only the last few clean messages and drops failed/error turns and old assistant turns
+ * that repeat banned cliché phrases, so the model never imitates stale replies or errors.
  */
 export function recentCleanHistory(messages: readonly unknown[], limit = RECENT_HISTORY_LIMIT): WireMessage[] {
   const clean = normalizeWireMessages(messages).filter((message) => {
+    if (isFailedWireTurn(message)) return false;
     if (message.role !== "assistant") return true;
-    const text = message.parts
-      .map((part) => (part.type === "text" && typeof part["text"] === "string" ? part["text"] : ""))
-      .join("\n");
-    return !REPETITIVE_HISTORY_PATTERN.test(text);
+    return !REPETITIVE_HISTORY_PATTERN.test(wireText(message));
   });
   const recent = normalizeWireMessages(clean).slice(-limit);
   while (recent.length > 0 && recent[0]?.role !== "user") recent.shift();

@@ -34,7 +34,7 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
-import { latestUserText, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { memoryContext } from "@/lib/pi/memory-client";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
@@ -332,9 +332,14 @@ const ChatComposer = memo(
   }),
 );
 
+/** Removes prior failed/empty error turns from the live chat state before a retry or new send. */
+function cleanPiMessages(messages: PiUIMessage[]): PiUIMessage[] {
+  return stripFailedTurns(messages as unknown as WireMessage[]) as unknown as PiUIMessage[];
+}
+
 /** Keeps only the last few messages, merges consecutive same-role turns, and caps text so the body stays under 2 KB. */
 function compactWireMessages(messages: WireMessage[], limit: number): WireMessage[] {
-  const recent = messages.slice(-limit);
+  const recent = stripFailedTurns(messages).slice(-limit);
   const merged: WireMessage[] = [];
   recent.forEach((message, index) => {
     const isLatest = index === recent.length - 1;
@@ -403,8 +408,10 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
           "";
         // A 200 packet with no reply text (e.g. every live provider was busy) is
         // treated as transient, so the retry loop runs quietly in the background.
+        // The server's short reason, when present, is shown in the error subtitle.
         if (!text) {
-          lastError = new Error("Connection failed.");
+          const serverError = typeof json["error"] === "string" ? json["error"].trim() : "";
+          lastError = new Error(serverError || "Connection failed.");
           if (externalSignal?.aborted) throw lastError;
           continue;
         }
@@ -626,6 +633,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       if (status === "submitted" || status === "streaming") {
         await stop().catch(() => {});
       }
+      // Strip prior failed/empty error turns from this existing thread before retrying.
+      const cleaned = cleanPiMessages(messagesRef.current);
+      if (cleaned.length !== messagesRef.current.length) setMessages(cleaned);
       clearError();
       try {
         await regenerate();
@@ -634,7 +644,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         toast.error("Take one slow breath — tap Try again and I am right here with you. 🤍");
       }
     })();
-  }, [status, stop, clearError, regenerate, releaseAutoScroll]);
+  }, [status, stop, clearError, regenerate, releaseAutoScroll, setMessages]);
 
   const send = useCallback(
     async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
@@ -673,6 +683,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         releaseAutoScroll();
         requestPiScrollToBottom();
         holdReplyForSacredPause();
+        // Old threads may hold failed/empty error turns from earlier errors; strip them
+        // first and clear the stale error so a new message always moves the chat forward.
+        const cleaned = cleanPiMessages(messagesRef.current);
+        if (cleaned.length !== messagesRef.current.length) setMessages(cleaned);
+        clearError();
         void sendMessage({
           role: "user",
           parts: [
@@ -693,7 +708,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         if (hasFiles) setPreparing(false);
       }
     },
-    [threadId, sendMessage, holdReplyForSacredPause, releaseAutoScroll],
+    [threadId, sendMessage, holdReplyForSacredPause, releaseAutoScroll, setMessages, clearError],
   );
 
   const sendStarter = useCallback(
