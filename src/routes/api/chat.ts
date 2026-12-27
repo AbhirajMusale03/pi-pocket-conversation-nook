@@ -95,12 +95,12 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
 }
 
 /** Whole request payload cap (chars) so HTTP 413 Payload Too Large never happens. */
-const MAX_CHAT_PAYLOAD_CHARS = 2_900;
+const MAX_CHAT_PAYLOAD_CHARS = 3_500;
 const MAX_SYSTEM_PROMPT_CHARS = 1_800;
 
 /**
  * Keeps the outgoing model request tiny: system prompt <= 1,800 chars, non-text media
- * replaced with a short note, and all messages trimmed until the JSON payload is < 3 KB.
+ * replaced with a short note, and all messages trimmed until the JSON payload is < 3.5 KB.
  */
 function compactChatPayload(messages: ChatMessage[]): ChatMessage[] {
   const out: ChatMessage[] = messages.map((message) => {
@@ -193,9 +193,9 @@ async function handleChatPost(request: Request): Promise<Response> {
           clientKey: parsed.apiKey,
         });
 
-        // Keep only the last 4 messages and drop old assistant turns that loop banned
-        // cliché phrases, so the model never imitates stale repetitive replies.
-        const messages = recentCleanHistory(parsed.messages, 4);
+        // Keep up to the last 10 sanitized messages and drop old assistant turns that loop
+        // banned cliché phrases, so Pi recalls this thread without imitating stale replies.
+        const messages = recentCleanHistory(parsed.messages, 10);
         while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
         if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);

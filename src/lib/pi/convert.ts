@@ -15,8 +15,8 @@ export type LinkContext = {
 };
 
 export const HISTORY_LIMIT = 200;
-/** Only the newest turns travel to the model, so old phrasing cannot set the tone. */
-export const RECENT_HISTORY_LIMIT = 6;
+/** Up to the newest 10 turns travel to the model, so Pi recalls this thread while staying compact. */
+export const RECENT_HISTORY_LIMIT = 10;
 const ATTACHMENT_INLINE_CHARS = 12_000;
 
 /** Old assistant cliché loops that must never be shown back to the model as examples. */

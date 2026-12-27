@@ -54,7 +54,6 @@ import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
 import { MessageView } from "./MessageView";
-import { PiLogo } from "./PiEmblem";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
 import { Welcome } from "./Welcome";
@@ -84,7 +83,7 @@ function SubmitButton({
   );
 }
 
-/** Minimum time "Pi is typing" stays visible before Pi's reply is revealed. */
+/** Minimum time the writing pen stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
 /** Everything the 📎 button accepts: screenshots/photos (image/*) and readable files. */
@@ -196,22 +195,82 @@ function useWordByWordReveal(fullText: string, active: boolean): string {
   return active ? visible : fullText;
 }
 
-/** Radiant golden lotus + calligraphic words shown under Abhiraj's message until Pi's reply unfolds. */
+/** Serene floating golden open book + gliding writing quill, bathed in a soft cosmic aura. */
 const TypingIndicator = memo(function TypingIndicator({ leaving }: { leaving: boolean }) {
+  const label = "Pi is weaving his thoughts into words...";
   return (
     <div
       role="status"
       aria-live="polite"
-      aria-label="Pi is typing"
+      aria-label={label}
       className={cn("pi-typing", leaving && "pi-typing-leaving")}
     >
       <span className="pi-typing-emblem" aria-hidden="true">
         <span className="pi-typing-halo" />
-        <PiLogo className="pi-typing-logo" />
+        <svg className="pi-book-svg" viewBox="0 0 72 54" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="pi-book-aura" cx="50%" cy="52%" r="52%">
+              <stop offset="0%" stopColor="#FFE9A8" stopOpacity="0.55" />
+              <stop offset="45%" stopColor="#FFD700" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#FFD700" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="pi-book-page" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#FFF4CC" stopOpacity="0.96" />
+              <stop offset="100%" stopColor="#F5C767" stopOpacity="0.86" />
+            </linearGradient>
+            <linearGradient id="pi-book-ink" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FFF9E3" />
+              <stop offset="100%" stopColor="#FFD700" />
+            </linearGradient>
+          </defs>
+          <ellipse cx="36" cy="29" rx="34" ry="25" fill="url(#pi-book-aura)" className="pi-book-glow" />
+          <g className="pi-book-pages">
+            <path
+              d="M8 15 C16 10.5 25 10.5 33 15 L33 40 C25 35.5 16 35.5 8 40 Z"
+              fill="url(#pi-book-page)"
+              stroke="#FFD700"
+              strokeWidth="1.1"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M64 15 C56 10.5 47 10.5 39 15 L39 40 C47 35.5 56 35.5 64 40 Z"
+              fill="url(#pi-book-page)"
+              stroke="#FFD700"
+              strokeWidth="1.1"
+              strokeLinejoin="round"
+            />
+            <path d="M36 13.5 L36 40" stroke="#FFC83D" strokeWidth="1.4" strokeLinecap="round" />
+            <g className="pi-book-lines" stroke="#7A5512" strokeWidth="1" strokeLinecap="round" opacity="0.55">
+              <path d="M12 20 C18 17.5 24 17.5 29 20" className="pi-book-line pi-book-line-1" />
+              <path d="M12 25 C18 22.5 24 22.5 29 25" className="pi-book-line pi-book-line-2" />
+              <path d="M12 30 C18 27.5 24 27.5 29 30" className="pi-book-line pi-book-line-3" />
+              <path d="M43 20 C48 17.5 54 17.5 60 20" className="pi-book-line pi-book-line-2" />
+              <path d="M43 25 C48 22.5 54 22.5 60 25" className="pi-book-line pi-book-line-3" />
+              <path d="M43 30 C48 27.5 54 27.5 60 30" className="pi-book-line pi-book-line-1" />
+            </g>
+          </g>
+          <g className="pi-book-dust">
+            <circle cx="15" cy="14" r="1.1" className="pi-book-spark pi-book-spark-1" fill="#FFF3C4" />
+            <circle cx="55" cy="12" r="0.9" className="pi-book-spark pi-book-spark-2" fill="#FFD700" />
+            <circle cx="46" cy="42" r="1" className="pi-book-spark pi-book-spark-3" fill="#FFE9A8" />
+            <circle cx="24" cy="44" r="0.8" className="pi-book-spark pi-book-spark-2" fill="#FFD700" />
+          </g>
+          <g className="pi-book-pen">
+            <path
+              d="M44 8 C47 13 46 19 40 24 L35 28 L33.5 25 L38 21.5 C42 16.5 42.5 12 44 8 Z"
+              fill="url(#pi-book-ink)"
+              stroke="#FFD700"
+              strokeWidth="0.9"
+              strokeLinejoin="round"
+            />
+            <path d="M33.5 25 L35 28 L32 27.5 Z" fill="#9A6B16" />
+            <circle className="pi-book-ripple" cx="33" cy="28" r="2.4" stroke="#FFE9A8" strokeWidth="0.8" />
+          </g>
+        </svg>
       </span>
       <span className="pi-typing-words">
-        <p className="pi-typing-text">Pi is typing</p>
-        <span className="pi-typing-shimmer" aria-hidden="true">Pi is typing</span>
+        <p className="pi-typing-text pi-book-caption">{label}</p>
+        <span className="pi-typing-shimmer pi-book-caption" aria-hidden="true">{label}</span>
       </span>
     </div>
   );
@@ -511,11 +570,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         fetch: piSinglePacketFetch,
         prepareSendMessagesRequest: async ({ id, messages }) => {
           const current = getSettings();
-          const wireMessages = compactWireMessages(trimForRequest(messages), 4);
+          const wireMessages = compactWireMessages(trimForRequest(messages), 10);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const relevantMemories = await memoryContext(saved, query);
-          // Images are not sent: the whole request must stay well under 3 KB (no HTTP 413).
+          // Images are not sent: the whole request must stay under 3.5 KB (no HTTP 413).
           const styleImages: string[] = [];
           const memoryImages: string[] = [];
           return {
