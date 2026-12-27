@@ -1,0 +1,256 @@
+package com.abhiraj.pipocket
+
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+
+/**
+ * Standalone native shell for Pi, Your Personal Ai.
+ *
+ * The whole web app runs inside the Android system WebView, so it never needs
+ * Chrome or any other browser. Every web change on Vercel is picked up on the
+ * next page load because the cache mode is network-first when online.
+ */
+class MainActivity : ComponentActivity() {
+
+    private lateinit var webView: WebView
+    private lateinit var banner: View
+    private lateinit var bannerText: TextView
+    private var updateInfo: UpdateInfo? = null
+    private var pendingDownload: UpdateInfo? = null
+    private var downloadId: Long = -1L
+
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id == -1L || id != downloadId) return
+            when (UpdateInstaller.status(this@MainActivity, id)) {
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    downloadId = -1L
+                    val apk = UpdateInstaller.apkFile(this@MainActivity)
+                    if (apk.exists()) {
+                        UpdateInstaller.install(this@MainActivity, apk)
+                    } else {
+                        runOnUiThread { showBanner(getString(R.string.update_failed)) }
+                    }
+                }
+                DownloadManager.STATUS_FAILED -> {
+                    downloadId = -1L
+                    runOnUiThread { showBanner(getString(R.string.update_failed)) }
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setupWindow()
+        setContentView(R.layout.activity_main)
+
+        val root = findViewById<View>(R.id.root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            view.setPadding(
+                bars.left,
+                bars.top,
+                bars.right,
+                maxOf(bars.bottom, ime.bottom),
+            )
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(root)
+
+        webView = findViewById(R.id.webView)
+        banner = findViewById(R.id.updateBanner)
+        bannerText = findViewById(R.id.updateBannerText)
+        banner.setOnClickListener { onBannerTapped() }
+        findViewById<View>(R.id.updateBannerClose).setOnClickListener {
+            banner.visibility = View.GONE
+        }
+
+        setupWebView()
+
+        if (savedInstanceState == null) {
+            webView.loadUrl(BuildConfig.PI_HOME_URL)
+        } else {
+            webView.restoreState(savedInstanceState)
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
+        ContextCompat.registerReceiver(
+            this,
+            downloadReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+
+        checkForUpdate()
+    }
+
+    private fun setupWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor("#07070D")
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.parseColor("#07070D")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+
+    private fun setupWebView() {
+        webView.setBackgroundColor(Color.parseColor("#07070D"))
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.allowFileAccess = false
+        settings.userAgentString =
+            settings.userAgentString + " PiPocketAndroid/" + BuildConfig.VERSION_NAME
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                return openExternallyIfNeeded(request.url)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                CookieManager.getInstance().flush()
+            }
+        }
+        webView.webChromeClient = WebChromeClient()
+    }
+
+    /** Keeps every web page inside this app. Only non-web links (mail, phone, app links) leave it. */
+    private fun openExternallyIfNeeded(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "http" || scheme == "https") return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            true
+        } catch (_: ActivityNotFoundException) {
+            true
+        }
+    }
+
+    private fun checkForUpdate() {
+        val currentCode = BuildConfig.VERSION_CODE
+        Thread {
+            val latest = UpdateChecker.fetchLatest(currentCode) ?: return@Thread
+            runOnUiThread {
+                updateInfo = latest
+                if (downloadId == -1L) showBanner(getString(R.string.update_banner_text))
+            }
+        }.start()
+    }
+
+    private fun showBanner(text: String) {
+        bannerText.text = text
+        banner.visibility = View.VISIBLE
+    }
+
+    private fun onBannerTapped() {
+        val info = updateInfo ?: return
+        if (downloadId != -1L) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingDownload = info
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+            return
+        }
+        startDownload(info)
+    }
+
+    private fun startDownload(info: UpdateInfo) {
+        try {
+            downloadId = UpdateInstaller.download(this, info)
+            bannerText.text = getString(R.string.update_downloading)
+        } catch (_: Exception) {
+            downloadId = -1L
+            bannerText.text = getString(R.string.update_failed)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        val pending = pendingDownload
+        if (pending != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+            pendingDownload = null
+            startDownload(pending)
+        }
+    }
+
+    override fun onPause() {
+        CookieManager.getInstance().flush()
+        webView.onPause()
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        webView.saveState(outState)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(downloadReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
+        webView.destroy()
+        super.onDestroy()
+    }
+}
