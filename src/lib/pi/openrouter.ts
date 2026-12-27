@@ -39,8 +39,8 @@ export function cloudflareAiUrl(accountId: string, model: string): string {
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
 export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
 
-/** Room for Pi's long, heartfelt replies so they never get cut off. */
-export const MAX_TOKENS = 3000;
+/** Room for Pi's long, heartfelt multi-paragraph replies so they never get cut off. */
+export const MAX_TOKENS = 1400;
 
 /** Rich human spontaneity for every live model. */
 export const TEMPERATURE = 0.85;
@@ -836,7 +836,7 @@ async function completeCloudflareOnce(
       },
       body: JSON.stringify({
         messages: plainMessages(opts.messages),
-        max_tokens: 700,
+        max_tokens: MAX_TOKENS,
         temperature: TEMPERATURE,
       }),
     });
