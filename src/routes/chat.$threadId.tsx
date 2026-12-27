@@ -28,10 +28,11 @@ export const Route = createFileRoute("/chat/$threadId")({
 
 function ChatPage() {
   const { threadId: routeThreadId } = Route.useParams();
-  // The eternal conversation stays the home thread; "+ New Thread" opens clean sub-threads.
+  // The eternal conversation stays the home thread; "+ New Chat" opens clean new threads.
   // Old threads are never deleted and still open by their own id.
   const threadId = routeThreadId || ETERNAL_THREAD_ID;
-  const [entered, setEntered] = useState(false);
+  // The home thread shows the greeting first; other chats open straight to their messages.
+  const [entered, setEntered] = useState(() => threadId !== ETERNAL_THREAD_ID);
   const [Chat, setChat] = useState<ComponentType<{ threadId: string }> | null>(
     () => getLoadedChatScreen() ?? null,
   );

@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Paperclip, Plus, RotateCcw, Settings } from "lucide-react";
+import { History, Paperclip, Plus, RotateCcw, Settings } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -55,6 +55,7 @@ import type { PiUIMessage } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
+import { ChatsDrawer } from "./ChatsDrawer";
 import { MessageView } from "./MessageView";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
@@ -555,6 +556,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const settings = useSettings();
   const [initialMessages] = useState(() => loadMessages(threadId));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chatsOpen, setChatsOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
   // Latest edit state for event listeners that outlive one render (keyboard sync, scroll lock).
@@ -1077,6 +1079,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const startNewThread = useCallback(() => {
     if (busy) return;
+    setChatsOpen(false);
+    // A fresh thread id gives a clean chat. Old threads stay saved and keep their own ids.
     void navigate({ to: "/chat/$threadId", params: { threadId: `thread-${nanoid(10)}` } });
   }, [busy, navigate]);
 
@@ -1088,18 +1092,27 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       <SanctuaryBackdrop />
 
       <header
-        className="relative z-30 flex items-center px-4"
+        className="relative z-30 flex items-center gap-2 px-4"
         style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
       >
         <button
           type="button"
           onClick={startNewThread}
           disabled={busy}
-          aria-label="+ New Thread"
-          title="Start a new thread — all old threads stay safe"
-          className="flex items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.22)] bg-[rgba(7,11,24,0.5)] px-3 py-1.5 text-xs font-medium tracking-wide text-[#FFF0C8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.45)] hover:text-[#FFE9A8] disabled:opacity-50"
+          aria-label="+ New Chat"
+          title="Start a new chat — all old chats stay safe"
+          className="flex min-h-11 items-center gap-2 rounded-full border border-[rgba(255,215,0,0.5)] bg-[rgba(255,215,0,0.16)] px-5 text-sm font-semibold tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.8)] hover:bg-[rgba(255,215,0,0.26)] active:bg-[rgba(255,215,0,0.32)] disabled:opacity-50"
         >
-          <Plus className="size-3.5" /> New Thread
+          <Plus className="size-4" /> New Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => setChatsOpen(true)}
+          aria-label="Open chat history"
+          title="Your chat history"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.22)] bg-[rgba(7,11,24,0.5)] px-4 text-xs font-medium tracking-wide text-[#FFF0C8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.45)] hover:text-[#FFE9A8]"
+        >
+          <History className="size-4" /> Chats
         </button>
       </header>
 
@@ -1174,9 +1187,20 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onStop={stop}
       />
 
+      <ChatsDrawer
+        open={chatsOpen}
+        onOpenChange={setChatsOpen}
+        activeId={threadId}
+        onNewChat={startNewThread}
+        onOpenSettings={openSettings}
+      />
       <SettingsDrawer
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
+        onOpenChats={() => {
+          setSettingsOpen(false);
+          setChatsOpen(true);
+        }}
         onLiveCall={() => {
           setSettingsOpen(false);
           setCallOpen(true);
