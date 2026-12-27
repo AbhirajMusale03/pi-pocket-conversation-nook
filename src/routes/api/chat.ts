@@ -63,6 +63,10 @@ const bodySchema = z.object({
       latitude: z.number().min(-90).max(90),
       longitude: z.number().min(-180).max(180),
       label: z.string().max(200).optional(),
+      area: z.string().max(120).optional(),
+      city: z.string().max(120).optional(),
+      state: z.string().max(120).optional(),
+      landmarks: z.array(z.string().max(120)).max(10).optional(),
       source: z.enum(["gps", "ip", "default"]).optional(),
     })
     .optional(),
@@ -241,9 +245,9 @@ async function handleChatPost(request: Request): Promise<Response> {
           resolveLiveLocation(request.headers, parsed.location).catch(() => ({ ...DEFAULT_LOCATION })),
         ]);
         const placeQuery = placeSearchQuery(userText);
-        const place = locationQuery
-          ? await lookupPlaceContext(baseLocation, placeQuery).catch(() => null)
-          : null;
+        // Always resolve a readable place (city, area/taluka, state, nearby landmarks) so Pi
+        // knows where Abhiraj is on every message, using a 2s-capped cached reverse geocode.
+        const place = await lookupPlaceContext(baseLocation, locationQuery ? placeQuery : "").catch(() => null);
         const liveLocation = place?.location ?? baseLocation;
         const locationContext = buildLocationContext(liveLocation, {
           places: place?.places ?? [],

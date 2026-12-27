@@ -36,6 +36,7 @@ import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { HISTORY_LIMIT, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
+import { requestLiveLocation } from "@/lib/pi/location-client";
 import { memoryContext } from "@/lib/pi/memory-client";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
 import {
@@ -664,29 +665,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     upgradeStoredInstructions();
   }, []);
 
-  // Quiet live location: use GPS only when the browser already allows it. Otherwise the
-  // server uses Vercel city headers, IP geolocation or the Rajgurunagar/Pune default.
+  // Live location: gently ask the browser/WebView for GPS, resolve the readable city,
+  // neighborhood/taluka, state and nearby landmarks through free reverse geocoding, and
+  // fall back cleanly to the Uruli Kanchan / Baramati / Rajgurunagar home base when denied
+  // or unavailable. The server repeats the lookup with a 2s cap when the label is missing.
   useEffect(() => {
     let cancelled = false;
-    const saveGps = (latitude: number, longitude: number) => {
-      if (!cancelled) locationRef.current = { latitude, longitude, source: "gps" };
-    };
-    const readGps = () => {
-      navigator.geolocation.getCurrentPosition(
-        (position) => saveGps(position.coords.latitude, position.coords.longitude),
-        () => {},
-        { enableHighAccuracy: false, timeout: 6000, maximumAge: 10 * 60 * 1000 },
-      );
-    };
-    if (!("geolocation" in navigator)) return;
-    const permissions = navigator.permissions;
-    if (!permissions?.query) return;
-    permissions
-      .query({ name: "geolocation" as PermissionName })
-      .then((result) => {
-        if (cancelled) return;
-        if (result.state === "granted") readGps();
-        else result.onchange = () => { if (!cancelled && result.state === "granted") readGps(); };
+    void requestLiveLocation()
+      .then((location) => {
+        if (!cancelled) locationRef.current = location;
       })
       .catch(() => {});
     return () => { cancelled = true; };

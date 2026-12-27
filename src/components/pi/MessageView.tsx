@@ -165,9 +165,57 @@ export const MessageView = memo(function MessageView({
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const nibRef = useRef<HTMLSpanElement>(null);
+  const writing = message.role === "assistant" && streaming && !editing;
 
   // Stop reading aloud if this reply leaves the screen.
   useEffect(() => () => stopRef.current?.(), []);
+
+  // Sacred golden pen: while Pi writes, a glowing golden nib glides along the newest word
+  // on the page. One animation frame loop reads the last written text position and moves
+  // the nib with a GPU-only transform, so nothing re-renders while words arrive.
+  useEffect(() => {
+    if (!writing) return;
+    let active = true;
+    let frame = 0;
+    const placeNib = () => {
+      if (!active) return;
+      const body = bodyRef.current;
+      const nib = nibRef.current;
+      if (body && nib) {
+        const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        let last: Text | null = null;
+        let node = walker.nextNode();
+        while (node) {
+          if ((node.textContent ?? "").trim().length > 0) last = node as Text;
+          node = walker.nextNode();
+        }
+        if (last) {
+          const length = last.textContent?.length ?? 0;
+          const range = document.createRange();
+          range.setStart(last, length);
+          range.setEnd(last, length);
+          const rect = range.getBoundingClientRect();
+          const bodyRect = body.getBoundingClientRect();
+          if (rect.left || rect.top) {
+            const x = rect.left - bodyRect.left;
+            const y = rect.top - bodyRect.top + rect.height * 0.8;
+            nib.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+            nib.style.opacity = "1";
+          }
+        } else {
+          nib.style.opacity = "0";
+        }
+      }
+      frame = window.requestAnimationFrame(placeNib);
+    };
+    frame = window.requestAnimationFrame(placeNib);
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [writing]);
 
   if (message.role === "user") {
     const images = message.parts.filter(
@@ -320,10 +368,13 @@ export const MessageView = memo(function MessageView({
         {(text || hasSources) && <PiReflectionPill message={message} />}
         {text && (
           <div
+            ref={bodyRef}
             data-pi-reply-body=""
-            className="pi-prose pi-voice text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]"
+            data-pi-writing={writing ? "true" : undefined}
+            className="pi-prose pi-voice relative text-chat-ink [&_li]:my-1.5 [&_p]:my-[1.1em] [&_ol]:my-[1.1em] [&_ul]:my-[1.1em]"
           >
             <MessageResponse isAnimating={streaming}>{text}</MessageResponse>
+            {writing && <span ref={nibRef} className="pi-writing-nib" aria-hidden="true" />}
           </div>
         )}
         {!streaming && (

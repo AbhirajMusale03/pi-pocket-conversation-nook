@@ -1,11 +1,13 @@
 package com.abhiraj.pipocket
 
+import android.Manifest
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -13,6 +15,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -21,6 +24,7 @@ import android.webkit.WebViewClient
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -42,6 +46,16 @@ class MainActivity : ComponentActivity() {
     private var updateInfo: UpdateInfo? = null
     private var pendingDownload: UpdateInfo? = null
     private var downloadId: Long = -1L
+    private var geoOrigin: String? = null
+    private var geoCallback: GeolocationPermissions.Callback? = null
+
+    private val locationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            val granted = results.values.any { it }
+            geoCallback?.invoke(geoOrigin, granted, false)
+            geoOrigin = null
+            geoCallback = null
+        }
 
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -150,6 +164,7 @@ class MainActivity : ComponentActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.javaScriptCanOpenWindowsAutomatically = true
         settings.allowFileAccess = false
+        settings.setGeolocationEnabled(true)
         settings.userAgentString =
             settings.userAgentString + " PiPocketAndroid/" + BuildConfig.VERSION_NAME
 
@@ -167,7 +182,36 @@ class MainActivity : ComponentActivity() {
                 CookieManager.getInstance().flush()
             }
         }
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            /** Cleanly grants live location to the web app after the Android permission prompt. */
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?,
+            ) {
+                if (origin == null || callback == null) return
+                val fine = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED
+                val coarse = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (fine || coarse) {
+                    callback.invoke(origin, true, false)
+                    return
+                }
+                // Keep the newest request when the page asks again while the prompt is open.
+                geoOrigin = origin
+                geoCallback = callback
+                locationPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ),
+                )
+            }
+        }
     }
 
     /** Keeps every web page inside this app. Only non-web links (mail, phone, app links) leave it. */

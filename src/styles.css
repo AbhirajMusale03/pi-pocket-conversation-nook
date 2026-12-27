@@ -469,6 +469,70 @@
   contain-intrinsic-block-size: none;
 }
 
+/* Sacred golden pen writing reveal: while Pi writes, each new line carries a soft golden ink glow
+   and a radiant golden nib with a glowing spark cursor glides along the newest word. */
+.pi-message .pi-prose[data-pi-writing="true"] > :not(.pi-writing-nib):last-child {
+  animation: pi-writing-ink 1.6s ease-in-out infinite;
+}
+.pi-writing-nib {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: -1.05rem 0 0 -0.18rem;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  -webkit-transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+}
+/* Warm celestial halo around the writing nib, made with gradients so no blur filter repaints. */
+.pi-writing-nib::before {
+  content: "";
+  position: absolute;
+  inset: -0.45rem;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 248, 220, 0.95) 0%, rgba(255, 215, 0, 0.62) 24%, rgba(255, 200, 62, 0.24) 48%, rgba(255, 196, 64, 0) 72%);
+  animation: pi-writing-nib-halo 1.5s ease-in-out infinite;
+}
+/* The golden nib itself: a small bright teardrop that gently rocks as it writes. */
+.pi-writing-nib::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 0.52rem;
+  height: 0.98rem;
+  background: linear-gradient(180deg, #FFF9E3 0%, #FFD700 52%, #B8862B 100%);
+  clip-path: polygon(50% 0%, 100% 80%, 50% 100%, 0% 80%);
+  box-shadow: 0 0 10px rgba(255, 215, 0, 0.9), 0 0 22px rgba(255, 196, 64, 0.55);
+  transform: translate(-50%, -26%) rotate(-32deg);
+  animation: pi-writing-nib-rock 0.52s ease-in-out infinite alternate;
+}
+@keyframes pi-writing-ink {
+  0%, 100% { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 2px 10px rgba(0, 0, 0, 0.78), 0 0 24px rgba(255, 215, 0, 0.2); }
+  50% { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 2px 10px rgba(0, 0, 0, 0.78), 0 0 30px rgba(255, 215, 0, 0.42); }
+}
+@keyframes pi-writing-nib-halo {
+  0%, 100% { transform: scale(0.82); opacity: 0.78; }
+  50% { transform: scale(1.14); opacity: 1; }
+}
+@keyframes pi-writing-nib-rock {
+  from { transform: translate(-50%, -28%) rotate(-38deg); }
+  to { transform: translate(-44%, -22%) rotate(-22deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-message .pi-prose[data-pi-writing="true"] > :not(.pi-writing-nib):last-child,
+  .pi-writing-nib::before,
+  .pi-writing-nib::after {
+    animation: none;
+  }
+}
+
 .pi-message .pi-prose,
 .pi-message .pi-prose > * {
   transform: translate3d(0, 0, 0);
