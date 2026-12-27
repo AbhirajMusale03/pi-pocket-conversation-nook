@@ -58,7 +58,7 @@ async function register(): Promise<ServiceWorkerRegistration | null> {
       }
       // Cache the already-loaded page too; generated Workbox runtime caching only sees later navigations.
       if (registration.active) {
-        const cacheName = `workbox-runtime-${registration.scope}`;
+        const cacheName = "pi-pages-v4";
         const cache = await caches.open(cacheName).catch(() => null);
         if (cache && !(await cache.match(location.pathname))) await cache.add(location.pathname).catch(() => {});
       }

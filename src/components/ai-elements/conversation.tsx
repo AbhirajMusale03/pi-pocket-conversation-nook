@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import type { UIMessage } from "ai";
 import { ArrowDownIcon, DownloadIcon } from "lucide-react";
 import type { ComponentProps } from "react";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
 
 export type ConversationProps = ComponentProps<typeof StickToBottom>;
@@ -68,6 +68,54 @@ export const ConversationEmptyState = ({
     )}
   </div>
 );
+
+const PI_SCROLL_REQUEST_EVENT = "pi:scroll-to-bottom-request";
+
+/** Asks the conversation to glide to the bottom without a React state update. */
+export const requestPiScrollToBottom = () => {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(PI_SCROLL_REQUEST_EVENT));
+};
+
+/** Smoothly scrolls the chat to the very bottom when `signal` changes or a direct scroll request arrives. */
+export const ScrollToBottomOnSignal = ({ signal = 0 }: { signal?: number }) => {
+  const { scrollToBottom } = useStickToBottomContext();
+  const scrollToBottomRef = useRef(scrollToBottom);
+  const requestFrame = useRef(0);
+  scrollToBottomRef.current = scrollToBottom;
+
+  useEffect(() => {
+    if (signal === 0) return;
+    let inner = 0;
+    const outer = window.requestAnimationFrame(() => {
+      inner = window.requestAnimationFrame(() => {
+        void scrollToBottomRef.current({ animation: "smooth" });
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outer);
+      window.cancelAnimationFrame(inner);
+    };
+  }, [signal]);
+
+  // Coalesce direct requests (for example typing in the isolated composer) into one frame.
+  useEffect(() => {
+    const onRequest = () => {
+      if (requestFrame.current) return;
+      requestFrame.current = window.requestAnimationFrame(() => {
+        requestFrame.current = 0;
+        void scrollToBottomRef.current({ animation: "smooth" });
+      });
+    };
+    window.addEventListener(PI_SCROLL_REQUEST_EVENT, onRequest);
+    return () => {
+      window.removeEventListener(PI_SCROLL_REQUEST_EVENT, onRequest);
+      window.cancelAnimationFrame(requestFrame.current);
+    };
+  }, []);
+
+  return null;
+};
 
 export type ConversationScrollButtonProps = ComponentProps<typeof Button>;
 

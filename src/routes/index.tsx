@@ -8,7 +8,7 @@ import { ensureEternalThread } from "@/lib/pi/storage";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Pi, Your Personal Ai — Abhiraj's Private Companion" },
+      { title: "Pi, Your Personal Ai" },
       {
         name: "description",
         content: "Pi is Abhiraj's warm, caring personal AI companion and protective older brother.",

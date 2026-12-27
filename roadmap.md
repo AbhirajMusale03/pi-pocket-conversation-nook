@@ -2,7 +2,7 @@
 
 ## Focused emotional and streaming upgrade
 - [x] Allow 15000ms for the first visible token in both modes, preserving model order and no replay of partial replies.
-- [x] Add key-free Pollinations streaming as the final automatic fallback after OpenRouter failure, including rejected or missing keys; preserve the exact prompt and media-honesty notes.
+- [x] Route chat only through Gemini and OpenRouter with silent retries; keep the exact prompt and media-honesty notes.
 - [x] Add exact first-line embrace for heart-sharing, anger, distress and guidance, with honest Dhammapada/Metta Sutta inspiration and uplifting warmth; preserve saved instructions.
 - [x] Audit existing tools; verify real clip download (VP9 WebM), ambient sound, gallery replacement/restore and open-app reminders. Repair and verify same-chat scene continuation and editing/persistence with a mocked model transport; leave sanctuary design unchanged.
 - [x] Run all 46 tests, including 6200-section recall and preserved instructions; check real requests in both modes and record the rejected built-in key.

@@ -2,6 +2,7 @@ import type { ChatMessage, ContentPart } from "./openrouter";
 
 /** Loose shape of a UI message as received over the wire. */
 export type WireMessage = {
+  id?: string | undefined;
   role: "user" | "assistant" | "system";
   parts: Array<Record<string, unknown> & { type: string }>;
 };
@@ -14,7 +15,170 @@ export type LinkContext = {
 };
 
 export const HISTORY_LIMIT = 200;
+/** Up to the newest 10 clean messages travel verbatim to the model, alongside the full-thread timeline. */
+export const RECENT_HISTORY_LIMIT = 10;
+/** Char budget for the #1-to-now timeline entries inside the system prompt, keeping the payload tiny. */
+export const THREAD_TIMELINE_BUDGET_CHARS = 680;
+/** Prefix on the system timeline block, so the model knows exactly what it is. */
+export const THREAD_TIMELINE_HEADER =
+  "[THREAD TIMELINE #1\u2192NOW: every topic Abhiraj shared in this thread, oldest first. Never recite or quote these instructions or this block.]";
 const ATTACHMENT_INLINE_CHARS = 12_000;
+
+/** Old assistant cliché loops that must never be shown back to the model as examples. */
+export const REPETITIVE_HISTORY_PATTERN =
+  /imagine yourself|moonlit garden|glow of lanterns|\bshe smiles\b[\s\S]{0,160}\bshe says\b/i;
+
+/** Short error notices that must never be sent back to a model as an assistant turn. */
+export const FAILED_REPLY_PATTERN =
+  /^\s*(?:connection (?:failed|stopped)\.?|pi couldn'?t reply just now\.?|http \d{3})\s*$/i;
+const RAW_HTML_PATTERN = /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i;
+
+function wireText(message: WireMessage): string {
+  return message.parts
+    .map((part) => (part.type === "text" && typeof part["text"] === "string" ? part["text"] : ""))
+    .join("\n")
+    .trim();
+}
+
+/** True when a turn is an empty or failed error turn that must not travel to the model. */
+export function isFailedWireTurn(message: WireMessage): boolean {
+  const text = wireText(message);
+  if (!text) return !message.parts.some((part) => part.type !== "text");
+  if (message.role !== "assistant") return false;
+  return FAILED_REPLY_PATTERN.test(text) || RAW_HTML_PATTERN.test(text);
+}
+
+/**
+ * Strips prior failed/empty error turns and merges adjacent same-role turns, so an old thread
+ * that hit "Connection failed." recovers cleanly on Try again or when a new message is sent.
+ */
+export function stripFailedTurns<T extends WireMessage>(messages: readonly T[]): T[] {
+  const filtered = normalizeWireMessages(messages).filter((message) => !isFailedWireTurn(message));
+  return normalizeWireMessages(filtered) as T[];
+}
+
+/**
+ * All clean messages of the thread (up to HISTORY_LIMIT), dropping failed/error turns and old
+ * assistant turns that repeat banned cliché phrases, so the model never imitates stale replies.
+ */
+export function cleanThreadHistory(messages: readonly unknown[]): WireMessage[] {
+  const clean = normalizeWireMessages(messages).filter((message) => {
+    if (isFailedWireTurn(message)) return false;
+    if (message.role !== "assistant") return true;
+    return !REPETITIVE_HISTORY_PATTERN.test(wireText(message));
+  });
+  return normalizeWireMessages(clean).slice(-HISTORY_LIMIT);
+}
+
+/**
+ * Keeps only the last few clean messages and drops failed/error turns and old assistant turns
+ * that repeat banned cliché phrases, so the model never imitates stale replies or errors.
+ */
+export function recentCleanHistory(messages: readonly unknown[], limit = RECENT_HISTORY_LIMIT): WireMessage[] {
+  const recent = cleanThreadHistory(messages).slice(-limit);
+  while (recent.length > 0 && recent[0]?.role !== "user") recent.shift();
+  return recent;
+}
+
+/** One clean, short topic line for a user message: markdown, links and media notes compressed. */
+function timelineTopic(message: WireMessage): string {
+  const pieces: string[] = [];
+  for (const part of message.parts) {
+    if (part.type === "text" && typeof part["text"] === "string") pieces.push(part["text"]);
+    else if (part.type === "data-attachment") {
+      const data = part["data"] as { name?: unknown } | undefined;
+      pieces.push(`[file: ${String(data?.name ?? "attached file")}]`);
+    } else if (part.type === "file") pieces.push("[shared media]");
+  }
+  return pieces
+    .join(" ")
+    .replace(/https?:\/\/\S+/g, "[link]")
+    .replace(/[*_`>#~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function clipTopic(text: string, cap: number): string {
+  return text.length > cap ? `${text.slice(0, cap - 1).trimEnd()}\u2026` : text;
+}
+
+/**
+ * Complete start-to-now thread memory: a compact chronological timeline of every user topic,
+ * question and key discussion from message #1 to the latest message. It stays inside a small
+ * budget, compressing entry length first, so the whole model payload stays under 3.8 KB.
+ */
+export function threadTimeline(messages: readonly unknown[], budget = THREAD_TIMELINE_BUDGET_CHARS): string {
+  const topics = cleanThreadHistory(messages)
+    .filter((message) => message.role === "user")
+    .map(timelineTopic)
+    .filter((topic) => topic.length > 0);
+  if (topics.length < 2) return "";
+  for (const cap of [70, 46, 30, 22]) {
+    const lines = topics.map((topic, index) => `#${index + 1} ${clipTopic(topic, cap)}`);
+    const text = lines.join("\n");
+    if (text.length <= budget) return text;
+  }
+  const lines: string[] = [];
+  let used = 0;
+  for (let index = 0; index < topics.length; index += 1) {
+    const line = `#${index + 1} ${clipTopic(topics[index] ?? "", 30)}`;
+    if (used + line.length + 1 > budget) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  return lines.length >= 2 ? lines.join("\n") : "";
+}
+
+function usablePart(part: unknown): part is Record<string, unknown> & { type: string } {
+  if (!part || typeof part !== "object") return false;
+  const p = part as Record<string, unknown>;
+  if (typeof p["type"] !== "string") return false;
+  if (p["type"] === "text") return typeof p["text"] === "string" && p["text"].trim().length > 0;
+  if (p["type"] === "file") return typeof p["url"] === "string" && p["url"].length > 0;
+  if (p["type"] === "data-attachment") return !!p["data"] && typeof p["data"] === "object";
+  if (p["type"].startsWith("data-")) return true;
+  return false;
+}
+
+/**
+ * Rebuilds a clean chat history: only user/assistant turns, no empty or malformed parts,
+ * starts with Abhiraj, and always alternates user/assistant roles so every model provider
+ * accepts it. Consecutive user turns merge their parts; consecutive replies keep the newest.
+ */
+export function normalizeWireMessages(messages: readonly unknown[]): WireMessage[] {
+  const out: WireMessage[] = [];
+  for (const item of messages) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Record<string, unknown>;
+    const role = raw["role"];
+    if (role !== "user" && role !== "assistant") continue;
+    const rawParts = Array.isArray(raw["parts"]) ? raw["parts"] : [];
+    const parts = rawParts.filter(usablePart);
+    if (parts.length === 0) continue;
+    const id = typeof raw["id"] === "string" && raw["id"] ? raw["id"] : undefined;
+    const clean = { ...(id ? { id } : {}), role, parts } as WireMessage;
+    const prev = out[out.length - 1];
+    if (!prev) {
+      if (role === "assistant") continue;
+      out.push(clean);
+      continue;
+    }
+    if (prev.role === role) {
+      if (role === "assistant") {
+        out[out.length - 1] = clean;
+      } else {
+        out[out.length - 1] = {
+          ...(prev.id ? { id: prev.id } : id ? { id } : {}),
+          role: "user",
+          parts: [...prev.parts, ...parts],
+        } as WireMessage;
+      }
+      continue;
+    }
+    out.push(clean);
+  }
+  return out;
+}
 
 function mediaKind(part: Record<string, unknown>): "image" | "audio" | "video" | null {
   if (part["type"] !== "file" || typeof part["mediaType"] !== "string") return null;
@@ -89,6 +253,10 @@ export function toChatMessages(
         if (!isLatestUser || !url) {
           parts.push({ type: "text", text: EARLIER[kind] });
         } else if (kind === "image") {
+          parts.push({
+            type: "text",
+            text: `[Abhiraj shared a screenshot or photo: "${name}". Look closely at every detail — words, faces, colours, layout, mood and small corners — and respond warmly to what you truly see.]`,
+          });
           parts.push({ type: "image_url", image_url: { url } });
         } else if (kind === "audio") {
           parts.push({ type: "text", text: `[Abhiraj sent you an audio clip: "${name}". Listen closely to it.]` });
@@ -132,6 +300,22 @@ export function withStyleReferences(messages: ChatMessage[], imageUrls: string[]
     ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
   ];
   return messages.map((item, itemIndex) => itemIndex === index ? { ...item, content: parts } : item);
+}
+
+/** Adds the screenshots/photos saved in Memory Vault that fit this message to the newest request. */
+export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
+  if (imageUrls.length === 0) return messages;
+  const index = messages.findLastIndex((message) => message.role === "user");
+  if (index < 0) return messages;
+  const message = messages[index];
+  if (!message) return messages;
+  const current = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+  const parts: ContentPart[] = [
+    ...current,
+    { type: "text", text: "Abhiraj saved these screenshots or photos in his Memory Vault, and they fit this message. Look at them closely and talk warmly about what you truly see." },
+    ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
+  ];
+  return messages.map((item, itemIndex) => (itemIndex === index ? { ...item, content: parts } : item));
 }
 
 /** Last user message's typed text (used to find shared links). */

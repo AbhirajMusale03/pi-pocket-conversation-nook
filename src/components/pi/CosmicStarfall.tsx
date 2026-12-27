@@ -1,149 +1,98 @@
-import { useEffect, useRef } from "react";
+import type { CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 
+type StarShape = "four" | "five";
+
 type Star = {
-  /** Home position and gentle drift. */
-  x: number;
-  y: number;
-  r: number;
-  speed: number;
-  sway: number;
-  swaySpeed: number;
-  phase: number;
-  twinkleSpeed: number;
-  twinklePhase: number;
+  /** Curved 4-point sparkle or classic 5-point star. */
+  kind: StarShape;
+  /** 0 = gold to light gold, 1 = light gold to gold. */
+  tone: 0 | 1;
+  /** Horizontal position across the sky, in percent. */
+  left: number;
+  /** Star width and height, in CSS pixels. */
+  size: number;
+  /** One full fall, 18–30 seconds. */
+  duration: number;
+  /** Negative delay so every star starts part-way along its path. */
+  delay: number;
+  /** Gentle sideways drift across the whole fall, in pixels. */
+  drift: number;
+  breatheDuration: number;
+  breatheDelay: number;
+  /** Peak opacity for the soft breathing glow. */
   alpha: number;
-  sprite: 0 | 1;
 };
 
-/** Soft radial glow once, reused for every star so the frame stays cheap at 120 FPS. */
-function makeGlow(r: number, g: number, b: number): HTMLCanvasElement {
-  const size = 64;
-  const sprite = document.createElement("canvas");
-  sprite.width = size;
-  sprite.height = size;
-  const ctx = sprite.getContext("2d");
-  if (!ctx) return sprite;
-  const center = size / 2;
-  const glow = ctx.createRadialGradient(center, center, 0, center, center, center);
-  glow.addColorStop(0, `rgba(${r},${g},${b},1)`);
-  glow.addColorStop(0.18, `rgba(${r},${g},${b},0.82)`);
-  glow.addColorStop(0.45, `rgba(${r},${g},${b},0.22)`);
-  glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, size, size);
-  return sprite;
+const STAR_COUNT = 22;
+const STAR_SEED = 20261224;
+const FALL_MIN_SECONDS = 18;
+const FALL_MAX_SECONDS = 30;
+
+/** Small deterministic random generator so server and browser render the same sky. */
+function makeRandom(seed: number) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value + 0x6d2b79f5) >>> 0;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
+const STARS: Star[] = (() => {
+  const random = makeRandom(STAR_SEED);
+  return Array.from({ length: STAR_COUNT }, (_, index) => {
+    const fivePoint = index % 5 < 2;
+    const duration = FALL_MIN_SECONDS + random() * (FALL_MAX_SECONDS - FALL_MIN_SECONDS);
+    return {
+      kind: fivePoint ? "five" : "four",
+      tone: random() < 0.5 ? 0 : 1,
+      left: Number(Math.min(96, Math.max(4, ((index + 0.15 + random() * 0.7) / STAR_COUNT) * 100)).toFixed(2)),
+      size: Number((fivePoint ? 6.5 + random() * 4.5 : 5.5 + random() * 4.5).toFixed(2)),
+      duration: Number(duration.toFixed(2)),
+      delay: Number((-random() * duration).toFixed(2)),
+      drift: Number(((random() - 0.5) * 28).toFixed(1)),
+      breatheDuration: Number((3.6 + random() * 3.4).toFixed(2)),
+      breatheDelay: Number((-random() * 6).toFixed(2)),
+      alpha: Number((0.42 + random() * 0.4).toFixed(2)),
+    };
+  });
+})();
+
 /**
- * Gently falling golden stardust from the cosmos above.
- * Pointer-inert, DPR-aware, and drawn in one requestAnimationFrame loop.
+ * Slow golden 4-point and 5-point starfall drawn with pure CSS transforms.
+ * Every star moves on the GPU with translate3d and a soft opacity breath.
+ * Pointer-inert, no canvas loop, no trails, no streaks and no flicker.
  */
 export function CosmicStarfall({ className }: { className?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d", { alpha: true, desynchronized: true });
-    if (!ctx) return;
-
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sprites = [makeGlow(255, 214, 128), makeGlow(255, 244, 214)] as const;
-    let width = 1;
-    let height = 1;
-    let stars: Star[] = [];
-    let raf = 0;
-    let last = 0;
-
-    const buildStars = () => {
-      const count = Math.round(Math.min(120, Math.max(44, (width * height) / 14000)));
-      const dust = Math.round(count * 0.55);
-      stars = Array.from({ length: count + dust }, (_, index) => {
-        const isDust = index >= count;
-        return {
-          x: Math.random() * width,
-          y: Math.random() * height - height * 0.15,
-          r: isDust ? 0.55 + Math.random() * 0.85 : 0.95 + Math.random() * 1.55,
-          speed: isDust ? 7 + Math.random() * 15 : 11 + Math.random() * 24,
-          sway: isDust ? 3 + Math.random() * 8 : 6 + Math.random() * 16,
-          swaySpeed: 0.25 + Math.random() * 0.65,
-          phase: Math.random() * Math.PI * 2,
-          twinkleSpeed: 0.7 + Math.random() * 1.9,
-          twinklePhase: Math.random() * Math.PI * 2,
-          alpha: isDust ? 0.28 + Math.random() * 0.34 : 0.5 + Math.random() * 0.45,
-          sprite: isDust ? 0 : (index % 3 === 0 ? 1 : 0),
-        };
-      });
-    };
-
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      width = Math.max(1, rect.width);
-      height = Math.max(1, rect.height);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      buildStars();
-    };
-
-    const draw = (elapsed: number) => {
-      ctx.clearRect(0, 0, width, height);
-      ctx.globalCompositeOperation = "lighter";
-      for (const star of stars) {
-        const twinkle = 0.62 + 0.38 * Math.sin(elapsed * star.twinkleSpeed + star.twinklePhase);
-        const x = star.x + Math.sin(elapsed * star.swaySpeed + star.phase) * star.sway;
-        const size = star.r * 6;
-        ctx.globalAlpha = star.alpha * twinkle;
-        ctx.drawImage(sprites[star.sprite], x - size / 2, star.y - size / 2, size, size);
-      }
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
-    };
-
-    const step = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
-      last = now;
-      const elapsed = now / 1000;
-      for (const star of stars) {
-        star.y += star.speed * dt;
-        if (star.y > height + 16) {
-          star.y = -16;
-          star.x = Math.random() * width;
-        }
-      }
-      draw(elapsed);
-      raf = requestAnimationFrame(step);
-    };
-
-    const start = () => {
-      cancelAnimationFrame(raf);
-      if (reduceMotion.matches) {
-        draw(performance.now() / 1000);
-        return;
-      }
-      last = performance.now();
-      raf = requestAnimationFrame(step);
-    };
-
-    resize();
-    start();
-
-    const observer = new ResizeObserver(() => {
-      resize();
-      if (reduceMotion.matches) draw(performance.now() / 1000);
-    });
-    observer.observe(canvas);
-    reduceMotion.addEventListener("change", start);
-
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-      reduceMotion.removeEventListener("change", start);
-    };
-  }, []);
-
-  return <canvas ref={canvasRef} aria-hidden="true" className={cn("pi-starfall", className)} />;
+  return (
+    <div className={cn("pi-starfall", className)} aria-hidden="true">
+      {STARS.map((star, index) => (
+        <span
+          key={index}
+          className="pi-star"
+          data-kind={star.kind}
+          data-tone={star.tone}
+          style={
+            {
+              left: `${star.left}%`,
+              width: `${star.size}px`,
+              height: `${star.size}px`,
+              "--pi-star-duration": `${star.duration}s`,
+              "--pi-star-delay": `${star.delay}s`,
+              "--pi-star-drift": `${star.drift}px`,
+              "--pi-star-breathe-duration": `${star.breatheDuration}s`,
+              "--pi-star-breathe-delay": `${star.breatheDelay}s`,
+              "--pi-star-alpha": `${star.alpha}`,
+            } as CSSProperties
+          }
+        >
+          <span className="pi-star-body" />
+        </span>
+      ))}
+    </div>
+  );
 }

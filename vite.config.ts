@@ -33,8 +33,12 @@ export default defineConfig({
         manifest: false,
         devOptions: { enabled: false },
         workbox: {
+          // Bump this cache version so installed app updates drop old cached assets and pages.
+          cacheId: "pi-cosmos-v4",
           // Server-rendered app: no index.html shell to fall back to.
           navigateFallback: null,
+          // API routes must never be answered with the offline navigation HTML shell.
+          navigateFallbackDenylist: [/^\/api\//],
           // Public files are served by the host, not emitted into dist, so do not precache a
           // missing glob (runtime caching below handles pages, assets and fonts).
           globPatterns: [],
@@ -44,6 +48,11 @@ export default defineConfig({
           skipWaiting: true,
           runtimeCaching: [
             {
+              // API routes always reach the live serverless function; never cache or return HTML.
+              urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/api/"),
+              handler: "NetworkOnly",
+            },
+            {
               // Pages: always try the network first so updates show immediately.
               urlPattern: ({ request, url }) =>
                 request.mode === "navigate" &&
@@ -51,6 +60,7 @@ export default defineConfig({
                 !url.pathname.startsWith("/api/"),
               handler: "NetworkFirst",
               options: {
+                cacheName: "pi-pages-v4",
                 networkTimeoutSeconds: 4,
               },
             },
@@ -58,13 +68,13 @@ export default defineConfig({
               // Hashed build assets never change.
               urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/assets/"),
               handler: "CacheFirst",
-              options: { cacheName: "pi-assets", expiration: { maxEntries: 200 } },
+              options: { cacheName: "pi-assets-v4", expiration: { maxEntries: 200 } },
             },
             {
               urlPattern: ({ url }) =>
                 url.origin === "https://fonts.googleapis.com" || url.origin === "https://fonts.gstatic.com",
               handler: "StaleWhileRevalidate",
-              options: { cacheName: "pi-fonts", expiration: { maxEntries: 20 } },
+              options: { cacheName: "pi-fonts-v4", expiration: { maxEntries: 20 } },
             },
           ],
         },

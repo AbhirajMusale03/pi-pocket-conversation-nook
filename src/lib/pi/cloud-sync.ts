@@ -14,6 +14,7 @@ import {
   switchWorkspace,
   updateSettings,
 } from "./storage";
+import { migrateInstructions } from "./preferences";
 import type { Memory, PiUIMessage, Thread } from "./types";
 
 export type AccountState = {
@@ -190,7 +191,8 @@ async function pull(userId: string) {
   if (preferences.data && !localStorage.getItem(`pi.preferences-dirty.${userId}`)) {
     const settings = preferences.data.settings as Record<string, unknown>;
     const { apiKey: _key, ...safe } = settings;
-    updateSettings(safe);
+    const instructions = typeof safe["instructions"] === "string" ? migrateInstructions(safe["instructions"]) : "";
+    updateSettings(instructions ? { ...safe, instructions } : safe);
   }
 }
 export async function syncNow() {

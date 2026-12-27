@@ -34,26 +34,159 @@ const READER_HEADERS: Record<string, string> = {
 };
 const JSON_HEADERS: Record<string, string> = { "User-Agent": UA, Accept: "application/json" };
 
+/** Only an explicit request to research or search the web turns live search on. */
 const TRIGGER =
-  /\b(search|google|look\s*(it\s*)?up|internet|on the web|online|latest|news|batao|bata\s*do|bata\s*de)\b|सर्च|गूगल|गुगल|शोध|खोज|ढूंढ|ढूँढ|बातमी|खबर|सांग|बद्दल|माहिती/i;
+  /\b(research(?:ing)?|search(?:ing)?|look\s*(?:it\s*|this\s*|that\s*)?up|google|find\s+(?:it\s+|this\s+|that\s+)?online)\b|सर्च|गूगल|गुगल|शोध|शोधून|खोज|ढूंढ|ढूँढ/i;
 
-/** Real-time facts and current events: Pi needs live research for these. */
-const REALTIME =
-  /\b(current|currently|right now|today's|tonight|breaking|live|recent|recently|this (week|month|year)|update|updates|score|scores|match|matches|weather|temperature|forecast|price|prices|cost|rate|rates|stock|stocks|market|result|results|schedule|timetable|exam|exams|syllabus|admission|cutoff|merit list|release date|launch date|2025|2026|2027)\b|\b(?:what\s+(?:time|date|day)|which\s+day|current\s+(?:time|date)|today'?s?\s+(?:date|time)|time\s+now|date\s+today|day\s+today|clock)\b|आज|आताच|सध्याच|हवामान|बातमी|खबर|निकाल/i;
-
-/** Study topics and specific factual queries. */
-const FACTUAL =
-  /\b(who is|who was|what is|what are|where is|when is|when was|when will|which is|how many|how much|how old|tell me about|explain|define|meaning of|difference between|how does|how do|how to|why does|why do|compare|vs\.?|lore|backstory|biography)\b|कोण आहे|काय आहे|कधी आहे|कुठे आहे|कसे|का\b|बद्दल|माहिती/i;
-
-/** Heart-to-heart words: don't interrupt these with a web search unless he asked. */
-const EMOTIONAL =
-  /\b(i feel|i'm feeling|feeling|heart|sad|lonely|happy|love|miss (you|him|her)|my (dream|day|mood|life)|your (day|mood|favourite|favorite)|good morning|good night)\b/i;
-
-/** True when Abhiraj asks Pi to look something up, or asks about live facts, current events or study topics. */
+/**
+ * True only when Abhiraj explicitly asks Pi to research, search, look up, google or find
+ * something online. Stories, scenes and ordinary questions never trigger a web search.
+ * Live time, date and location are handled separately by the chat route.
+ */
 export function wantsSearch(text: string): boolean {
-  if (TRIGGER.test(text)) return true;
-  if (EMOTIONAL.test(text)) return false;
-  return REALTIME.test(text) || FACTUAL.test(text);
+  return TRIGGER.test(text);
+}
+
+/**
+ * True when Abhiraj asks about a real-life person or a fictional character (who someone is,
+ * their personality, nature, character, biography or how they think and feel). Pi then
+ * researches and studies that genuine personality automatically, with no search command needed.
+ */
+const PERSON_STUDY_TRIGGER =
+  /\b(?:who\s+(?:is|was|are|were)|who\s+might\s+be|who\s+(?:is|was|are|were)\s+(?:she|he|they|them|her|him|it)|personality|temperament|character\s+(?:traits?|analysis|study|personality|arc)|biography|real[\s-]life|fictional\s+character|what\s+(?:kind|type)\s+of\s+person|study\s+(?:the\s+)?(?:personality|character|nature|heart|mind)|analyse\s+(?:the\s+)?(?:personality|character)|analyze\s+(?:the\s+)?(?:personality|character)|kaun\s+(?:hai|tha|the|hain)|kon\s+(?:hai|aahe|ahe))\b|\b(?:tell\s+me|know|tell\s+us)\s+(?:more\s+)?about\s+(?!this\b|that\b|it\b|my\b|your\b|the\s+(?:weather|news|exam|history|city|country)|photosynthesis|maths?|science|rome\b)[\p{L}]/iu;
+
+const PERSON_STUDY_DEVANAGARI = /व्यक्तिमत्त्व|स्वभाव|चरित्र|कोण\s*आहे/;
+
+export function wantsPersonStudy(text: string): boolean {
+  return PERSON_STUDY_TRIGGER.test(text) || PERSON_STUDY_DEVANAGARI.test(text);
+}
+
+/** Generic words that can never be the subject of research, so they never lock a query. */
+const SUBJECT_NOISE = new Set([
+  "about", "information", "details", "topic", "topics", "person", "people", "someone",
+  "thing", "things", "anything", "something", "lore", "story", "stories", "character",
+  "characters", "personality", "biography", "life", "real", "world", "please", "tell",
+  "know", "more", "full", "complete", "kind", "type", "nature", "mind", "heart",
+  "temperament", "background", "plot", "scene", "scenes", "study", "analyse", "analyze",
+]);
+
+/**
+ * The exact subject of Abhiraj's message and nothing else: only the names, places and things
+ * he actually asked about. Chatty filler, question words and generic topic wrappers are gone,
+ * so every research angle stays locked to that one subject.
+ */
+export function subjectKeywords(text: string): string[] {
+  const query = buildSearchQuery(text);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of query.toLowerCase().match(/[a-z][a-z'-]+/g) ?? []) {
+    const token = raw.replace(/^-+|-+$/g, "");
+    if (token.length < 3 || QUERY_STOP.has(token) || SUBJECT_NOISE.has(token) || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+    if (out.length === 3) break;
+  }
+  return out;
+}
+
+/** True when a page truly talks about the locked subject, not just a nearby topic. */
+export function isSubjectLocked(
+  result: Pick<SearchResult, "title" | "url" | "snippet">,
+  subjects: string[],
+): boolean {
+  if (subjects.length === 0) return true;
+  const haystack = `${result.title} ${result.snippet} ${result.url}`.toLowerCase();
+  return subjects.some((subject) => haystack.includes(subject.slice(0, Math.max(4, subject.length - 1))));
+}
+
+/**
+ * The exact multi-angle research plan for one message: the locked subject itself, then, for a
+ * person or character, focused angles on genuine personality, values and life story.
+ */
+export function researchQueries(text: string, recent: string[] = []): string[] {
+  const resolvedText = resolvePronouns(text, recent);
+  const base = buildSearchQuery(text, recent);
+  if (!base) return [];
+  const queries = [base];
+  if (!wantsPersonStudy(resolvedText)) return queries;
+  const subject = subjectKeywords(resolvedText).join(" ");
+  if (!subject) return queries;
+  queries.push(`${subject} personality values`);
+  queries.push(`${subject} biography life story`);
+  return queries;
+}
+
+/* ------------------------------------------------------------------ */
+/* Context-aware query: filler stripping + pronoun resolution          */
+/* ------------------------------------------------------------------ */
+
+/** Pronouns that point back to a person, place or topic from earlier messages. */
+const PRONOUN_RE = /\b(she|her|hers|herself|he|him|his|himself|they|them|their|theirs|themselves|it|its|itself)\b/gi;
+const PRONOUN_WORDS = new Set([
+  "she", "her", "hers", "herself", "he", "him", "his", "himself",
+  "they", "them", "their", "theirs", "themselves", "it", "its", "itself",
+]);
+
+/** Common chat words that can never be the subject of a research query. */
+const HISTORY_STOP = new Set([
+  "hi", "hey", "hello", "pi", "please", "pls", "thanks", "thank", "ok", "okay", "yes", "no",
+  "bro", "bhai", "yaar", "i", "im", "i'm", "me", "my", "we", "us", "our", "you", "your",
+  "the", "a", "an", "and", "but", "or", "so", "then", "this", "that", "these", "those",
+  "who", "what", "where", "when", "why", "how", "which", "is", "are", "was", "were", "be",
+  "can", "could", "would", "will", "should", "do", "did", "does", "just", "really", "also",
+  "tell", "show", "search", "research", "google", "find", "look", "give", "send", "share",
+  "know", "more", "about", "again", "some", "any", "thing", "something", "anything","nothing",
+  "maybe", "here", "there", "now", "today", "for", "of", "in", "on", "to", "at", "by", "with",
+]);
+
+/** Pulls the most recent real subject (person, place or topic) from earlier messages. */
+function subjectFromRecent(recent: string[]): string {
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const message = recent[i] ?? "";
+    if (!message.trim()) continue;
+    // Prefer proper nouns the speaker actually wrote (Lisa, Dyrroth, Ladakh…).
+    const proper = (message.match(/\b[A-Z][\p{L}'-]{1,}\b/gu) ?? [])
+      .map((word) => word.replace(/['’]s$/i, ""))
+      .filter((word) => word.length >= 2 && !HISTORY_STOP.has(word.toLowerCase()) && !PRONOUN_WORDS.has(word.toLowerCase()));
+    if (proper.length > 0) {
+      const unique = [...new Set(proper)].slice(0, 3);
+      return unique.join(" ");
+    }
+    // Otherwise use the clean topic keywords of that message.
+    const cleaned = cleanedQuery(message);
+    const words = cleaned
+      .split(" ")
+      .filter((word) => word.length >= 2 && !HISTORY_STOP.has(word.toLowerCase()) && !PRONOUN_WORDS.has(word.toLowerCase()));
+    if (words.length > 0) return [...new Set(words)].slice(0, 3).join(" ");
+  }
+  return "";
+}
+
+/**
+ * Replaces pronouns (her, she, him, he, them, it…) with the exact person or topic from
+ * recent messages, so research always locks onto what Abhiraj is really discussing.
+ */
+export function resolvePronouns(text: string, recent: string[] = []): string {
+  if (recent.length === 0) return text;
+  PRONOUN_RE.lastIndex = 0;
+  if (!PRONOUN_RE.test(text)) return text;
+  const subject = subjectFromRecent(recent);
+  if (!subject) return text;
+  return text.replace(PRONOUN_RE, (word) => (PRONOUN_WORDS.has(word.toLowerCase()) ? subject : word));
+}
+
+/**
+ * Context-aware research query: strips every conversational filler phrase (like "You don't
+ * need to") and resolves pronouns from recent conversation messages. Returns "" when the
+ * message holds nothing research-worthy, so Pi never searches filler.
+ */
+export function buildSearchQuery(text: string, recent: string[] = []): string {
+  const query = cleanedQuery(resolvePronouns(text, recent));
+  if (!query) return "";
+  // A bare unresolved pronoun ("her", "she", "it") is never a research query.
+  const words = query.toLowerCase().split(/\s+/);
+  if (words.every((word) => PRONOUN_WORDS.has(word))) return "";
+  return query;
 }
 
 /* ------------------------------------------------------------------ */
@@ -180,7 +313,32 @@ const QUESTION_FILLER =
   /\b(who is|who was|who are|what is|what are|what was|where is|where was|when is|when was|when will|which is|how is|how are|how many|how much|how old|tell me about|explain|define|meaning of|difference between|compare)\b/gi;
 
 const FILLER =
-  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|research(ing)?|google|look\s*(it\s*)?up|find\s*out|find|on (the )?(google|internet|web)|online|internet|tell me|let me know|again|regarding|regd|of|the|this|that|these|those|show|give|send|share|info|more|know|bhai|bro|yaar|zara|karo|kar do|kardo|kar|de do|dedo|dya|batao|bata do|bata de|bata|sanga|sang|cha|chi|che|chya|ahe|aahe|ahet|mala|majha|majhi|thoda|thodi|krupaya|na|about|for|and|then)\b/gi;
+  /\b(hey|hi|hello|pi|please|pls|plz|can you|could you|would you|will you|for me|search(ing)?|research(ing)?|google|look\s*(it\s*)?up|find\s*out|find|on (the )?(google|internet|web)|online|internet|tell me|tell|let me know|again|regarding|regd|of|the|a|an|this|that|these|those|it|show|give|send|share|info|more|know|bhai|bro|yaar|zara|karo|kar do|kardo|kar|de do|dedo|dya|batao|bata do|bata de|bata|sanga|sang|cha|chi|che|chya|ahe|aahe|ahet|mala|majha|majhi|thoda|thodi|krupaya|na|about|for|and|then)\b/gi;
+
+/** Spoken filler phrases ("you don't need to", "I was just wondering…") that never belong in a query. */
+// Apostrophes are already removed before these patterns run ("don't" arrives as "don t").
+const CHATTY_FILLER: RegExp[] = [
+  /\b(?:you|u)\s+(?:really\s+|just\s+|simply\s+|probably\s+|truly\s+)?(?:don\s?t|dont|do\s+not|didn\s?t|didnt|needn\s?t|no)\s+(?:need|have|want)\s+to\b/gi,
+  /\b(?:don\s?t|dont|do\s+not|doesn\s?t|doesnt|needn\s?t|no)\s+need\s+to\b/gi,
+  /\b(?:you|u)\s+(?:can|could|may|might|should|must|will|would)\s+(?:just\s+|please\s+|kindly\s+|also\s+|simply\s+)?/gi,
+  /\b(?:i\s+(?:don\s?t|dont|do\s+not)\s+know|i\s+mean|i\s+guess|i\s+think|i\s+feel\s+like|i\s+wanted\s+to\s+(?:say|ask|know)|i\s+was\s+(?:just\s+|simply\s+)?wondering(?:\s+if)?|i\s+was\s+(?:just\s+)?thinking|i\s+d\s+(?:like|love|want)\s+to\s+(?:know|ask)|like\s+i\s+said|what\s+i\s+mean\s+is|by\s+the\s+way|to\s+be\s+honest|honestly|basically|actually|really|simply|just|kindly|anyway|so\s+yeah|you\s+know)\b/gi,
+];
+
+/** Chatty request frames that never belong in a research query. */
+const CONVERSATIONAL_FRAME: RegExp[] = [
+  // "will you like to tell about", "can you please research...", "could you explain..."
+  /\b(?:will|would|could|can|do|did|may)\s+you\s+(?:please\s+|kindly\s+)?(?:like|love|want|mind|help\s+me)?\s*(?:to\s+)?(?:please\s+)?/gi,
+  // "please research", "can you please search for"
+  /\b(?:please\s+|kindly\s+)?(?:research|search|look\s*up|find\s*out)\s+(?:for\s+|on\s+|about\s+)?(?:me\s+)?/gi,
+  // "i want you to", "i'd like you to", "i am curious about"
+  /\b(?:i\s+(?:want|need|wish|would\s+like|'d\s+like)\s+you\s+to|i\s*(?:'m|am)\s+(?:curious|wondering)\s+(?:about|if|whether)?|i\s+wonder(?:ed)?\s+(?:if|whether|about)?)\b/gi,
+  // "so you can explain", "so that i can understand"
+  /\b(?:so|that|then)\s+(?:that\s+)?(?:you|i)\s+(?:can|could|will|would|may|might|to)\s+(?:explain|tell|understand|know|learn|get|see|read|research|share|describe|answer|say)\b/gi,
+  // "explain a scene of it", "tell me the story about it"
+  /\b(?:explain|tell|describe|show|teach|discuss|share|research|search|search\s+for)\s+(?:me\s+)?(?:all\s+)?(?:a\s+|the\s+|some\s+)?(?:scene|scenes|part|parts|bit|piece|story|plot|details?|information|info|more|everything|full|complete|history|lore|backstory|biography|background)\s+(?:of\s+it|about\s+it|of\s+that|about\s+that|of\s+him|of\s+her|of\s+them)\b/gi,
+  // leftover "a scene of it" / "the lore about him"
+  /\b(?:a\s+|the\s+|some\s+)?(?:scene|scenes|part|bit|story|plot|lore|details?|info(?:rmation)?)\s+(?:of|about)\s+(?:it|this|that|him|her|them)\b/gi,
+];
 
 /** Phonetic/voice-typing spellings mapped to the real English name. */
 const DYRROTH_VARIANTS = new Set([
@@ -231,8 +389,8 @@ function normalizePhoneticNames(tokens: string[]): { tokens: string[]; hasDyrrot
   return { tokens: out, hasDyrroth };
 }
 
-/** Turns any chatty message (typed or voice-typed, Marathi/Hinglish/English) into a clean English search query. */
-export function searchQuery(text: string): string {
+/** Clean keyword extraction without the raw fallback; "" means nothing research-worthy remains. */
+function cleanedQuery(text: string): string {
   let query = text.replace(/https?:\/\/\S+/g, " ").replace(/[?!.,;:"'()[\]{}]+/g, " ");
 
   // 1. Translate known Marathi/Hindi words into clear English before romanizing the rest.
@@ -241,9 +399,11 @@ export function searchQuery(text: string): string {
   let prepared = latinSource;
   for (const [pattern, replacement] of LATIN_PHRASES) prepared = prepared.replace(pattern, replacement);
 
-  // 2. Strip emojis, question fillers and chatty words.
+  // 2. Strip emojis, conversational frames, question fillers and chatty words.
+  prepared = prepared.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, " ");
+  for (const frame of CHATTY_FILLER) prepared = prepared.replace(frame, " ");
+  for (const frame of CONVERSATIONAL_FRAME) prepared = prepared.replace(frame, " ");
   prepared = prepared
-    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, " ")
     .replace(QUESTION_FILLER, " ")
     .replace(FILLER, " ")
     .replace(/[^A-Za-z0-9\s'-]/g, " ")
@@ -271,10 +431,14 @@ export function searchQuery(text: string): string {
   // 5. Keep only 2 to 5 clean keyword words, never a full sentence.
   let words = outTokens.join(" ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean).slice(0, 5);
   while (words.length > 2 && /^(in|on|of|about|for|and|the|a|an)$/i.test(words[words.length - 1] ?? "")) words.pop();
-  let cleaned = words.join(" ").trim().slice(0, 140);
+  const cleaned = words.join(" ").trim().slice(0, 140);
+  return cleaned.length >= 2 ? cleaned : "";
+}
 
-  if (cleaned.length >= 2) return cleaned;
-
+/** Turns any chatty message (typed or voice-typed, Marathi/Hinglish/English) into a clean English search query. */
+export function searchQuery(text: string): string {
+  const cleaned = cleanedQuery(text);
+  if (cleaned) return cleaned;
   // Fallback: romanized or original text if everything got stripped.
   const fallback = toLatin(text).replace(/\s+/g, " ").trim().slice(0, 140);
   return fallback.length >= 2 ? fallback : text.trim().slice(0, 140);
@@ -902,18 +1066,42 @@ const QUERY_STOP = new Set([
   "in", "on", "of", "for", "to", "from", "with", "about", "into", "at", "by",
   "latest", "news", "today", "current", "currently", "right", "now", "recent",
   "explain", "define", "meaning", "difference", "between", "tell", "information", "details",
+  // Generic topic wrappers: matching only these never proves the result is on-topic.
+  "lore", "story", "stories", "plot", "scene", "scenes", "backstory", "biography",
+  "background", "history", "summary", "overview", "review", "guide", "full", "complete",
+  "ancient", "research", "knowledge", "facts", "explained", "character", "characters",
 ]);
 
 function queryTokens(query: string): string[] {
   return (query.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((t) => t.length >= 3 && !QUERY_STOP.has(t));
 }
 
-/** Keeps only results that clearly talk about the user's actual topic. */
+/** Keeps only results that clearly talk about the user's actual anchor topic. */
 export function isRelevantResult(result: Pick<SearchResult, "title" | "url" | "snippet">, query: string): boolean {
   const tokens = queryTokens(query);
   if (tokens.length === 0) return true;
   const haystack = `${result.title} ${result.snippet} ${result.url}`.toLowerCase();
-  return tokens.some((token) => haystack.includes(token));
+  const matched = tokens.filter((token) => haystack.includes(token)).length;
+  if (matched === 0) return false;
+  // A single anchor word must hit, and longer queries must match at least half the anchors
+  // so results that only brush a generic word are dropped.
+  return matched >= Math.ceil(tokens.length / 2);
+}
+
+const COMMERCIAL_HOST =
+  /(?:^|\.)(amazon|flipkart|ebay|alibaba|aliexpress|temu|wish|meesho|myntra|ajio|snapdeal|etsy|shopclues)\./i;
+const COMMERCIAL_TEXT =
+  /\b(buy now|add to cart|free shipping|coupon code|discount code|flat \d+% off|% off|on sale|in stock|order now|shop now|best price|lowest price|cash on delivery|limited time offer)\b/i;
+const OFFTOPIC_NOISE =
+  /\b(ringtone|mp3 download|song download|lyrics download|coloring page|puzzle game|hack generator|free robux|mod apk|download apk)\b/i;
+const SHOPPING_QUERY = /\b(buy|price|prices|cost|cheap|shop|shopping|order|purchase|sale|discount|deal|deals|offer|coupon|store|amazon|flipkart)\b/i;
+
+/** Discards unrelated commercial/shopping pages and content-farm noise for research queries. */
+export function isCommercialNoise(result: Pick<SearchResult, "title" | "url" | "snippet">, query: string): boolean {
+  if (SHOPPING_QUERY.test(query)) return false;
+  if (COMMERCIAL_HOST.test(result.url)) return true;
+  const text = `${result.title} ${result.snippet}`;
+  return COMMERCIAL_TEXT.test(text) || OFFTOPIC_NOISE.test(text);
 }
 
 const SENTENCE_SPLIT = /(?<=[.!?])\s+/;
@@ -972,10 +1160,17 @@ function liveIstSearchResult(): SearchResult {
 
 export async function webSearch(
   text: string,
-  opts: { fetchImpl?: typeof fetch; firecrawl?: FirecrawlConfig | undefined } = {},
+  opts: { fetchImpl?: typeof fetch; firecrawl?: FirecrawlConfig | undefined; recent?: string[] } = {},
 ): Promise<SearchOutcome> {
   const fetchImpl = opts.fetchImpl ?? fetch;
-  const query = searchQuery(text);
+  const recent = opts.recent ?? [];
+  const resolvedText = resolvePronouns(text, recent);
+  const queries = researchQueries(text, recent);
+  const query = queries[0] ?? "";
+  // Nothing research-worthy (pure filler): never search filler phrases.
+  if (!query) return { query: "", results: [], brief: "" };
+  // A person or character study stays strictly locked to that exact subject.
+  const subjects = wantsPersonStudy(resolvedText) ? subjectKeywords(resolvedText) : [];
   const timeResults = wantsLiveTime(text) ? [liveIstSearchResult()] : [];
 
   // Every zero-key source runs in parallel so live facts arrive before the model is called.
@@ -992,6 +1187,22 @@ export async function webSearch(
   ]);
   const news = [...newsJina, ...newsRss];
 
+  // Person and topic studies read a second and third angle on the same exact subject, so Pi
+  // understands the genuine personality, values and story before answering.
+  const angles = queries.slice(1, 3);
+  const angleResults = angles.length
+    ? (
+        await Promise.all(
+          angles.map((angle) =>
+            Promise.all([
+              wikipedia(angle, fetchImpl).catch(() => [] as SearchResult[]),
+              duckInstant(angle, fetchImpl).catch(() => [] as SearchResult[]),
+            ]).then((groups) => groups.flat()),
+          ),
+        )
+      ).flat()
+    : [];
+
   // Read the top real webpages with Jina so Pi gets actual article text, not just snippets.
   const web = [...google, ...bing, ...duckWeb].slice(0, 4);
   const enriched = await Promise.all(
@@ -1004,7 +1215,7 @@ export async function webSearch(
   );
 
   const seen = new Set<string>();
-  const results = [...timeResults, ...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...news]
+  const results = [...timeResults, ...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...angleResults, ...news]
     .map((r) => ({
       title: cleanText(r.title).slice(0, 180),
       url: /^https?:\/\//i.test(r.url) ? r.url : "",
@@ -1014,10 +1225,40 @@ export async function webSearch(
     .filter((r) => r.url && r.title && r.snippet && !hasRawHtml(`${r.title} ${r.snippet}`))
     .filter((r) => !SEARCH_BLOCKED.test(`${r.title} ${r.snippet}`))
     .filter((r) => !isSpamResult(r))
+    .filter((r) => !isCommercialNoise(r, query))
     .filter((r) => isRelevantResult(r, query))
+    .filter((r) => isSubjectLocked(r, subjects))
     .filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)))
     .slice(0, MAX_RESULTS);
   return { query, results, brief: synthesizeBrief(query, results) };
+}
+
+/** Strict upper bound for live research inside /api/chat (ms). */
+export const SEARCH_TIMEOUT_MS = 2_000;
+
+/**
+ * Safe web search for /api/chat. It never throws and never waits more than 2 seconds.
+ * On timeout or failure it returns null so the caller silently uses empty context.
+ */
+export async function webSearchSafe(
+  text: string,
+  opts: { fetchImpl?: typeof fetch; firecrawl?: FirecrawlConfig | undefined; recent?: string[] } = {},
+): Promise<SearchOutcome | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), SEARCH_TIMEOUT_MS);
+    });
+    const search = webSearch(text, opts).catch((error: unknown) => {
+      console.warn("[pi] search failed", error);
+      return null;
+    });
+    return await Promise.race([search, timeout]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1049,14 +1290,14 @@ const EMPTY_NOTE = (query: string) =>
 export function liveSearchContext(outcome: SearchOutcome): string {
   if (outcome.results.length === 0) return EMPTY_NOTE(outcome.query);
   const brief = briefOf(outcome);
-  return `[LIVE WEB SEARCH RESULTS]: Live multi-source research fetched just now for "${outcome.query}" for Abhiraj from Google Search, Google News, DuckDuckGo, Wikipedia and Fandom.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nThese are real live search results. Read them carefully and answer from the synthesized summary and source facts. Remember these facts for the rest of this conversation so follow-up questions get accurate, consistent answers. Do not paste raw URLs, markdown links or a source list into your reply — Abhiraj sees every clickable source link inside the 🪷 View Pi's reflection pill under your message, so keep the reply clean like an open sacred book. Never output raw HTML, code tags, <!doctype html> or <html>.`;
+  return `[LIVE WEB SEARCH RESULTS]: Live multi-source research fetched just now for "${outcome.query}" for Abhiraj from Google Search, Google News, DuckDuckGo, Wikipedia and Fandom.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nThese are real live search results. Read them carefully and answer from the synthesized summary and source facts. Remember these facts for the rest of this conversation so follow-up questions get accurate, consistent answers. Weave this genuine insight naturally into your answer as your own warm understanding — never mention searching, research, web results, sources, links, data or any tool. Do not paste raw URLs, markdown links or a source list into your reply — Abhiraj sees every clickable source link inside the 🪷 View Pi's reflection pill under your message, so keep the reply clean like an open sacred book. Never output raw HTML, code tags, <!doctype html> or <html>.`;
 }
 
 /** What Pi is told about the search, appended to Abhiraj's latest message. */
 export function searchNote(outcome: SearchOutcome): string {
   if (outcome.results.length === 0) return EMPTY_NOTE(outcome.query);
   const brief = briefOf(outcome);
-  return `[LIVE WEB SEARCH RESULTS]: You just researched "${outcome.query}" live for Abhiraj across multiple sources and these real websites were read.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nTell him what you found warmly, clearly and completely in your loving big-brother voice, with soft emojis, zero technical clutter and no lists. Use the synthesized summary and these real findings, and remember them for the rest of this conversation so follow-ups stay accurate. If they do not fully answer him, say so gently instead of guessing. Never say you do not see any search results — they are right here in this message. Do not paste raw URLs, markdown links or a source list into your reply — Abhiraj sees every clickable source link inside the 🪷 View Pi's reflection pill under your message, so keep the reply clean like an open sacred book. Never output raw HTML, code tags, <!doctype html> or <html>.`;
+  return `[LIVE WEB SEARCH RESULTS]: You just researched "${outcome.query}" live for Abhiraj across multiple sources and these real websites were read.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nTell him what you found warmly, clearly and completely in your loving big-brother voice, with soft emojis, zero technical clutter and no lists. Use the synthesized summary and these real findings, and remember them for the rest of this conversation so follow-ups stay accurate. Weave the genuine research insight naturally into your answer as your own warm understanding — never mention searching, research, web results, sources, links, data or any tool. If they do not fully answer him, say so gently instead of guessing. Never say you do not see any search results — they are right here in this message. Do not paste raw URLs, markdown links or a source list into your reply — Abhiraj sees every clickable source link inside the 🪷 View Pi's reflection pill under your message, so keep the reply clean like an open sacred book. Never output raw HTML, code tags, <!doctype html> or <html>.`;
 }
 
 /** Told to Pi when Abhiraj asks for live research while the Google Search toggle is OFF. */

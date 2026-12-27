@@ -19,13 +19,11 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { documentsToMemories, processFiles } from "@/lib/pi/attachments";
 import { useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
 import { downloadMemoriesPdf } from "@/lib/pi/export-pdf";
-import { FREE_MODELS, OPTIONAL_MODELS } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import {
   addMemories,
@@ -106,9 +104,9 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
         })),
       );
       const { documents, errors, images } = await processFiles(parts);
-      if (images.length && purpose === "memory") errors.push("Photos belong in Custom Instructions as style references, or share them in chat.");
       errors.forEach((error) => toast.error(error));
       const now = Date.now();
+      // Screenshots and photos are saved in the Memory Vault too, so Pi can view them again later.
       const imageMemories = purpose === "style"
         ? images.map((image) => ({
             id: nanoid(10),
@@ -122,7 +120,18 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
             sourceUrl: image.url,
             sourceType: image.mediaType,
           }))
-        : [];
+        : images.map((image) => ({
+            id: nanoid(10),
+            name: image.filename ?? "Saved photo",
+            kind: "text" as const,
+            text: `Abhiraj saved a photo or screenshot titled "${image.filename ?? "photo"}" in his Memory Vault. Pi can view it and talk about it warmly when it fits the conversation.`,
+            addedAt: now,
+            characters: [],
+            chunks: [],
+            purpose: "memory" as const,
+            sourceUrl: image.url,
+            sourceType: image.mediaType,
+          }));
       const items = [
         ...documentsToMemories(documents.map((document) => ({ ...document, purpose })), () => nanoid(10)),
         ...imageMemories,
@@ -165,7 +174,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-[94%] max-w-md flex-col gap-0 bg-background p-0">
+      <SheetContent side="right" className="pi-sheet-surface flex w-[94%] max-w-md flex-col gap-0 bg-background p-0">
         <SheetHeader className="border-b border-border px-5 pb-4 pt-6 text-left">
           <SheetTitle className="font-serif text-xl">Settings</SheetTitle>
           <SheetDescription>
@@ -173,7 +182,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <div className="pi-scroll-surface flex-1 space-y-4 overflow-y-auto px-4 py-4">
           {(onOpenChats || onLiveCall) && (
             <Section title="Chats & Talk Live" icon={<MessageCircleHeart className="size-4" />}>
               {onOpenChats && (
@@ -193,14 +202,14 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
             <AccountCard />
           </Section>
 
-          <Section title="Reading & Performance" icon={<BookOpen className="size-4" />}>
+          <Section title="Reading" icon={<BookOpen className="size-4" />}>
             <ReadingControls />
           </Section>
           <Section title="Daily Warm Reminders" icon={<Sparkles className="size-4" />}><DailyReminders /></Section>
 
           <Section title="Custom Instructions & Style Reference" icon={<Sparkles className="size-4" />}>
             <p className="mb-3 text-sm text-muted-foreground">
-              Shape Pi's warmth, scene pacing and formatting. These instructions stay editable and follow truthful, safe replies.
+              Shape Pi's warmth, scene pacing and formatting. The default carries Pure Positivity, Highest Inner Reality and a Warm Safe Brotherhood Welcome. These instructions stay editable and follow truthful, safe replies.
             </p>
             <CustomInstructionsEditor key={account.userId ?? "local"} instructions={settings.instructions} defaultInstructions={DEFAULT_INSTRUCTIONS} />
             <input
@@ -242,26 +251,6 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
                 </Button>
               ))}
             </div>
-          </Section>
-
-          <Section title="Conversation Model" icon={<Brain className="size-4" />}>
-            <p className="mb-3 text-sm text-muted-foreground">
-              Automatic tries your free models in order. Paid choices work when your OpenRouter account has credits.
-            </p>
-            <Select value={settings.model || "automatic"} onValueChange={(model) => updateSettings({ model: model === "automatic" ? "" : model })}>
-              <SelectTrigger aria-label="Preferred conversation model" className="rounded-xl bg-background">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="automatic">Pi's automatic free-model blend</SelectItem>
-                {FREE_MODELS.map((model) => (
-                  <SelectItem key={model} value={model}>{model.split("/")[1] ?? model}</SelectItem>
-                ))}
-                {OPTIONAL_MODELS.map((model) => (
-                  <SelectItem key={model} value={model}>{model.split("/")[1] ?? model} · paid</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </Section>
 
           <Section title="Install Pi on your phone" icon={<Smartphone className="size-4" />}>
@@ -306,14 +295,14 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
               type="file"
               multiple
               hidden
-              accept=".json,.txt,.md,.markdown,.pdf,application/json,text/plain,text/markdown,application/pdf"
+              accept=".json,.txt,.md,.markdown,.pdf,image/*,application/json,text/plain,text/markdown,application/pdf"
               onChange={(event) => {
                 if (event.target.files?.length) void addMemoryFiles(event.target.files, "memory");
                 event.target.value = "";
               }}
             />
             <Button variant="soft" className="w-full rounded-xl" disabled={savingFiles} onClick={() => memoryRef.current?.click()}>
-              <Upload /> Add Reference / Memory File (.PDF / .JSON)
+              <Upload /> Add Memory File (PDF / TXT / MD / JSON / Photo)
             </Button>
           </Section>
 

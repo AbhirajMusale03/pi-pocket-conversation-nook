@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 
-import { DEFAULT_INSTRUCTIONS } from "./preferences";
+import { DEFAULT_INSTRUCTIONS, migrateInstructions } from "./preferences";
 import type { Memory, PiMode, PiUIMessage, Thread } from "./types";
 
 const THREADS_KEY = "pi.threads.v1";
@@ -22,7 +22,7 @@ export type Settings = {
   theme: Theme;
   /** Reading size of Pi's replies, in px. */
   textSize: number;
-  /** ⚡ Ultra performance mode (GPU layers, lighter rendering). */
+  /** Smooth GPU rendering is always on; kept so old saved settings still load. */
   performance: boolean;
   /** Optional preferred OpenRouter model tried first ("" = Pi's own blend). */
   model: string;
@@ -252,6 +252,31 @@ export async function addMemories(items: Memory[]) {
 export async function removeMemory(id: string) {
   await idb("readwrite", st => st.delete(id));
   setMemories(memoriesCache.filter(m => m.id !== id));
+}
+
+/** Upgrades older saved Custom Instructions in local storage once, for every saved workspace. */
+export function upgradeStoredInstructions() {
+  if (typeof window === "undefined") return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k) continue;
+      if (k === SETTINGS_KEY || (k.startsWith("pi.account.") && k.endsWith(`.${SETTINGS_KEY}`))) keys.push(k);
+    }
+    for (const k of keys) {
+      const raw = window.localStorage.getItem(k);
+      if (!raw) continue;
+      const stored = JSON.parse(raw) as Partial<Settings>;
+      const current = typeof stored.instructions === "string" ? stored.instructions : "";
+      const next = migrateInstructions(current);
+      if (next !== current) window.localStorage.setItem(k, JSON.stringify({ ...stored, instructions: next }));
+    }
+    cache.delete(SETTINGS_KEY);
+    emit();
+  } catch {
+    /* migration is best-effort and never blocks the app */
+  }
 }
 
 /* ---------- pins & drafts ---------- */

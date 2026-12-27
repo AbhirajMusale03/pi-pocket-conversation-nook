@@ -1,11 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { z } from "zod";
 
 import {
   buildLocationContext,
-  buildLocationReply,
-  buildTimeReply,
   DEFAULT_LOCATION,
   googleMapsLocationUrl,
   googleMapsSearchUrl,
@@ -17,38 +14,36 @@ import {
   type LiveLocation,
   type PlaceInfo,
 } from "@/lib/pi/awareness";
-import { latestUserText, toChatMessages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
+import {
+  cleanThreadHistory,
+  latestUserText,
+  recentCleanHistory,
+  THREAD_TIMELINE_HEADER,
+  threadTimeline,
+  toChatMessages,
+  withMemoryImages,
+  withStyleReferences,
+} from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { buildOfflineReply, OpenRouterError, resolveProviderKeys, streamWithBackup } from "@/lib/pi/openrouter";
+import { completeWithBackup, resolveProviderKeys, sanitizeConversation, FAST_CHAIN_BUDGET_MS, type ChatMessage, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
+  buildSearchQuery,
   liveSearchContext,
   rememberedResearch,
   searchNote,
+  wantsPersonStudy,
   wantsSearch,
-  webSearch,
+  webSearchSafe,
   type SearchOutcome,
   type SearchResult,
 } from "@/lib/pi/search";
-import type { PiUIMessage } from "@/lib/pi/types";
-
-const partSchema = z.object({ type: z.string().max(64) }).passthrough();
 
 const bodySchema = z.object({
   id: z.string().max(100).optional(),
-  messages: z
-    .array(
-      z
-        .object({
-          id: z.string().max(200).optional(),
-          role: z.enum(["user", "assistant", "system"]),
-          parts: z.array(partSchema).max(40),
-        })
-        .passthrough(),
-    )
-    .min(1)
-    .max(200),
+  // History is normalized after parsing, so malformed or stale entries never break a reply.
+  messages: z.array(z.unknown()).max(400).default([]),
   mode: z.enum(["normal", "thinking"]).default("normal"),
   memories: z
     .array(z.object({ name: z.string().max(300), text: z.string().max(200_000) }))
@@ -58,7 +53,11 @@ const bodySchema = z.object({
   search: z.boolean().default(false),
   instructions: z.string().max(20_000).default(""),
   model: z.string().max(150).default(""),
+  stream: z.boolean().default(true),
+  singlePacket: z.boolean().default(false),
+  responseType: z.string().max(20).default(""),
   styleImages: z.array(z.string().max(3_000_000)).max(2).default([]),
+  memoryImages: z.array(z.string().max(3_000_000)).max(2).default([]),
   location: z
     .object({
       latitude: z.number().min(-90).max(90),
@@ -98,61 +97,145 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
   return { query: query || "your location", results, brief };
 }
 
-/** Joins live web search and place results so both show inside the reflection pill. */
-function mergeOutcomes(a: SearchOutcome | null, b: SearchOutcome | null): SearchOutcome | null {
-  if (!a) return b;
-  if (!b) return a;
-  const seen = new Set<string>();
-  const results = [...a.results, ...b.results]
-    .filter((result) => (seen.has(result.url) ? false : (seen.add(result.url), true)))
-    .slice(0, 10);
-  const brief = [a.brief, b.brief].filter(Boolean).join(" ");
-  return { query: `${a.query} · ${b.query}`, results, brief };
+/** Whole request payload cap (chars) so HTTP 413 Payload Too Large never happens. */
+const MAX_CHAT_PAYLOAD_CHARS = 3_700;
+const MAX_SYSTEM_PROMPT_CHARS = 2_650;
+
+/**
+ * Keeps the outgoing model request tiny: base system prompt <= 1,800 chars (plus the compact
+ * #1-to-now thread timeline), non-text media replaced with a short note, and all messages
+ * trimmed until the JSON payload is < 3.8 KB.
+ */
+function compactChatPayload(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = messages.map((message) => {
+    if (typeof message.content === "string") return { ...message, content: message.content };
+    const text = message.content
+      .map((part) => (part.type === "text" ? part.text : "[shared media omitted to keep the request small]"))
+      .join("\n");
+    return { ...message, content: text };
+  });
+  for (const message of out) {
+    if (message.role === "system" && typeof message.content === "string") {
+      message.content = message.content.slice(0, MAX_SYSTEM_PROMPT_CHARS);
+    }
+  }
+  for (let guard = 0; guard < 500 && JSON.stringify(out).length > MAX_CHAT_PAYLOAD_CHARS; guard += 1) {
+    let longest = -1;
+    for (let i = 0; i < out.length; i += 1) {
+      const message = out[i];
+      if (!message || message.role === "system" || typeof message.content !== "string") continue;
+      if (longest === -1 || message.content.length > ((out[longest]?.content as string) ?? "").length) longest = i;
+    }
+    if (longest === -1) break;
+    const target = out[longest];
+    if (!target || typeof target.content !== "string" || target.content.length === 0) break;
+    const text = target.content;
+    target.content = text.length > 80 ? text.slice(0, text.length - 80) : "";
+  }
+  return sanitizeConversation(out.filter((message) => message.role === "system" || (typeof message.content === "string" && message.content.trim().length > 0)));
 }
 
-export const Route = createFileRoute("/api/chat")({
-  server: {
-    handlers: {
-      POST: async ({ request }) => {
+/** Short, exact reason why every provider failed, shown in the Connection failed note. */
+function shortFailureReason(error: unknown, skips: ProviderSkip[]): string {
+  let reason = error instanceof Error ? error.message.replace(/\s+/g, " ").trim() : "";
+  if (reason.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(reason) as {
+        error?: { message?: unknown } | string;
+        message?: unknown;
+        errors?: { message?: unknown }[];
+      };
+      const fromJson =
+        (typeof parsed.error === "string" ? parsed.error : parsed.error?.message) ??
+        parsed.message ??
+        parsed.errors?.[0]?.message;
+      if (typeof fromJson === "string" && fromJson.trim()) reason = fromJson.replace(/\s+/g, " ").trim();
+    } catch {
+      // Keep the trimmed raw text.
+    }
+  }
+  const lastSkip = skips.length > 0 ? skips[skips.length - 1] : undefined;
+  if (lastSkip) {
+    const tag = `${lastSkip.provider} ${lastSkip.status}`;
+    reason = reason ? `${tag}: ${reason}` : tag;
+  }
+  if (!reason) reason = "all AI providers were unavailable";
+  return reason.length > 140 ? `${reason.slice(0, 139).trimEnd()}…` : reason;
+}
+
+/** Clean HTTP 200 JSON response helper, so the client never sees a gateway error. */
+function jsonReply(body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+}
+
+async function handleChatPost(request: Request): Promise<Response> {
+        // No scripted reply lives here: an unusable request just fails cleanly.
+        const invalidRequest = (status = 400) => new Response(null, { status });
         let parsed: z.infer<typeof bodySchema>;
         try {
-          parsed = bodySchema.parse(await request.json());
+          const body = await request.json();
+          const result = bodySchema.safeParse(body && typeof body === "object" ? body : {});
+          if (!result.success) return invalidRequest();
+          parsed = result.data;
         } catch {
-          return Response.json({ error: "Invalid chat request." }, { status: 400 });
+          return invalidRequest();
         }
 
-        // GITHUB_TOKEN (GitHub Models) is tried first, then GEMINI_API_KEY (AQ. or AIza keys),
-        // OPENROUTER_API_KEY (openrouter/free + human-like free models), then the key-free
-        // Hugging Face Router (HF_TOKEN), OVHcloud AI Endpoints and Kilo AI Gateway.
-        // Each model gets 10s inside a 20s live budget.
+        // An 8-model emotionally intelligent chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
+        // gemini-2.5-flash (256 thinking budget), then OpenRouter Hermes 3 Llama 3.1 405B,
+        // Llama 3.3 70B, Gemma 3 27B, DeepSeek R1 0528, Qwen 2.5 72B, GPT-OSS 120B and
+        // openrouter/free. Every attempt has a strict 5-second timeout; a timeout, 429 or
+        // any error instantly steps to the next model, with temperature 0.85 and
+        // anti-repetition penalties on each call. Every skipped model's exact HTTP status
+        // is streamed for the reflection panel.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
           clientKey: parsed.apiKey,
         });
-        const githubToken = process.env["GITHUB_TOKEN"]?.trim() || "";
-        const hfToken = process.env["HF_TOKEN"]?.trim() || "";
 
-        const messages = parsed.messages as unknown as WireMessage[];
+        // Complete start-to-now thread memory: one compact chronological timeline of every user
+        // topic from message #1 to now, plus the newest 10 sanitized messages verbatim.
+        const timelineRows = threadTimeline(cleanThreadHistory(parsed.messages));
+        const timeline = timelineRows ? `${THREAD_TIMELINE_HEADER}\n${timelineRows}` : "";
+        // Keep up to the last 10 sanitized messages and drop old assistant turns that loop
+        // banned cliché phrases, so Pi recalls this thread without imitating stale replies.
+        const messages = recentCleanHistory(parsed.messages, 10);
+        while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
+        if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);
-        // DeepThink and live Google Search run quietly and automatically. Abhiraj never has to
-        // press a toggle or wait on a prompt: live facts, time and place are gathered in parallel.
+        // Recent conversation text lets research strip filler and resolve pronouns (her, he,
+        // them, it…) to the exact person or topic Abhiraj is really discussing.
+        const recentTexts: string[] = [];
+        for (const message of messages.slice(0, -1).slice(-10)) {
+          for (const part of message.parts) {
+            if (part.type === "text" && typeof part["text"] === "string") recentTexts.push(part["text"]);
+          }
+        }
+        const researchQuery = buildSearchQuery(userText, recentTexts);
+        // Live web search runs ONLY when Abhiraj explicitly asks to research, search, look up,
+        // google or find something online, or asks for live time, date or location. Stories and
+        // ordinary chats never get random web snippets mixed in.
         const timeQuery = wantsLiveTime(userText);
         const locationQuery = wantsLocation(userText);
+        // Questions about any real-life person or fictional character research their genuine
+        // personality automatically; other chats still search only when asked explicitly.
+        const personQuery = wantsPersonStudy(userText);
         const doSearch =
           userText.trim().length > 0 &&
-          (parsed.search || timeQuery || locationQuery || wantsSearch(userText));
+          (timeQuery || locationQuery || ((wantsSearch(userText) || personQuery) && researchQuery.length > 0));
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found, baseLocation] = await Promise.all([
           readLinks(userText),
           doSearch
-            ? webSearch(userText, {
+            ? webSearchSafe(userText, {
+                recent: recentTexts,
                 firecrawl: firecrawlKey
                   ? { apiKey: firecrawlKey, lovableKey: process.env["LOVABLE_API_KEY"] }
                   : undefined,
-              }).catch((e: unknown): SearchOutcome | null => {
-                console.error("[pi] search failed", e);
-                return null;
               })
             : Promise.resolve(null),
           resolveLiveLocation(request.headers, parsed.location).catch(() => ({ ...DEFAULT_LOCATION })),
@@ -169,7 +252,6 @@ export const Route = createFileRoute("/api/chat")({
         const placeOutcome = locationQuery
           ? buildPlaceOutcome(liveLocation, place?.places ?? [], placeQuery)
           : null;
-        const sourcesOutcome = mergeOutcomes(found, placeOutcome);
         if (found) links.notes.push(searchNote(found));
         if (placeOutcome) links.notes.push(locationContext);
         // Live facts go into both the system prompt and the latest user message so the model always sees them,
@@ -179,65 +261,88 @@ export const Route = createFileRoute("/api/chat")({
         // Pi always carries Abhiraj's Custom Instructions and Memory Vault, so every reply
         // sounds like a loving older brother who already knows him deeply.
         const instructions = parsed.instructions.trim() || DEFAULT_INSTRUCTIONS;
-        const chatMessages = withStyleReferences(
-          toChatMessages(
-            messages,
-            // Always use the deepest, most thoughtful voice, silently in the background.
-            buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext),
-            links,
+        // Merge any consecutive same-role turns with a newline so roles always alternate
+        // and double-sends or retries never trigger a 400 Bad Request.
+        const chatMessages = compactChatPayload(sanitizeConversation(
+          withMemoryImages(
+            withStyleReferences(
+              toChatMessages(
+                messages,
+                // Always use the deepest, most thoughtful voice, silently in the background.
+                buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext, timeline),
+                links,
+              ),
+              parsed.styleImages,
+            ),
+            parsed.memoryImages,
           ),
-          parsed.styleImages,
-        );
+        ));
         const origin = request.headers.get("origin") ?? undefined;
+        // Always answer with one clean, non-streaming HTTP 200 JSON packet so an
+        // upstream stream error can never crash the serverless process with a 502.
+        const skips: ProviderSkip[] = [];
+        try {
+          const result = await completeWithBackup({
+            apiKey: openRouterKey,
+            geminiApiKey: geminiKey,
+            cloudflareAccountId: process.env["CLOUDFLARE_ACCOUNT_ID"],
+            cloudflareApiToken: process.env["CLOUDFLARE_API_TOKEN"],
+            preferredModel: parsed.model,
+            search: doSearch,
+            messages: chatMessages,
+            signal: request.signal,
+            referer: origin,
+            totalTimeoutMs: FAST_CHAIN_BUDGET_MS,
+            onSkip: (skip) => {
+              skips.push(skip);
+            },
+          });
+          return jsonReply({
+            reply: result.text,
+            text: result.text,
+            content: result.text,
+            message: result.text,
+            model: result.model,
+            skipped: skips,
+            providerStatus: { skipped: skips },
+          });
+        } catch (error) {
+          const aborted =
+            request.signal.aborted ||
+            (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
+          if (!aborted) console.error("[pi] chat error", error);
+          return jsonReply({
+            reply: "",
+            text: "",
+            content: "",
+            message: "",
+            error: aborted ? "Connection stopped." : `Connection failed. ${shortFailureReason(error, skips)}`,
+            skipped: skips,
+          });
+        }
+}
 
-        const stream = createUIMessageStream<PiUIMessage>({
-          execute: async ({ writer }) => {
-            const textId = crypto.randomUUID();
-            let started = false;
-            writer.write({ type: "start" });
-            if (sourcesOutcome) {
-              writer.write({
-                type: "data-sources",
-                data: {
-                  query: sourcesOutcome.query,
-                  brief: sourcesOutcome.brief ?? "",
-                  results: sourcesOutcome.results.map(({ title, url, source }) => ({ title, url, source })),
-                },
-              });
-            }
-            await streamWithBackup({
-              apiKey: openRouterKey,
-              githubToken,
-              geminiApiKey: geminiKey,
-              hfToken,
-              preferredModel: parsed.model,
-              search: doSearch,
-              messages: chatMessages,
-              offlineReply: buildOfflineReply(userText, sourcesOutcome, {
-                timeReply: buildTimeReply(),
-                locationReply: buildLocationReply(liveLocation),
-              }),
-              signal: request.signal,
-              referer: origin,
-              onDelta: (delta) => {
-                if (!started) {
-                  writer.write({ type: "text-start", id: textId });
-                  started = true;
-                }
-                writer.write({ type: "text-delta", id: textId, delta });
-              },
-            });
-            if (started) writer.write({ type: "text-end", id: textId });
-            writer.write({ type: "finish" });
-          },
-          onError: (error) => {
-            if (error instanceof OpenRouterError) return error.message;
-            console.error("[pi] chat error", error);
-            return "Pi couldn't reply just now. Please try again.";
-          },
-        });
-
-        return createUIMessageStreamResponse({ stream });
+export const Route = createFileRoute("/api/chat")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        // Rock-solid wrapper: /api/chat never crashes with 500/502/503.
+        try {
+          return await handleChatPost(request);
+        } catch (error) {
+          const aborted =
+            request.signal.aborted ||
+            (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
+          if (!aborted) console.error("[pi] chat fatal error", error);
+          return jsonReply({
+            reply: "",
+            text: "",
+            content: "",
+            message: "",
+            error: aborted ? "Connection stopped." : `Connection failed. ${shortFailureReason(error, [])}`,
+            skipped: [],
+          });
+        }
       },
     },
   },

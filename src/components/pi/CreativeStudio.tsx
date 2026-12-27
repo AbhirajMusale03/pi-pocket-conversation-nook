@@ -34,8 +34,8 @@ export function CreativeStudio({ open, onOpenChange }: { open: boolean; onOpenCh
   const generate = async () => {
     setError(''); setWorking(true); controller.current?.abort(); const abort = new AbortController(); controller.current = abort; const timeout = setTimeout(() => abort.abort(), 90000);
     try { const response = await fetch(imageGenerationUrl(prompt, Math.floor(Math.random() * 1000000)), { signal: abort.signal });
-      if (!response.ok) throw new Error('The free image service is busy or unavailable. Retry, or use your own photo.');
-      const blob = await response.blob(); if (!blob.type.startsWith('image/')) throw new Error('The free service did not return an image. Please retry.');
+      if (!response.ok) throw new Error('The image service is busy or unavailable. Retry, or use your own photo.');
+      const blob = await response.blob(); if (!blob.type.startsWith('image/')) throw new Error('The image service did not return an image. Please retry.');
       setImageBlob(blob); setVideo(null);
     } catch (e) { if (open) setError(e instanceof Error && e.name !== 'AbortError' ? e.message : 'Generation stopped or timed out. Please retry.'); }
     finally { clearTimeout(timeout); setWorking(false); }
@@ -53,7 +53,7 @@ export function CreativeStudio({ open, onOpenChange }: { open: boolean; onOpenCh
   };
   return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto rounded-lg p-5"><DialogTitle className="font-serif text-xl">🎨 Image & 🎬 Video Studio</DialogTitle><DialogDescription>Imagine a scene, then bring it into motion.</DialogDescription>
     <Textarea aria-label="Scene description" placeholder="A quiet snowy valley, lanterns, and a glowing lotus…" value={prompt} onChange={e => setPrompt(e.target.value)} maxLength={1500}/>
-    <p className="text-xs text-muted-foreground">Generation sends this description to Pollinations, an external service. Do not include private details. No paid key is used; availability may vary.</p>
+    <p className="text-xs text-muted-foreground">Generation sends this description to Google Gemini. Do not include private details. Availability depends on your Gemini key.</p>
     <div className="flex flex-wrap gap-2"><Button disabled={working || recording || !prompt.trim()} onClick={() => void generate()}>{working ? <Loader2 className="animate-spin"/> : <ImagePlus/>}{working ? 'Creating…' : 'Generate image'}</Button><Button variant="outline" disabled={working || recording} onClick={() => input.current?.click()}><Upload/>Use photo</Button><input type="file" accept="image/*" hidden ref={input} onChange={e => { const file = e.target.files?.[0]; if (file) { setImageBlob(file); setVideo(null); setError(''); } e.target.value = ''; }}/></div>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {imageUrl && <><canvas ref={canvas} width={1280} height={720} className="aspect-video w-full rounded-lg bg-surface" aria-label="Cinematic scene preview"/>

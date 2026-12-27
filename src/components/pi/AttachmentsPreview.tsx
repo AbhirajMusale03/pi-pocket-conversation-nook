@@ -8,7 +8,7 @@ export function AttachmentsPreview() {
   if (files.length === 0) return null;
 
   return (
-    <PromptInputHeader className="w-full gap-2 px-3 pt-3">
+    <PromptInputHeader className="order-first w-full gap-2 px-3 pb-2 pt-1">
       {files.map((file) => {
         const isImage = file.mediaType?.startsWith("image/");
         const isJson = file.filename?.toLowerCase().endsWith(".json");
@@ -20,7 +20,7 @@ export function AttachmentsPreview() {
             className="relative flex max-w-[11rem] items-center gap-2 rounded-xl border border-border bg-surface py-1.5 pl-1.5 pr-7 animate-rise"
           >
             {isImage ? (
-              <img src={file.url} alt="" className="size-9 rounded-lg object-cover" />
+              <img src={file.url} alt="" loading="lazy" decoding="async" draggable={false} className="size-9 rounded-lg object-cover" />
             ) : (
               <span className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
                 {isAudio ? (

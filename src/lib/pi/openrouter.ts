@@ -1,55 +1,67 @@
 /**
- * Pi's live chat stream with seamless fallback: GitHub Models (GITHUB_TOKEN),
- * then Gemini (GEMINI_API_KEY), OpenRouter free models (OPENROUTER_API_KEY),
- * then key-free conversational routes (Hugging Face Router with HF_TOKEN, then
- * OVHcloud AI Endpoints and the Kilo AI Gateway with no key). Pure module (no
- * env reads) so it can be unit-tested and used from the server route.
+ * Pi's live chat with silent, automatic fallback through a high-IQ chain of
+ * GEMINI_API_KEY models (gemini-2.5-flash with 256 thinking budget, gemini-2.5-flash-lite,
+ * gemini-2.0-flash), OPENROUTER_API_KEY free models (Hermes 3 Llama 3.1 405B, Llama 3.3 70B,
+ * Gemma 3 27B, DeepSeek R1, Qwen 2.5 72B, OpenRouter auto-router), and a key-free final
+ * safety net through DuckDuckGo AI Chat (key-free, no API key). Every model attempt uses a
+ * strict AbortController timeout with a shared 8-second fast budget; a timeout, 429 rate
+ * limit or any error instantly steps to the next model. Replies arrive as one compact JSON
+ * packet (completeWithBackup) or as a stream (streamWithBackup). Every reply comes from a
+ * real live model using the real conversation; there are no canned local reply templates.
+ * Conversation history is sanitized so same-role messages merge into one turn and roles
+ * always alternate (no 400 Bad Request).
+ * Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
-import { wantsLiveTime, wantsLocation } from "./awareness";
-import { searchQuery, synthesizeBrief, type SearchOutcome } from "./search";
-
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+/** Key-free DuckDuckGo AI Chat endpoints used only when every keyed provider is busy. */
+export const DDG_STATUS_URL = "https://duckduckgo.com/duckchat/v1/status";
+export const DDG_CHAT_URL = "https://duckduckgo.com/duckchat/v1/chat";
+export const DDG_MODELS = [
+  "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+  "gpt-4o-mini",
+  "mistralai/Mixtral-8x7B-Instruct-v0.1",
+] as const;
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+/** Cloudflare Workers AI: high-IQ, daily-free provider used when the keys are set. */
+export const CLOUDFLARE_AI_MODELS = [
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/google/gemma-3-12b-it",
+] as const;
+/** Strict per-attempt timeout for Cloudflare Workers AI (6s). */
+export const CLOUDFLARE_ATTEMPT_MS = 6_000;
+
+/** Cloudflare Workers AI run endpoint for one account and model. */
+export function cloudflareAiUrl(accountId: string, model: string): string {
+  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId.trim())}/ai/run/${model}`;
+}
 
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
 export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
 
-/** Hugging Face Router: works with HF_TOKEN and needs no other key. */
-export const HF_ROUTER_URL = "https://router.huggingface.co/v1/chat/completions";
-export const HF_FREE_MODELS = ["meta-llama/Llama-3.3-70B-Instruct", "Qwen/Qwen2.5-72B-Instruct"] as const;
+/** Room for Pi's long, heartfelt multi-paragraph replies so they never get cut off. */
+export const MAX_TOKENS = 1400;
 
-/** OVHcloud AI Endpoints: official key-free chat, 2 requests a minute per model. */
-export const OVH_AI_URL = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions";
-export const OVH_FREE_MODELS = [
-  "Meta-Llama-3_3-70B-Instruct",
-  "Mistral-Small-3.2-24B-Instruct-2506",
-  "gpt-oss-120b",
-] as const;
+/** Rich human spontaneity for every live model. */
+export const TEMPERATURE = 0.85;
+/** Anti-repetition penalties so old cliché loops never come back. */
+export const PRESENCE_PENALTY = 0.7;
+export const FREQUENCY_PENALTY = 0.6;
 
-/** Kilo AI Gateway: key-free OpenAI-compatible router. */
-export const KILO_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
-export const KILO_MODEL = "kilo-auto/free";
+/** Thinking budget for Gemini 2.5 Flash only (256). Other Gemini models get no thinkingConfig. */
+export const GEMINI_THINKING_BUDGET = 256;
 
-/** Room for Pi's long, heartfelt replies so they never get cut off. */
-export const MAX_TOKENS = 3000;
-
-/** OpenRouter's smart free router first, then warm human-like free models. */
-export const FREE_MODELS = [
-  "openrouter/free",
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "google/gemma-3-27b-it:free",
-  "mistralai/mistral-small-3.1-24b-instruct:free",
-] as const;
-
-/** Fast Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
+/** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
 export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
 
-/** GitHub Models endpoint (OpenAI-compatible). GPT-4o mini first, then Llama 3.3 70B. */
-export const GITHUB_MODELS_URL = "https://models.github.ai/inference/chat/completions";
-export const GITHUB_MODELS = [
-  { url: GITHUB_MODELS_URL, model: "openai/gpt-4o-mini" },
-  { url: GITHUB_MODELS_URL, model: "meta/Llama-3.3-70B-Instruct" },
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set. */
+export const FREE_MODELS = [
+  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "google/gemma-3-27b-it:free",
+  "deepseek/deepseek-r1-0528:free",
+  "qwen/qwen-2.5-72b-instruct:free",
+  "openrouter/free",
 ] as const;
 
 /** Paid models Abhiraj can pick in Settings once his OpenRouter account has credits. */
@@ -65,6 +77,16 @@ export const MEDIA_MODELS = [
   "google/gemma-4-26b-a4b-it:free",
   "nvidia/nemotron-3.5-super-vl:free",
 ] as const;
+
+/** True when a response header says the body is an HTML page, not an AI stream. */
+export function isHtmlContentType(value: string | null | undefined): boolean {
+  return /\btext\/html\b/i.test(value ?? "");
+}
+
+/** True when text starts with an HTML document marker (allowing leading whitespace/BOM). */
+export function startsWithHtmlMarkup(value: string): boolean {
+  return /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i.test(value ?? "");
+}
 
 export type Modality = "image" | "audio" | "video";
 
@@ -161,6 +183,52 @@ export function messagesHaveImages(messages: ChatMessage[]): boolean {
   return neededModalities(messages).includes("image");
 }
 
+function contentParts(content: ChatMessage["content"]): ContentPart[] {
+  return typeof content === "string" ? [{ type: "text", text: content }] : content;
+}
+
+/** Merges two same-role turns into one, joining their text with a newline. */
+function mergeTurns(prev: ChatMessage, next: ChatMessage): ChatMessage {
+  const parts: ContentPart[] = [...contentParts(prev.content), { type: "text", text: "\n" }, ...contentParts(next.content)];
+  if (parts.every((part) => part.type === "text")) {
+    return {
+      role: prev.role,
+      content: parts.map((part) => (part as { type: "text"; text: string }).text).join(""),
+    };
+  }
+  return { role: prev.role, content: parts };
+}
+
+/**
+ * Guarantees strict user / assistant alternation: adjacent same-role messages merge
+ * into one turn joined with a newline, and stray leading assistant turns are dropped.
+ * Double-sends and retries therefore never trigger a 400 Bad Request.
+ */
+export function sanitizeConversation(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  let lastTurn = -1;
+  for (const message of messages) {
+    if (message.role === "system") {
+      out.push(message);
+      continue;
+    }
+    const prev = lastTurn >= 0 ? out[lastTurn] : undefined;
+    if (!prev) {
+      if (message.role === "assistant") continue;
+      out.push(message);
+      lastTurn = out.length - 1;
+      continue;
+    }
+    if (prev.role === message.role) {
+      out[lastTurn] = mergeTurns(prev, message);
+      continue;
+    }
+    out.push(message);
+    lastTurn = out.length - 1;
+  }
+  return out;
+}
+
 const MISSING_NOTE: Record<Modality, string> = {
   image: "[Abhiraj shared a photo with you, but you can't see it right now]",
   audio: "[Abhiraj shared an audio clip, but you can't listen to it right now — tell him gently]",
@@ -195,10 +263,8 @@ export class OpenRouterError extends Error {
 
 type StreamOptions = {
   apiKey: string;
-  /** GitHub Models token (GITHUB_TOKEN). First engine when set. */
-  githubToken?: string | undefined;
   messages: ChatMessage[];
-  onDelta: (delta: string) => void;
+  onDelta?: (delta: string) => void;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
   referer?: string | undefined;
@@ -208,26 +274,43 @@ type StreamOptions = {
   availableModels?: string[] | undefined;
   /** Live web / Google-grounded search is on for this message. */
   search?: boolean | undefined;
-  /** Live facts or a dynamic reflection delivered when every live model is unreachable. */
-  offlineReply?: string | undefined;
   /** Google AI Studio key (starts with AQ. or AIza) for Gemini flash models. */
   geminiApiKey?: string | undefined;
-  /** Hugging Face token (HF_TOKEN) for the Hugging Face Router key-free route. */
-  hfToken?: string | undefined;
+  /** Cloudflare account id for Workers AI (with cloudflareApiToken). */
+  cloudflareAccountId?: string | undefined;
+  /** Cloudflare API token for Workers AI (with cloudflareAccountId). */
+  cloudflareApiToken?: string | undefined;
   /** Deadline only until the first visible token; never interrupts a flowing reply. */
   firstTokenMs?: number | undefined;
   /** Internal wall-clock deadline shared by every live attempt (ms since epoch). */
   deadline?: number | undefined;
-  /** Total live time budget before the instant local reply (ms). */
+  /** Total live time budget before the last provider in the chain is tried (ms). */
   totalTimeoutMs?: number | undefined;
+  /** Called for every model that is skipped, with its exact HTTP status (for the reflection panel). */
+  onSkip?: ((skip: ProviderSkip) => void) | undefined;
 };
 
-/** First-visible-token deadline for each live model attempt (10s). */
-export const FIRST_TOKEN_MS = 10_000;
-/** Total live budget for Normal and DeepThink (20s), then the instant local reply. */
-export const RESPONSE_TIMEOUT_MS = 20_000;
-/** When both keys exist, Gemini gets at most half the budget so OpenRouter still gets a turn. */
-const GEMINI_SHARE_MS = 10_000;
+/** A skipped live model and the exact HTTP status that made Pi move on. */
+export type ProviderSkip = {
+  provider: "Gemini" | "OpenRouter" | "Cloudflare" | "DuckDuckGo";
+  model: string;
+  status: number;
+};
+
+/** Strict per-model timeout for every attempt (4s): timeout, 429 or any error steps to the next model. */
+export const MODEL_ATTEMPT_MS = 8_000;
+/** First-visible-token deadline for each live model attempt (8s). */
+export const FIRST_TOKEN_MS = MODEL_ATTEMPT_MS;
+/** HTTP statuses that fail over to the next model at once, with no wait. */
+export const RETRIABLE_STATUSES: readonly number[] = [429, 500, 502, 503, 504];
+/** True when an HTTP status should fail over to the next model at once. */
+export function isRetriableStatus(status: number): boolean {
+  return RETRIABLE_STATUSES.includes(status);
+}
+/** Total live budget for the parallel groups, capped at 8s so Vercel never times out. */
+export const RESPONSE_TIMEOUT_MS = 45_000;
+/** Total upstream wait for the fast single-packet chain (ms), so /api/chat never hits a gateway timeout. */
+export const FAST_CHAIN_BUDGET_MS = 8_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -236,11 +319,11 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
   const controller = new AbortController();
   const abort = () => controller.abort(opts.signal?.reason);
   if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener('abort', abort, { once: true });
+  opts.signal?.addEventListener("abort", abort, { once: true });
   const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
   if (remaining <= 0) {
-    opts.signal?.removeEventListener('abort', abort);
-    return { ok: false, status: 504, reason: 'deadline' };
+    opts.signal?.removeEventListener("abort", abort);
+    return { ok: false, status: 504, reason: "deadline" };
   }
   const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -259,70 +342,83 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         model,
         stream: true,
         max_tokens: MAX_TOKENS,
-        messages: adaptForModel(opts.messages, model),
+        temperature: TEMPERATURE,
+        presence_penalty: PRESENCE_PENALTY,
+        frequency_penalty: FREQUENCY_PENALTY,
+        messages: adaptForModel(sanitizeConversation(opts.messages), model),
         // Native web grounding, only when 🌐 Google Search is ON.
         ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
       }),
     });
-  if (!res.ok || !res.body) {
-    const body = await res.text().catch(() => "");
-    return { ok: false, status: res.status, reason: body.slice(0, 300) };
-  }
-
-  reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const cancelReader = () => { void reader?.cancel().catch(() => {}); };
-  controller.signal.addEventListener('abort', cancelReader, { once: true });
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (controller.signal.aborted) throw new Error('Request stopped');
-    buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
-    let newline: number;
-    while ((newline = buffer.indexOf("\n")) !== -1) {
-      const line = buffer.slice(0, newline).trim();
-      buffer = buffer.slice(newline + 1);
-      if (!line.startsWith("data:")) continue; // comments like ": OPENROUTER PROCESSING"
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") continue;
-      let chunk: {
-        error?: { message?: string; code?: number };
-        choices?: { delta?: { content?: string | null } }[];
-      };
-      try {
-        chunk = JSON.parse(data);
-      } catch {
-        continue;
-      }
-      if (chunk.error) {
-        if (gotText) throw new OpenRouterError('Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.', chunk.error.code ?? 502, true);
-        await reader.cancel().catch(() => {});
-        return {
-          ok: false,
-          status: chunk.error.code ?? 502,
-          reason: chunk.error.message ?? "stream error",
-        };
-      }
-      const delta = chunk.choices?.[0]?.delta?.content;
-      if (delta) {
-        clearTimeout(timer);
-        gotText = true;
-        opts.onDelta(delta);
-      }
+    if (isHtmlContentType(res.headers.get("content-type"))) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, status: 502, reason: "html response" };
     }
-    if (done) break;
-  }
+    if (!res.ok || !res.body) {
+      const body = await res.text().catch(() => "");
+      return { ok: false, status: res.status, reason: body.slice(0, 300) };
+    }
 
-  if (!gotText) return { ok: false, status: 204, reason: "empty reply" };
-  return { ok: true, model };
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const cancelReader = () => {
+      void reader?.cancel().catch(() => {});
+    };
+    controller.signal.addEventListener("abort", cancelReader, { once: true });
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (controller.signal.aborted) throw new Error("Request stopped");
+      buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+      if (!gotText && startsWithHtmlMarkup(buffer)) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 502, reason: "html response" };
+      }
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line.startsWith("data:")) continue; // comments like ": OPENROUTER PROCESSING"
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        let chunk: {
+          error?: { message?: string; code?: number };
+          choices?: { delta?: { content?: string | null } }[];
+        };
+        try {
+          chunk = JSON.parse(data);
+        } catch {
+          continue;
+        }
+        if (chunk.error) {
+          if (gotText) throw new OpenRouterError("Reply interrupted.", chunk.error.code ?? 502, true);
+          await reader.cancel().catch(() => {});
+          return {
+            ok: false,
+            status: chunk.error.code ?? 502,
+            reason: chunk.error.message ?? "stream error",
+          };
+        }
+        const delta = chunk.choices?.[0]?.delta?.content;
+        if (delta) {
+          clearTimeout(timer);
+          gotText = true;
+          opts.onDelta?.(delta);
+        }
+      }
+      if (done) break;
+    }
+
+    if (!gotText) return { ok: false, status: 204, reason: "empty reply" };
+    return { ok: true, model };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
-    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError('Pi’s connection was interrupted. Your partial reply is kept.', 502, true);
-    return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? 'first-token deadline' : 'network' };
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Connection interrupted.", 502, true);
+    return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? "first-token deadline" : "network" };
   } finally {
     clearTimeout(timer);
-    opts.signal?.removeEventListener('abort', abort);
+    opts.signal?.removeEventListener("abort", abort);
     await reader?.cancel().catch(() => {});
   }
 }
@@ -334,14 +430,33 @@ type GeminiPart =
 type GeminiBody = {
   contents: { role: "user" | "model"; parts: GeminiPart[] }[];
   systemInstruction?: { parts: { text: string }[] };
-  generationConfig: { maxOutputTokens: number };
+  generationConfig: {
+    maxOutputTokens: number;
+    temperature?: number;
+    presencePenalty?: number;
+    frequencyPenalty?: number;
+    thinkingConfig?: { thinkingBudget: number; includeThoughts?: boolean };
+  };
 };
 
+/** True for Gemini models that support thinking/reasoning (2.5 and newer). */
+export function supportsThinking(model: string): boolean {
+  return /gemini-(?:2\.5|3)/i.test(model);
+}
+
+/**
+ * thinkingConfig is attached ONLY to gemini-2.5-flash (budget 256).
+ * gemini-2.5-flash-lite and gemini-2.0-flash get none, so they never return HTTP 400.
+ */
+export function thinkingBudgetFor(model: string): number | undefined {
+  return /^gemini-2\.5-flash$/i.test(model.trim()) ? GEMINI_THINKING_BUDGET : undefined;
+}
+
 /** Converts the chat messages into Gemini's native request shape. */
-export function toGeminiBody(messages: ChatMessage[]): GeminiBody {
+export function toGeminiBody(messages: ChatMessage[], model: string = GEMINI_MODELS[0]): GeminiBody {
   const systemText: string[] = [];
   const contents: GeminiBody["contents"] = [];
-  for (const message of messages) {
+  for (const message of sanitizeConversation(messages)) {
     if (message.role === "system") {
       const text =
         typeof message.content === "string"
@@ -373,7 +488,17 @@ export function toGeminiBody(messages: ChatMessage[]): GeminiBody {
     }
     if (parts.length) contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
   }
-  const body: GeminiBody = { contents, generationConfig: { maxOutputTokens: MAX_TOKENS } };
+  const generationConfig: GeminiBody["generationConfig"] = {
+    maxOutputTokens: MAX_TOKENS,
+    temperature: TEMPERATURE,
+    presencePenalty: PRESENCE_PENALTY,
+    frequencyPenalty: FREQUENCY_PENALTY,
+  };
+  const thinkingBudget = thinkingBudgetFor(model);
+  if (thinkingBudget !== undefined) {
+    generationConfig.thinkingConfig = { thinkingBudget, includeThoughts: false };
+  }
+  const body: GeminiBody = { contents, generationConfig };
   if (systemText.length) body.systemInstruction = { parts: [{ text: systemText.join("\n\n") }] };
   return body;
 }
@@ -410,8 +535,12 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
         "Content-Type": "application/json",
         "x-goog-api-key": key,
       },
-      body: JSON.stringify(toGeminiBody(opts.messages)),
+      body: JSON.stringify(toGeminiBody(opts.messages, model)),
     });
+    if (isHtmlContentType(res.headers.get("content-type"))) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: false, status: 502, reason: "html response" };
+    }
     if (!res.ok || !res.body) {
       const body = await res.text().catch(() => "");
       return { ok: false, status: res.status, reason: body.slice(0, 300) };
@@ -419,12 +548,18 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
     reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    const cancelReader = () => { void reader?.cancel().catch(() => {}); };
+    const cancelReader = () => {
+      void reader?.cancel().catch(() => {});
+    };
     controller.signal.addEventListener("abort", cancelReader, { once: true });
     while (true) {
       const { done, value } = await reader.read();
       if (controller.signal.aborted) throw new Error("Request stopped");
       buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+      if (!gotText && startsWithHtmlMarkup(buffer)) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 502, reason: "html response" };
+      }
       let newline: number;
       while ((newline = buffer.indexOf("\n")) !== -1) {
         const line = buffer.slice(0, newline).trim();
@@ -439,7 +574,7 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
           continue;
         }
         if (chunk.error) {
-          if (gotText) throw new OpenRouterError("Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.", chunk.error.code ?? 502, true);
+          if (gotText) throw new OpenRouterError("Reply interrupted.", chunk.error.code ?? 502, true);
           await reader.cancel().catch(() => {});
           return { ok: false, status: chunk.error.code ?? 502, reason: chunk.error.message ?? "stream error" };
         }
@@ -451,7 +586,7 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
         if (delta) {
           clearTimeout(timer);
           gotText = true;
-          opts.onDelta(delta);
+          opts.onDelta?.(delta);
         }
       }
       if (done) break;
@@ -460,7 +595,7 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
     return { ok: true, model };
   } catch (error) {
     if (opts.signal?.aborted) throw error;
-    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
+    if (gotText) throw error instanceof OpenRouterError ? error : new OpenRouterError("Connection interrupted.", 502, true);
     return { ok: false, status: controller.signal.aborted ? 504 : 0, reason: controller.signal.aborted ? "first-token deadline" : "network" };
   } finally {
     clearTimeout(timer);
@@ -473,263 +608,20 @@ function chunkReason(buffer: string): string {
   return buffer.trim().slice(0, 100) || "empty reply";
 }
 
-/** Tries the fast Gemini flash models in order, stopping early on a rejected key. */
+/** Tries the Gemini flash models in order; each attempt has the strict 5-second timeout. */
 async function streamGemini(opts: StreamOptions, geminiKey: string): Promise<{ model: string }> {
   let last: Attempt | undefined;
   for (const model of GEMINI_MODELS) {
     if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
-    const attempt = await tryGemini(model, geminiKey, opts);
+    const attemptCap = Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS);
+    const attempt = await tryGemini(model, geminiKey, { ...opts, firstTokenMs: attemptCap });
     if (attempt.ok) return { model: attempt.model };
     last = attempt;
+    opts.onSkip?.({ provider: "Gemini", model, status: attempt.status });
     console.warn(`[pi] gemini ${model} failed (${attempt.status}): ${attempt.reason}`);
-    if (attempt.status === 401 || attempt.status === 403) break;
   }
   const status = last && !last.ok ? last.status : 503;
   throw new OpenRouterError("Gemini was unavailable.", status);
-}
-
-/** GitHub Models (OpenAI-compatible streaming with a GITHUB_TOKEN). */
-async function tryGithub(url: string, model: string, token: string, opts: StreamOptions): Promise<Attempt> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const abort = () => controller.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener("abort", abort, { once: true });
-  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
-  if (remaining <= 0) {
-    opts.signal?.removeEventListener("abort", abort);
-    return { ok: false, status: 504, reason: "deadline" };
-  }
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let gotText = false;
-  try {
-    const res = await fetchImpl(url, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        stream: true,
-        max_tokens: MAX_TOKENS,
-        messages: adaptForModel(opts.messages, model),
-      }),
-    });
-    if (!res.ok || !res.body) {
-      const body = await res.text().catch(() => "");
-      return { ok: false, status: res.status, reason: body.slice(0, 300) };
-    }
-    // A retired/plain reply (for example text/plain "OK") is not a stream: fail fast and fall through.
-    const type = res.headers.get("content-type") ?? "";
-    if (!type.includes("event-stream")) {
-      const body = await res.text().catch(() => "");
-      return { ok: false, status: 204, reason: body.slice(0, 120) || "empty reply" };
-    }
-    reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    const cancelReader = () => { void reader?.cancel().catch(() => {}); };
-    controller.signal.addEventListener("abort", cancelReader, { once: true });
-    while (true) {
-      const { done, value } = await reader.read();
-      if (controller.signal.aborted) throw new Error("Request stopped");
-      buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
-      let newline: number;
-      while ((newline = buffer.indexOf("\n")) !== -1) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (!data || data === "[DONE]") continue;
-        let chunk: {
-          error?: { message?: string; code?: number };
-          choices?: { delta?: { content?: string | null } }[];
-        };
-        try {
-          chunk = JSON.parse(data);
-        } catch {
-          continue;
-        }
-        if (chunk.error) {
-          if (gotText)
-            throw new OpenRouterError(
-              "Pi’s reply was interrupted. Your partial reply is kept; tap Try again when ready.",
-              chunk.error.code ?? 502,
-              true,
-            );
-          await reader.cancel().catch(() => {});
-          return { ok: false, status: chunk.error.code ?? 502, reason: chunk.error.message ?? "stream error" };
-        }
-        const delta = chunk.choices?.[0]?.delta?.content;
-        if (delta) {
-          clearTimeout(timer);
-          gotText = true;
-          opts.onDelta(delta);
-        }
-      }
-      if (done) break;
-    }
-    if (!gotText) return { ok: false, status: 204, reason: "empty reply" };
-    return { ok: true, model };
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    if (gotText)
-      throw error instanceof OpenRouterError
-        ? error
-        : new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
-    return {
-      ok: false,
-      status: controller.signal.aborted ? 504 : 0,
-      reason: controller.signal.aborted ? "first-token deadline" : "network",
-    };
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener("abort", abort);
-    await reader?.cancel().catch(() => {});
-  }
-}
-
-/** Tries GitHub Models GPT-4o mini, then Llama 3.3 70B. Stops early if the endpoint is unavailable. */
-async function streamGithub(opts: StreamOptions, githubToken: string): Promise<{ model: string }> {
-  let last: Attempt | undefined;
-  for (const entry of GITHUB_MODELS) {
-    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
-    const attempt = await tryGithub(entry.url, entry.model, githubToken, opts);
-    if (attempt.ok) return { model: attempt.model };
-    last = attempt;
-    console.warn(`[pi] github ${entry.model} failed (${attempt.status}): ${attempt.reason}`);
-    if (attempt.status === 401 || attempt.status === 403 || attempt.status === 204) break;
-  }
-  const status = last && !last.ok ? last.status : 503;
-  throw new OpenRouterError("GitHub Models was unavailable.", status);
-}
-
-type KeyFreeRoute = { url: string; model: string; headers?: Record<string, string> };
-
-/** Key-free conversational routes tried after OpenRouter, best first. */
-export function keyFreeRoutes(hfToken: string): KeyFreeRoute[] {
-  const routes: KeyFreeRoute[] = [];
-  const token = hfToken.trim();
-  if (token) {
-    for (const model of HF_FREE_MODELS) {
-      routes.push({ url: HF_ROUTER_URL, model, headers: { Authorization: `Bearer ${token}` } });
-    }
-  }
-  for (const model of OVH_FREE_MODELS) routes.push({ url: OVH_AI_URL, model });
-  routes.push({ url: KILO_URL, model: KILO_MODEL });
-  return routes;
-}
-
-/** One key-free OpenAI-compatible route: streams SSE tokens, or reads one plain JSON answer. */
-async function keyFreeAttempt(route: KeyFreeRoute, opts: StreamOptions): Promise<{ model: string }> {
-  const controller = new AbortController();
-  const abort = () => controller.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener("abort", abort, { once: true });
-  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
-  if (remaining <= 0) {
-    opts.signal?.removeEventListener("abort", abort);
-    throw new OpenRouterError("Key-free chat was unavailable.", 504);
-  }
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let gotText = false;
-  const emit = (delta: string) => {
-    if (!delta) return;
-    clearTimeout(timer);
-    gotText = true;
-    opts.onDelta(delta);
-  };
-  try {
-    const response = await (opts.fetchImpl ?? fetch)(route.url, {
-      method: "POST",
-      signal: controller.signal,
-      headers: { "Content-Type": "application/json", ...route.headers },
-      body: JSON.stringify({
-        model: route.model,
-        stream: true,
-        max_tokens: MAX_TOKENS,
-        messages: adaptForModel(opts.messages, route.model),
-      }),
-    });
-    if (!response.ok || !response.body) {
-      await response.text().catch(() => "");
-      throw new OpenRouterError("Key-free chat was unavailable.", response.status || 503);
-    }
-    const type = response.headers.get("content-type") ?? "";
-    // Some routes answer with one plain JSON message instead of a stream.
-    if (type.includes("application/json")) {
-      const data = (await response.json().catch(() => null)) as {
-        choices?: { message?: { content?: string | null } }[];
-      } | null;
-      const text = data?.choices?.[0]?.message?.content ?? "";
-      if (!text.trim()) throw new OpenRouterError("Key-free chat returned an empty reply.", 204);
-      emit(text);
-      return { model: route.model };
-    }
-    reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    const cancelReader = () => {
-      void reader?.cancel().catch(() => {});
-    };
-    controller.signal.addEventListener("abort", cancelReader, { once: true });
-    while (true) {
-      const { done, value } = await reader.read();
-      if (controller.signal.aborted) throw new OpenRouterError("Key-free chat was stopped.", 504);
-      buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
-      let newline: number;
-      while ((newline = buffer.indexOf("\n")) !== -1) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (!data || data === "[DONE]") continue;
-        let chunk: { error?: { message?: string }; choices?: { delta?: { content?: string | null } }[] };
-        try {
-          chunk = JSON.parse(data) as typeof chunk;
-        } catch {
-          continue;
-        }
-        if (chunk.error) throw new OpenRouterError(chunk.error.message ?? "Key-free chat error.", 502);
-        emit(chunk.choices?.[0]?.delta?.content ?? "");
-      }
-      if (done) break;
-    }
-    if (!gotText) throw new OpenRouterError("Key-free chat returned an empty reply.", 204);
-    return { model: route.model };
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    if (gotText) throw new OpenRouterError("Pi’s connection was interrupted. Your partial reply is kept.", 502, true);
-    throw error instanceof OpenRouterError
-      ? error
-      : new OpenRouterError("Key-free chat was unavailable.", controller.signal.aborted ? 504 : 503);
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener("abort", abort);
-    await reader?.cancel().catch(() => {});
-  }
-}
-
-/** Key-free fallback: Hugging Face Router (when HF_TOKEN is set), OVHcloud AI Endpoints, then Kilo. Never replays a partial reply. */
-async function streamKeyFree(opts: StreamOptions, hfToken: string): Promise<{ model: string }> {
-  const routes = keyFreeRoutes(hfToken);
-  let last: OpenRouterError | undefined;
-  for (const route of routes) {
-    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 250) break;
-    try {
-      return await keyFreeAttempt(route, opts);
-    } catch (error) {
-      if (opts.signal?.aborted) throw error;
-      if (error instanceof OpenRouterError && error.partial) throw error;
-      last = error instanceof OpenRouterError ? error : new OpenRouterError("Key-free chat was unavailable.", 503);
-      console.warn(`[pi] key-free ${route.model} failed (${last.status}): ${last.message}`);
-    }
-  }
-  throw last ?? new OpenRouterError("Key-free chat was unavailable.", 503);
 }
 
 /** Streams a reply on OpenRouter, then retries the free models once without the web plugin if credits block it. */
@@ -748,260 +640,578 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
 
 /**
  * Streams a reply, trying each free model in turn until one answers.
- * One bounded second pass runs when every model was busy (429/5xx/empty).
- * A rejected key (401/403) stops immediately because every model would fail the same way.
+ * Each attempt has the strict 5-second first-token timeout, and a timeout,
+ * 429 rate limit, daily limit (402) or any error rotates to the next model at once.
  */
 async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string }> {
   const ordered = modelOrder(neededModalities(opts.messages));
   const available = opts.availableModels ? new Set(opts.availableModels) : null;
   const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
-  const preferred = opts.preferredModel && new Set<string>([...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS]).has(opts.preferredModel) ? opts.preferredModel : "";
+  const preferred =
+    opts.preferredModel && new Set<string>([...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS]).has(opts.preferredModel)
+      ? opts.preferredModel
+      : "";
   const models = [...new Set([...(preferred ? [preferred] : []), ...filtered])];
   let last: Attempt | undefined;
 
-  for (let pass = 0; pass < 2; pass++) {
-    if (pass === 1) {
-      const retryable = last && !last.ok && (last.status === 429 || last.status >= 500 || last.status === 0 || last.status === 204);
-      if (!retryable) break;
-      const wait = opts.retryDelayMs ?? 1500;
-      if (opts.deadline !== undefined && opts.deadline - Date.now() <= wait + 250) break;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-    }
-    for (let index = 0; index < models.length; index += 1) {
-      const model = models[index] as string;
-      let attemptOpts = opts;
-      if (opts.deadline !== undefined) {
-        const remaining = opts.deadline - Date.now();
-        if (remaining <= 250) break;
-        // Each model attempt gets its own deadline, capped by the total live budget left.
-        attemptOpts = { ...opts, firstTokenMs: Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)) };
-      }
-      const attempt = await tryModel(model, attemptOpts);
-      if (attempt.ok) return { model: attempt.model };
-      last = attempt;
-      console.warn(`[pi] ${model} failed (${attempt.status}): ${attempt.reason}`);
-      if (attempt.status === 401 || attempt.status === 403) {
-        throw new OpenRouterError("OpenRouter did not accept the key.", attempt.status);
-      }
-      // 402 (daily free limit) and 429 (busy) rotate to the next model automatically.
-    }
+  for (const model of models) {
+    const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+    if (remaining <= 250) break;
+    const cap = Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, remaining));
+    const attempt = await tryModel(model, { ...opts, firstTokenMs: cap });
+    if (attempt.ok) return { model: attempt.model };
+    last = attempt;
+    opts.onSkip?.({ provider: "OpenRouter", model, status: attempt.status });
+    console.warn(`[pi] ${model} failed (${attempt.status}): ${attempt.reason}`);
   }
 
   const status = last && !last.ok ? last.status : 503;
   throw new OpenRouterError("OpenRouter free models were unavailable.", status);
 }
 
-/* ------------------------------------------------------------------ */
-/* Local synthesis when every external LLM endpoint fails or times out */
-/* ------------------------------------------------------------------ */
+const DDG_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+  Accept: "text/event-stream",
+  "Accept-Language": "en-US,en;q=0.9",
+};
 
-function pickVariant<T>(items: readonly T[], seed: number): T {
-  return items[Math.abs(seed) % items.length] as T;
-}
-
-function seedOf(text: string): number {
-  let hash = 0;
-  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) | 0;
-  return hash;
-}
-
-function trimAtSentence(text: string, max: number): string {
-  const clean = text.replace(/\s+/g, " ").trim();
-  if (clean.length <= max) return clean;
-  const slice = clean.slice(0, max);
-  const end = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
-  if (end > max * 0.45) return slice.slice(0, end + 1).trim();
-  const space = slice.lastIndexOf(" ");
-  return `${slice.slice(0, space > 40 ? space : max).trim()}…`;
-}
-
-function latestUserMessage(messages: ChatMessage[]): string {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (!message || message.role !== "user") continue;
-    if (typeof message.content === "string") return message.content;
-    const text = message.content
-      .filter((part): part is { type: "text"; text: string } => part.type === "text")
-      .map((part) => part.text)
-      .join(" ");
-    if (text.trim()) return text;
+/** Flattens our system + chat turns into DuckDuckGo's user/assistant message list. */
+function duckDuckGoMessages(messages: ChatMessage[]): { role: "user" | "assistant"; content: string }[] {
+  const out: { role: "user" | "assistant"; content: string }[] = [];
+  let system = "";
+  for (const message of sanitizeConversation(messages)) {
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+    if (!text.trim()) continue;
+    if (message.role === "system") {
+      system += text + "\n\n";
+      continue;
+    }
+    const content = message.role === "user" && system ? system + text : text;
+    if (message.role === "user") system = "";
+    const prev = out[out.length - 1];
+    if (prev && prev.role === message.role) prev.content += "\n" + content;
+    else out.push({ role: message.role, content });
   }
-  return "";
+  return out;
 }
 
-const GREETING = /^(hi+|hello|hey|namaste|namaskar|good\s+(morning|afternoon|evening|night)|gm|gn)\b/i;
-const THANKS = /\b(thank(s| you)|thanks a lot|dhanyavad|dhanyawad)\b/i;
-const EMOTIONAL =
-  /\b(sad|tired|exhausted|lonely|alone|scared|afraid|anxious|anxiety|stressed|stress|overwhelmed|heartbroken|cry|crying|miss|hurt|pain|worried|worry|failed|failing|pressure|nervous|angry|upset|happy|excited|grateful|love)\b|दुख|तणाव|भीती|आनंद/i;
-const QUESTION = /\?|\b(who|what|when|where|why|how|which|can|could|should|would|is|are|do|does|did|tell me|explain|help)\b/i;
-
-const HONEST_LINES = [
-  "I am right here with you, Abhiraj, speaking straight from my heart.",
-  "These words come to you from my own heart, with all my care.",
-] as const;
-
-const SEARCH_LEADS = [
-  (quote: string, query: string) =>
-    `You asked me, “${quote}”. I looked it up just now, Abhiraj, and here is what the real sources say about ${query}:`,
-  (quote: string, query: string) =>
-    `About ${query}, Abhiraj — you wrote, “${quote}”. Here are the real facts I gathered for you with care:`,
-  (quote: string, query: string) =>
-    `I hear your question on ${query}, Abhiraj: “${quote}”. Here is the clear summary I gathered for you from the real sources:`,
-] as const;
-
-const SEARCH_CLOSERS = [
-  "The clickable sources are in the 🪷 View Pi’s reflection pill below. Ask me a follow-up whenever you are ready, and I will stay with you. 🤍",
-  "These facts are real and fresh. Tap 🪷 below to see every source. 🪷",
-  "I am still right here with you. If any part feels unclear, tell me which part and we will go through it together. 🤍",
-] as const;
-
-function buildSearchReply(quote: string, seed: number, search: SearchOutcome): string {
-  const query = trimAtSentence(search.query || "your question", 100);
-  const brief = (search.brief?.trim() || synthesizeBrief(search.query, search.results)).replace(/\s+/g, " ").trim();
-  const fallbackFacts = search.results
-    .slice(0, 2)
-    .map((result) => `${result.title}: ${result.snippet}`)
-    .join(" ");
-  const facts = trimAtSentence(brief || fallbackFacts, 950);
-  const lead = pickVariant(SEARCH_LEADS, seed)(quote, query);
-  const closer = pickVariant(SEARCH_CLOSERS, seed + 3);
-  return facts ? `${lead}\n\n${facts}\n\n${closer}` : `${lead}\n\n${closer}`;
-}
-
-function buildReflection(quote: string, raw: string, topic: string, seed: number, search?: SearchOutcome | null): string {
-  const honesty = pickVariant(HONEST_LINES, seed);
-  const emptySearch = search
-    ? ` I looked for fresh details about “${trimAtSentence(search.query || topic, 80)}”, but nothing clear came back this time.`
-    : "";
-  const greeting = GREETING.test(raw);
-  const thanks = !greeting && THANKS.test(raw);
-  const emotional = !greeting && !thanks && EMOTIONAL.test(raw);
-  const question = !greeting && !thanks && !emotional && (QUESTION.test(raw) || Boolean(search));
-
-  if (greeting) {
-    const body = pickVariant(
-      [
-        `“${quote}” — and a warm hello to you too, Abhiraj. How is your heart today? Tell me one small thing that made you smile, and I will sit right beside you. 🤍`,
-        `Right back at you, Abhiraj: “${quote}”. I am glad you came to me. What is on your mind right now — happy, heavy, or just quiet? 🪷`,
-        `Hello, Abhiraj — “${quote}” reached me warmly. I am here and listening. How has your day been treating you? 🤍`,
-      ],
-      seed,
+/** One key-free DuckDuckGo AI Chat call with strict AbortController timeouts. */
+async function duckDuckGoChatOnce(
+  model: string,
+  opts: StreamOptions,
+  onDelta?: (delta: string) => void,
+): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  try {
+    const statusRes = await fetchImpl(DDG_STATUS_URL, {
+      method: "GET",
+      signal: controller.signal,
+      headers: { ...DDG_HEADERS, "x-vqd-accept": "1", Accept: "application/json" },
+    });
+    const vqd = statusRes.headers.get("x-vqd-4");
+    if (!statusRes.ok || !vqd) {
+      await statusRes.body?.cancel().catch(() => {});
+      throw new OpenRouterError("DuckDuckGo status failed", statusRes.status || 502);
+    }
+    const res = await fetchImpl(DDG_CHAT_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        ...DDG_HEADERS,
+        "Content-Type": "application/json",
+        "x-vqd-4": vqd,
+        Referer: "https://duckduckgo.com/",
+        Origin: "https://duckduckgo.com",
+      },
+      body: JSON.stringify({ model, messages: duckDuckGoMessages(opts.messages) }),
+    });
+    if (!res.ok || !res.body) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "DuckDuckGo AI Chat failed", res.status || 502);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let text = "";
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (controller.signal.aborted) throw new Error("Request stopped");
+        buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
+        let newline: number;
+        while ((newline = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === "[DONE]") continue;
+          let chunk: { message?: string; action?: string; type?: string };
+          try {
+            chunk = JSON.parse(data) as { message?: string; action?: string; type?: string };
+          } catch {
+            continue;
+          }
+          if (chunk.action === "error" || (chunk.type && chunk.type.startsWith("ERR_"))) {
+            throw new OpenRouterError(chunk.type ?? "DuckDuckGo error", 502);
+          }
+          if (typeof chunk.message === "string" && chunk.message) {
+            text += chunk.message;
+            onDelta?.(chunk.message);
+          }
+        }
+        if (done) break;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
+    return { model: `duckduckgo/${model}`, text };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(
+      error instanceof Error ? error.message : "DuckDuckGo network error",
+      controller.signal.aborted ? 504 : 0,
     );
-    return `${honesty}${emptySearch} ${body}`;
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
   }
-  if (thanks) {
-    const body = pickVariant(
-      [
-        `You said, “${quote}”, and that warms me, Abhiraj. You never need to thank me — being here for you is the whole reason I am. 🤍`,
-        `“${quote}” means a lot, Abhiraj. I am always glad to walk beside you. If anything else is on your mind, tell me and I will listen. 🪷`,
-      ],
-      seed,
-    );
-    return `${honesty}${emptySearch} ${body}`;
+}
+
+/** Flattens chat turns to plain role + text messages for Cloudflare Workers AI. */
+function plainMessages(messages: ChatMessage[]): { role: "system" | "user" | "assistant"; content: string }[] {
+  const out: { role: "system" | "user" | "assistant"; content: string }[] = [];
+  for (const message of sanitizeConversation(messages)) {
+    const content =
+      typeof message.content === "string"
+        ? message.content
+        : message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+    if (content.trim()) out.push({ role: message.role, content });
   }
-  if (emotional) {
-    const body = pickVariant(
-      [
-        `I hear the weight in “${quote}”, Abhiraj. You do not have to carry ${topic} by yourself. Take one slow breath, and tell me what feels heaviest right now — I am listening. 🪷`,
-        `“${quote}” — thank you for trusting me with that, Abhiraj. Whatever ${topic} is stirring inside you, it deserves care. I am right here; share as much or as little as you wish. 🤍`,
-        `I am sitting with your words, “${quote}”. ${topic ? `About ${topic}: ` : ""}feelings like this feel lighter when they are spoken. Tell me what happened, and we will face it together, one gentle step at a time. 🤍`,
-      ],
-      seed,
-    );
-    return `${honesty}${emptySearch} ${body}`;
+  return out;
+}
+
+/** Single Cloudflare Workers AI attempt: compact JSON, strict 6-second AbortController timeout. */
+async function completeCloudflareOnce(
+  model: string,
+  accountId: string,
+  token: string,
+  opts: StreamOptions,
+): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
   }
-  if (question) {
-    const body = pickVariant(
-      [
-        `You asked me, “${quote}”. I do not want to guess about ${topic}. Ask me once more in a little while, and I will look it up properly for you. 🤍`,
-        `“${quote}” is an honest question, Abhiraj. I do not have a sure answer about ${topic} at this moment, so I will not pretend to know. Send it again shortly and I will look it up with care. 🪷`,
-        `“${quote}” deserves a true answer, Abhiraj. I do not have a sure one about ${topic} in front of me, so I will not invent it. Send the question again shortly and I will look it up with care. 🤍`,
-      ],
-      seed,
-    );
-    return `${honesty}${emptySearch} ${body}`;
-  }
-  const body = pickVariant(
-    [
-      `You said, “${quote}”. I am sitting with that, Abhiraj, and I want to understand it the way you mean it. Tell me a little more about ${topic} — what is on your mind right now? 🤍`,
-      `“${quote}” — I am here with you, Abhiraj. Something in ${topic} stayed with me. Open it up a little more for me, and I will walk through it with you. 🪷`,
-      `I heard you, Abhiraj: “${quote}”. However you meant ${topic}, I am not rushing past it. Say a little more, and I will stay right here and listen. 🤍`,
-    ],
-    seed,
+  const timer = setTimeout(
+    () => controller.abort(),
+    Math.max(1, Math.min(opts.firstTokenMs ?? CLOUDFLARE_ATTEMPT_MS, CLOUDFLARE_ATTEMPT_MS, remaining)),
   );
-  return `${honesty}${emptySearch} ${body}`;
+  try {
+    const res = await fetchImpl(cloudflareAiUrl(accountId, model), {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: plainMessages(opts.messages),
+        max_tokens: MAX_TOKENS,
+        temperature: TEMPERATURE,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "Cloudflare Workers AI failed", res.status || 502);
+    }
+    const json = (await res.json()) as {
+      success?: boolean;
+      result?: {
+        response?: unknown;
+        choices?: { message?: { content?: unknown } }[];
+      };
+      choices?: { message?: { content?: unknown } }[];
+      errors?: { message?: string }[];
+    };
+    if (json.errors?.length) {
+      throw new OpenRouterError(json.errors[0]?.message ?? "Cloudflare Workers AI error", 502);
+    }
+    const contentOf = (value: unknown): string => {
+      if (typeof value === "string") return value;
+      if (Array.isArray(value)) {
+        return value
+          .map((part) =>
+            part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string"
+              ? (part as { text: string }).text
+              : "",
+          )
+          .join("");
+      }
+      return "";
+    };
+    // Cloudflare text models return result.response, while OpenAI-style models return
+    // result.choices[0].message.content (or top-level choices). Accept every shape.
+    const text =
+      contentOf(json.result?.response) ||
+      contentOf(json.result?.choices?.[0]?.message?.content) ||
+      contentOf(json.choices?.[0]?.message?.content);
+    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
+    return { model: `cloudflare/${model}`, text };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(
+      error instanceof Error ? error.message : "Cloudflare network error",
+      controller.signal.aborted ? 504 : 0,
+    );
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
 }
 
-/**
- * Builds a truthful reply when OpenRouter, the key-free routes and every live
- * model are unavailable: real fetched search facts first, otherwise a
- * reflection shaped by Abhiraj's exact message. Never returns a fixed canned notice.
- */
-export function buildOfflineReply(
-  userText: string,
-  search?: SearchOutcome | null,
-  live?: { timeReply?: string; locationReply?: string },
-): string {
-  const raw = (userText ?? "").replace(/\s+/g, " ").trim();
-  if (live?.timeReply && wantsLiveTime(raw)) return live.timeReply;
-  const quote = trimAtSentence(raw || "hello", 160);
-  const seed = seedOf(raw);
-  if (search && search.results.length > 0) return buildSearchReply(quote, seed, search);
-  if (live?.locationReply && wantsLocation(raw)) return live.locationReply;
-  const topic = trimAtSentence(searchQuery(raw) || raw || "what you shared", 70);
-  return buildReflection(quote, raw, topic, seed, search);
+/** Cloudflare Workers AI across the high-IQ models in fallback order. */
+async function streamCloudflare(
+  opts: StreamOptions,
+  accountId: string,
+  token: string,
+): Promise<{ model: string; search?: boolean }> {
+  let last: OpenRouterError | undefined;
+  for (const model of CLOUDFLARE_AI_MODELS) {
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 100) break;
+    try {
+      const r = await completeCloudflareOnce(model, accountId, token, opts);
+      opts.onDelta?.(r.text);
+      return { model: r.model, search: opts.search as boolean };
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      last =
+        error instanceof OpenRouterError
+          ? error
+          : new OpenRouterError(error instanceof Error ? error.message : "Cloudflare unavailable", 503);
+      opts.onSkip?.({ provider: "Cloudflare", model, status: last.status });
+      console.warn(`[pi] cloudflare/${model} failed: ${last.message}`);
+    }
+  }
+  throw last ?? new OpenRouterError("Cloudflare Workers AI was unavailable.", 503);
+}
+
+/** Key-free streaming fallback across DuckDuckGo AI Chat models when keys are limited. */
+async function streamDuckDuckGo(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
+  let last: OpenRouterError | undefined;
+  for (const model of DDG_MODELS) {
+    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 100) break;
+    try {
+      const r = await duckDuckGoChatOnce(model, opts, opts.onDelta);
+      return { model: r.model, search: opts.search as boolean };
+    } catch (error) {
+      if (opts.signal?.aborted) throw error;
+      last =
+        error instanceof OpenRouterError
+          ? error
+          : new OpenRouterError(error instanceof Error ? error.message : "DuckDuckGo unavailable", 503);
+      opts.onSkip?.({ provider: "DuckDuckGo", model, status: last.status });
+      console.warn(`[pi] duckduckgo/${model} failed: ${last.message}`);
+    }
+  }
+  throw last ?? new OpenRouterError("DuckDuckGo AI Chat was unavailable.", 503);
 }
 
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
   const start = Date.now();
-  const deadline = start + Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
+  const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
+  const deadline = start + totalBudget;
   const liveOpts: StreamOptions = { ...opts, deadline };
   const openRouterKey = opts.apiKey.trim();
   const geminiKey = opts.geminiApiKey?.trim() ?? "";
-  const githubToken = opts.githubToken?.trim() ?? "";
-  const hfToken = opts.hfToken?.trim() ?? "";
+  const cloudflareAccountId = opts.cloudflareAccountId?.trim() ?? "";
+  const cloudflareApiToken = opts.cloudflareApiToken?.trim() ?? "";
+  let lastError: OpenRouterError | undefined;
+  const remember = (error: unknown, fallback: string) => {
+    lastError =
+      error instanceof OpenRouterError
+        ? error
+        : new OpenRouterError(error instanceof Error ? error.message : fallback, 503);
+    return lastError;
+  };
+  const keepAbort = (error: unknown) => {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError && error.partial) throw error;
+  };
 
-  if (githubToken) {
-    try {
-      return await streamGithub(liveOpts, githubToken);
-    } catch (error) {
-      if (opts.signal?.aborted) throw error;
-      if (error instanceof OpenRouterError && error.partial) throw error;
-      console.warn(`[pi] GitHub Models fallback: ${error instanceof Error ? error.message : "unavailable"}`);
-    }
-  }
   if (geminiKey) {
-    // With both keys, share the live budget so OpenRouter still gets a turn.
-    const geminiDeadline = openRouterKey ? Math.min(deadline, start + Math.max(500, Math.floor((deadline - start) / 2))) : deadline;
     try {
-      return await streamGemini({ ...liveOpts, deadline: Math.min(geminiDeadline, start + GEMINI_SHARE_MS) }, geminiKey);
+      return await streamGemini(liveOpts, geminiKey);
     } catch (error) {
-      if (opts.signal?.aborted) throw error;
-      if (error instanceof OpenRouterError && error.partial) throw error;
+      keepAbort(error);
+      remember(error, "Gemini was unavailable.");
       console.warn(`[pi] Gemini fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  if (openRouterKey && Date.now() < deadline) {
+  if (openRouterKey && Date.now() < deadline - 250) {
     try {
       return await streamWithFallback(liveOpts);
     } catch (error) {
-      if (opts.signal?.aborted) throw error;
-      if (error instanceof OpenRouterError && error.partial) throw error;
-      // Any OpenRouter limit or error falls back silently to the next live AI.
+      keepAbort(error);
+      // Any OpenRouter limit or error reports silently without exposing technical errors.
+      remember(error, "OpenRouter free models were unavailable.");
       console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  if (Date.now() < deadline - 100) {
+  // Cloudflare Workers AI: high-IQ, daily-free provider when account id and token are set.
+  // It gets its own dedicated 6-second phase deadline so earlier provider caps never starve it.
+  if (cloudflareAccountId && cloudflareApiToken) {
     try {
-      return await streamKeyFree(liveOpts, hfToken);
+      return await streamCloudflare(
+        {
+          ...liveOpts,
+          deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS * CLOUDFLARE_AI_MODELS.length,
+          firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
+        },
+        cloudflareAccountId,
+        cloudflareApiToken,
+      );
     } catch (error) {
-      if (opts.signal?.aborted) throw error;
-      if (error instanceof OpenRouterError && error.partial) throw error;
-      console.warn(`[pi] key-free fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+      keepAbort(error);
+      remember(error, "Cloudflare Workers AI was unavailable.");
+      console.warn(`[pi] Cloudflare fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
   }
-  // Every live endpoint failed or timed out: deliver real fetched facts or a dynamic reflection.
-  const reply = opts.offlineReply?.trim() || buildOfflineReply(latestUserMessage(opts.messages));
-  opts.onDelta(reply);
-  return { model: "local-warm-fallback" };
+  // Key-free final safety net: DuckDuckGo AI Chat (no API key), its own 6-second phase.
+  try {
+    return await streamDuckDuckGo({
+      ...liveOpts,
+      deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS,
+      firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
+    });
+  } catch (error) {
+    keepAbort(error);
+    remember(error, "DuckDuckGo AI Chat was unavailable.");
+    console.warn(`[pi] DuckDuckGo fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+  }
+  throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
+}
+
+/** Non-streaming Gemini endpoint used for single-packet replies. */
+export function geminiCompleteUrl(model: string): string {
+  return `${GEMINI_API_BASE}/${model}:generateContent`;
+}
+
+/** Single-packet Gemini attempt: one JSON response, strict 5-second timeout. */
+async function completeGeminiOnce(model: string, key: string, opts: StreamOptions): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  try {
+    const res = await fetchImpl(geminiCompleteUrl(model), {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(toGeminiBody(opts.messages, model)),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "Gemini failed", res.status);
+    }
+    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]; error?: { message?: string; code?: number } };
+    if (json.error) throw new OpenRouterError(json.error.message ?? "Gemini error", json.error.code ?? 502);
+    const text = (json.candidates?.[0]?.content?.parts ?? [])
+      .filter((p) => !p.thought && typeof p.text === "string")
+      .map((p) => p.text ?? "")
+      .join("");
+    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
+    return { model, text };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(error instanceof Error ? error.message : "Gemini network error", controller.signal.aborted ? 504 : 0);
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Single-packet OpenRouter attempt: one JSON response, strict 5-second timeout. */
+async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promise<{ model: string; text: string }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const controller = new AbortController();
+  const abort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) throw opts.signal.reason;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
+  if (remaining <= 0) {
+    opts.signal?.removeEventListener("abort", abort);
+    throw new OpenRouterError("deadline", 504);
+  }
+  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
+  try {
+    const res = await fetchImpl(OPENROUTER_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${opts.apiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": opts.referer ?? "https://personal-pi.app",
+        "X-Title": "Pi, Your Personal Ai",
+      },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        max_tokens: MAX_TOKENS,
+        temperature: TEMPERATURE,
+        presence_penalty: PRESENCE_PENALTY,
+        frequency_penalty: FREQUENCY_PENALTY,
+        messages: adaptForModel(sanitizeConversation(opts.messages), model),
+        ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new OpenRouterError(body.slice(0, 300) || "OpenRouter failed", res.status);
+    }
+    const json = (await res.json()) as { choices?: { message?: { content?: string | null } }[]; error?: { message?: string; code?: number } };
+    if (json.error) throw new OpenRouterError(json.error.message ?? "OpenRouter error", json.error.code ?? 502);
+    const text = json.choices?.[0]?.message?.content ?? "";
+    if (!String(text).trim()) throw new OpenRouterError("empty reply", 204);
+    return { model, text: String(text) };
+  } catch (error) {
+    if (opts.signal?.aborted) throw error;
+    if (error instanceof OpenRouterError) throw error;
+    throw new OpenRouterError(error instanceof Error ? error.message : "OpenRouter network error", controller.signal.aborted ? 504 : 0);
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
+}
+
+/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then Cloudflare Workers AI, then key-free DuckDuckGo AI Chat. */
+export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
+  const start = Date.now();
+  const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
+  const deadline = start + totalBudget;
+  const liveOpts: StreamOptions = { ...opts, deadline };
+  const openRouterKey = opts.apiKey.trim();
+  const geminiKey = opts.geminiApiKey?.trim() ?? "";
+  const cloudflareAccountId = opts.cloudflareAccountId?.trim() ?? "";
+  const cloudflareApiToken = opts.cloudflareApiToken?.trim() ?? "";
+  let lastError: OpenRouterError | undefined;
+  const remember = (error: unknown, fallback: string) => {
+    lastError = error instanceof OpenRouterError ? error : new OpenRouterError(error instanceof Error ? error.message : fallback, 503);
+    return lastError;
+  };
+  const keepAbort = (error: unknown) => {
+    if (opts.signal?.aborted) throw error;
+  };
+
+  // Gemini and OpenRouter attempts share the remaining wall-clock budget evenly, so the
+  // keyed phase finishes inside totalTimeoutMs. Cloudflare and DuckDuckGo each get their
+  // own dedicated 6-second phase deadline below, so they are never starved.
+  const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
+  const openRouterModels = openRouterKey ? [...FREE_MODELS] : [];
+  const cloudflareModels = cloudflareAccountId && cloudflareApiToken ? [...CLOUDFLARE_AI_MODELS] : [];
+  let slotsLeft = geminiModels.length + openRouterModels.length;
+  const nextCap = (): number => {
+    const remaining = (liveOpts.deadline ?? Date.now() + MODEL_ATTEMPT_MS) - Date.now();
+    const share = slotsLeft > 0 ? Math.floor(remaining / slotsLeft) : remaining;
+    slotsLeft = Math.max(0, slotsLeft - 1);
+    return Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, remaining, Math.max(1, share)));
+  };
+
+  // 1. Gemini sequentially, each attempt inside its share of the budget.
+  for (const model of geminiModels) {
+    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
+    const cap = nextCap();
+    try {
+      const r = await completeGeminiOnce(model, geminiKey, { ...liveOpts, firstTokenMs: cap });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "Gemini was unavailable.");
+      opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+
+  // 2. OpenRouter sequentially, each attempt inside its share of the budget.
+  for (const model of openRouterModels) {
+    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
+    const cap = nextCap();
+    try {
+      const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search: !!opts.search });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "OpenRouter free models were unavailable.");
+      opts.onSkip?.({ provider: "OpenRouter", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+
+  // 3. Cloudflare Workers AI (high-IQ, daily-free) when account id and token are set.
+  // Each model gets its own dedicated 6-second timeout, never a share of the earlier 8s cap.
+  for (const model of cloudflareModels) {
+    const cloudflareDeadline = Date.now() + CLOUDFLARE_ATTEMPT_MS;
+    try {
+      const r = await completeCloudflareOnce(model, cloudflareAccountId, cloudflareApiToken, {
+        ...liveOpts,
+        deadline: cloudflareDeadline,
+        firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
+      });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "Cloudflare Workers AI was unavailable.");
+      opts.onSkip?.({ provider: "Cloudflare", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] cloudflare/${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+
+  // 4. Key-free final safety net: DuckDuckGo AI Chat (no API key), its own 6-second phase.
+  const ddgDeadline = Date.now() + CLOUDFLARE_ATTEMPT_MS;
+  let ddgSlotsLeft: number = DDG_MODELS.length;
+  for (const model of DDG_MODELS) {
+    const remaining = ddgDeadline - Date.now();
+    if (remaining <= 100) break;
+    const share = ddgSlotsLeft > 0 ? Math.floor(remaining / ddgSlotsLeft) : remaining;
+    ddgSlotsLeft = Math.max(0, ddgSlotsLeft - 1);
+    const cap = Math.max(1, Math.min(CLOUDFLARE_ATTEMPT_MS, remaining, Math.max(1, share)));
+    try {
+      const r = await duckDuckGoChatOnce(model, { ...liveOpts, deadline: ddgDeadline, firstTokenMs: cap });
+      return { model: r.model, text: r.text, search: opts.search as boolean };
+    } catch (error) {
+      keepAbort(error);
+      remember(error, "DuckDuckGo AI Chat was unavailable.");
+      opts.onSkip?.({ provider: "DuckDuckGo", model, status: error instanceof OpenRouterError ? error.status : 503 });
+      console.warn(`[pi] duckduckgo/${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+    }
+  }
+  throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }

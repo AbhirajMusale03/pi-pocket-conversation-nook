@@ -189,33 +189,48 @@ export function selectMemoryContext(memories: Memory[], query: string, budget = 
   let used = (out[0]?.text.length ?? 0);
   const total = memories.reduce((s, m) => s + m.text.length, 0);
   if (total + used <= budget) {
-    for (const m of memories) out.push({ name: m.name, text: m.text });
+    for (const m of memories) {
+      const image = m.sourceUrl && m.sourceType?.startsWith("image/") ? m.sourceUrl : "";
+      out.push(image ? { name: m.name, text: m.text, image } : { name: m.name, text: m.text });
+    }
     return out;
   }
   const terms = queryTerms(query);
-  const scored: { name: string; text: string; score: number; idx: number }[] = [];
+  const scored: { name: string; text: string; score: number; idx: number; image?: string }[] = [];
   for (const m of memories) {
     const { chunks, lower } = chunksOf(m);
+    const image = m.sourceUrl && m.sourceType?.startsWith("image/") ? m.sourceUrl : "";
     lower.forEach((hay, idx) => {
       let score = 0;
       for (const t of terms) {
         const n = countOf(hay, t);
         if (n) score += (1 + Math.log(1 + n)) * (t.length > 5 ? 1.5 : 1);
       }
-      if (score > 0) scored.push({ name: `${m.name} (part ${idx + 1} of ${chunks.length})`, text: chunks[idx] ?? "", score, idx });
+      if (score > 0) {
+        const entry: { name: string; text: string; score: number; idx: number; image?: string } = {
+          name: `${m.name} (part ${idx + 1} of ${chunks.length})`,
+          text: chunks[idx] ?? "",
+          score,
+          idx,
+        };
+        if (image) entry.image = image;
+        scored.push(entry);
+      }
     });
   }
   scored.sort((a, b) => b.score - a.score);
   for (const s of scored) {
     if (used + s.text.length > budget) continue;
     used += s.text.length;
-    out.push({ name: s.name, text: s.text });
+    out.push(s.image ? { name: s.name, text: s.text, image: s.image } : { name: s.name, text: s.text });
   }
   // Nothing matched: give Pi the opening of the newest file so he still feels its world.
   if (out.length === 1) {
     const first = memories[0];
     if (!first) return out;
-    out.push({ name: `${first.name} (opening)`, text: first.text.slice(0, Math.min(6000, budget - used)) });
+    const image = first.sourceUrl && first.sourceType?.startsWith("image/") ? first.sourceUrl : "";
+    const opening = first.text.slice(0, Math.min(6000, budget - used));
+    out.push(image ? { name: `${first.name} (opening)`, text: opening, image } : { name: `${first.name} (opening)`, text: opening });
   }
   return out;
 }
