@@ -176,7 +176,8 @@ describe("Pi model fallback", () => {
         onSkip: (skip) => skipped.push(skip),
       }),
     ).rejects.toBeInstanceOf(OpenRouterError);
-    expect(urls.some((u) => u.includes("duckduckgo"))).toBe(false);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.every((u) => u.startsWith(GEMINI_API_BASE) || u === OPENROUTER_URL || u.includes("/ai/run/"))).toBe(true);
     expect(new Set(skipped.map((s) => s.provider))).toEqual(new Set(["Gemini", "OpenRouter", "Cloudflare"]));
   });
 
@@ -743,27 +744,6 @@ describe("Pi web search", () => {
     expect(out.results[0]?.url).toBe("https://en.wikipedia.org/wiki/Mobile_Legends:_Bang_Bang");
   });
 
-  it("reads DuckDuckGo Instant Answer JSON including related topics", async () => {
-    const fetchImpl = (async (url: unknown) => {
-      const u = String(url);
-      if (u.includes("api.duckduckgo.com")) {
-        expect(u).toContain("no_html=1");
-        expect(u).toContain("format=json");
-        return Response.json({
-          Heading: "Ladakh",
-          AbstractText: "Ladakh is a cold desert union territory.",
-          AbstractURL: "https://en.wikipedia.org/wiki/Ladakh",
-          RelatedTopics: [{ Text: "Ladakh travel guide - snowy passes", FirstURL: "https://example.org/ladakh-travel" }],
-        });
-      }
-      return Response.json({});
-    }) as typeof fetch;
-    const out = await webSearch("Ladakh", { fetchImpl });
-    expect(out.results.map((r) => r.url)).toContain("https://en.wikipedia.org/wiki/Ladakh");
-    expect(out.results.map((r) => r.url)).toContain("https://example.org/ladakh-travel");
-    expect(out.results.find((r) => r.url === "https://example.org/ladakh-travel")?.snippet).toContain("snowy passes");
-  });
-
   it("discards Google sorry/captcha pages and falls back to clean Bing-via-Jina results", async () => {
     const target = "https://mobile-legends.fandom.com/wiki/Dyrroth";
     const bingWrapped = `https://www.bing.com/ck/a?!&&p=abc&u=a1${btoa(target).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}&ntb=1`;
@@ -892,7 +872,7 @@ describe("Pi web search", () => {
     expect(searchNote(out)).toContain("Ladakh in winter");
   });
 
-  it("collects Google, Google News, DuckDuckGo, Wikipedia and Fandom and filters Spanish spam", async () => {
+  it("collects Google, Google News, Wikipedia and Fandom and filters Spanish spam", async () => {
     const urls: string[] = [];
     const fetchImpl = (async (url: unknown) => {
       const u = String(url);
@@ -906,12 +886,6 @@ describe("Pi web search", () => {
       if (u.includes("news.google.com/rss/search")) {
         return new Response(
           `<rss><channel><item><title>Dyrroth new skin announced</title><link>https://news.google.com/rss/articles/dyrroth</link><description>Dyrroth returns in a new Mobile Legends event.</description></item></channel></rss>`,
-          { status: 200 },
-        );
-      }
-      if (u.includes("html.duckduckgo.com/html")) {
-        return new Response(
-          "Markdown Content:\n[Duck Lore](https://duck.example/dyrroth)\nDyrroth leads the Abyss and fights in Mobile Legends.\n",
           { status: 200 },
         );
       }
@@ -934,9 +908,7 @@ describe("Pi web search", () => {
     expect(out.query).toBe("Dyrroth Mobile Legends Bang Bang");
     expect(urls.some((u) => u.includes("google.com/search") && u.includes("hl=en&gl=in"))).toBe(true);
     expect(urls.some((u) => u.includes("news.google.com/rss/search") && u.includes("hl=en-IN&gl=IN&ceid=IN:en"))).toBe(true);
-    expect(urls.some((u) => u.includes("html.duckduckgo.com/html"))).toBe(true);
     expect(urls.some((u) => u.includes("mobile-legends.fandom.com/api.php"))).toBe(true);
-    expect(urls.some((u) => u.includes("api.duckduckgo.com"))).toBe(true);
 
     const fandomResult = out.results.find((r) => r.source === "mobile-legends.fandom.com");
     expect(fandomResult?.snippet).toContain("Prince of the Abyss");
