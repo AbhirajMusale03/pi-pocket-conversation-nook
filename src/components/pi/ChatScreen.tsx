@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Paperclip, RotateCcw, Settings } from "lucide-react";
+import { Paperclip, Plus, RotateCcw, Settings } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -34,10 +34,11 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
-import { HISTORY_LIMIT, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { HISTORY_LIMIT, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { requestLiveLocation } from "@/lib/pi/location-client";
 import { memoryContext } from "@/lib/pi/memory-client";
+import { CUSTOM_INSTRUCTIONS_MAX_CHARS } from "@/lib/pi/preferences";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
 import {
   addMemories,
@@ -439,7 +440,7 @@ function cleanPiMessages(messages: PiUIMessage[]): PiUIMessage[] {
 
 /** Sends the whole thread compactly (full history so Pi can build its #1-to-now timeline), merges consecutive same-role turns, and caps each message. */
 function compactWireMessages(messages: WireMessage[], limit: number): WireMessage[] {
-  const recent = stripFailedTurns(messages).slice(-limit);
+  const recent = stripFailedTurns(messages).filter((message) => !isStaleRefusalTurn(message)).slice(-limit);
   const merged: WireMessage[] = [];
   recent.forEach((message, index) => {
     const fromEnd = recent.length - 1 - index;
@@ -632,7 +633,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 name: String(memory.name ?? "").slice(0, 80),
                 text: String(memory.text ?? "").slice(0, 120),
               })),
-              instructions: String(current.instructions ?? "").slice(0, 180),
+              instructions: String(current.instructions ?? "").slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS),
               model: current.model,
               styleImages,
               memoryImages,
@@ -1074,12 +1075,33 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause, releaseAutoScroll, clearError],
   );
 
+  const startNewThread = useCallback(() => {
+    if (busy) return;
+    void navigate({ to: "/chat/$threadId", params: { threadId: `thread-${nanoid(10)}` } });
+  }, [busy, navigate]);
+
   return (
     <div
       className="pi-sanctuary dark parchment-wash flex h-dvh flex-col"
       style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
       <SanctuaryBackdrop />
+
+      <header
+        className="relative z-30 flex items-center px-4"
+        style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+      >
+        <button
+          type="button"
+          onClick={startNewThread}
+          disabled={busy}
+          aria-label="+ New Thread"
+          title="Start a new thread — all old threads stay safe"
+          className="flex items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.22)] bg-[rgba(7,11,24,0.5)] px-3 py-1.5 text-xs font-medium tracking-wide text-[#FFF0C8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.45)] hover:text-[#FFE9A8] disabled:opacity-50"
+        >
+          <Plus className="size-3.5" /> New Thread
+        </button>
+      </header>
 
       <button
         type="button"

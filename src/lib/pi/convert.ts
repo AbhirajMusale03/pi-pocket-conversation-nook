@@ -31,6 +31,10 @@ export const REPETITIVE_HISTORY_PATTERN =
 /** Short error notices that must never be sent back to a model as an assistant turn. */
 export const FAILED_REPLY_PATTERN =
   /^\s*(?:connection (?:failed|stopped)\.?|pi couldn'?t reply just now\.?|http \d{3})\s*$/i;
+
+/** Old assistant refusal templates that must never travel back to the model as examples. */
+export const STALE_REFUSAL_PATTERN =
+  /^\s*(?:i['’]?m sorry,?\s*)?(?:but\s+)?i\s+(?:cannot|can['’]?t|can not|am unable to|won['’]?t)\s+(?:create|write|generate|produce|make|provide|continue|assist|help|engage|depict|describe|show)[\s\S]{0,200}?\b(?:content|scene|story|romance|intimacy|material|request|prompt|this|that)\b/i;
 const RAW_HTML_PATTERN = /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i;
 
 function wireText(message: WireMessage): string {
@@ -38,6 +42,11 @@ function wireText(message: WireMessage): string {
     .map((part) => (part.type === "text" && typeof part["text"] === "string" ? part["text"] : ""))
     .join("\n")
     .trim();
+}
+
+/** True for an old assistant refusal message that must not travel back to the model. */
+export function isStaleRefusalTurn(message: WireMessage): boolean {
+  return message.role === "assistant" && STALE_REFUSAL_PATTERN.test(wireText(message));
 }
 
 /** True when a turn is an empty or failed error turn that must not travel to the model. */
@@ -65,7 +74,9 @@ export function cleanThreadHistory(messages: readonly unknown[]): WireMessage[] 
   const clean = normalizeWireMessages(messages).filter((message) => {
     if (isFailedWireTurn(message)) return false;
     if (message.role !== "assistant") return true;
-    return !REPETITIVE_HISTORY_PATTERN.test(wireText(message));
+    const text = wireText(message);
+    if (isStaleRefusalTurn(message)) return false;
+    return !REPETITIVE_HISTORY_PATTERN.test(text);
   });
   return normalizeWireMessages(clean).slice(-HISTORY_LIMIT);
 }

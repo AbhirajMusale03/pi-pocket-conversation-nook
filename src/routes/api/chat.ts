@@ -103,7 +103,7 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
 
 /** Whole request payload cap (chars) so HTTP 413 Payload Too Large never happens. */
 const MAX_CHAT_PAYLOAD_CHARS = 3_700;
-const MAX_SYSTEM_PROMPT_CHARS = 2_650;
+const MAX_SYSTEM_PROMPT_CHARS = 3_200;
 
 /**
  * Keeps the outgoing model request tiny: base system prompt <= 1,800 chars (plus the compact
