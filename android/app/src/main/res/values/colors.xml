@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cosmic_bg">#07070D</color>
+    <color name="ic_launcher_background">#07070D</color>
+    <color name="gold_light">#FFF3C4</color>
+    <color name="gold">#F6C667</color>
+    <color name="gold_deep">#3B2606</color>
+</resources>

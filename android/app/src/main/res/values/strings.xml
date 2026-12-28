@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pi, Your Personal Ai</string>
+    <string name="update_banner_default">New Native App Update Available — Tap to Download &amp; Update</string>
+    <string name="update_banner_downloading">Downloading update…</string>
+    <string name="update_banner_wait">Preparing update…</string>
+    <string name="update_banner_close">Dismiss update notice</string>
+</resources>
