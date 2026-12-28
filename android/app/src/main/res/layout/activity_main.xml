@@ -3,19 +3,21 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/cosmic_bg">
+    android:background="@color/cosmic_background">
 
     <WebView
-        android:id="@+id/web_view"
+        android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/cosmic_bg" />
+        android:background="@color/cosmic_background" />
 
     <include
-        android:id="@+id/update_banner"
-        layout="@layout/view_update_banner"
+        android:id="@+id/updateBanner"
+        layout="@layout/update_banner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
-        android:layout_marginTop="10dp" />
+        android:layout_gravity="top"
+        android:layout_margin="8dp"
+        android:visibility="gone" />
+
 </FrameLayout>

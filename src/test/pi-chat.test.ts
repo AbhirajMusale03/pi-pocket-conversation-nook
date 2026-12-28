@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { FRESH_PAGE_LABEL, freshPageStart, isFreshPageDivider, recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, DDG_CHAT_URL, DDG_MODELS, DDG_STATUS_URL, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
@@ -158,27 +158,27 @@ describe("Pi model fallback", () => {
     expect(text).toBe("Still here 🤍");
   });
 
-  it("falls back to key-free DuckDuckGo AI Chat when every keyed model hits a limit", async () => {
-    const ddgModels: string[] = [];
-    const impl = (async (url: unknown, init?: RequestInit) => {
-      const u = String(url);
-      if (u === DDG_STATUS_URL) return new Response("", { status: 200, headers: { "x-vqd-4": "vqd-token" } });
-      if (u === DDG_CHAT_URL) {
-        ddgModels.push(JSON.parse(String(init?.body)).model as string);
-        const body = `data: ${JSON.stringify({ message: "Still " })}\n\ndata: ${JSON.stringify({ message: "here 🤍" })}\n\ndata: [DONE]\n\n`;
-        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-      }
+  it("uses only the three keyed providers and never calls a key-free fallback", async () => {
+    const urls: string[] = [];
+    const impl = (async (url: unknown) => {
+      urls.push(String(url));
       return new Response("busy", { status: 429 });
     }) as typeof fetch;
-    const result = await completeWithBackup({
-      ...base,
-      geminiApiKey: "AIzaTestKey123",
-      fetchImpl: impl,
-      totalTimeoutMs: 5_000,
-    });
-    expect(ddgModels).toEqual([DDG_MODELS[0]]);
-    expect(result.model).toBe(`duckduckgo/${DDG_MODELS[0]}`);
-    expect(result.text).toBe("Still here 🤍");
+    const skipped: { provider: string; model: string; status: number }[] = [];
+    await expect(
+      completeWithBackup({
+        ...base,
+        geminiApiKey: "AIzaTestKey123",
+        cloudflareAccountId: "acc123",
+        cloudflareApiToken: "cf-token",
+        fetchImpl: impl,
+        totalTimeoutMs: 5_000,
+        onSkip: (skip) => skipped.push(skip),
+      }),
+    ).rejects.toBeInstanceOf(OpenRouterError);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.every((u) => u.startsWith(GEMINI_API_BASE) || u === OPENROUTER_URL || u.includes("/ai/run/"))).toBe(true);
+    expect(new Set(skipped.map((s) => s.provider))).toEqual(new Set(["Gemini", "OpenRouter", "Cloudflare"]));
   });
 
   it("falls back to Cloudflare Workers AI when Gemini and OpenRouter hit limits", async () => {
@@ -286,6 +286,31 @@ describe("Pi model fallback", () => {
     expect(cleaned).toHaveLength(1);
     expect(cleaned[0]?.role).toBe("user");
     expect(cleaned[0]?.parts.map((part) => part["text"])).toEqual(["old question", "are you there?", "hello again"]);
+  });
+
+  it("keeps old chapter messages above a Fresh Page divider away from the model", () => {
+    const divider = {
+      id: "fresh-page-test1",
+      role: "system" as const,
+      parts: [{ type: "text", text: FRESH_PAGE_LABEL }],
+    };
+    const thread: WireMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "old chapter question" }] },
+      { role: "assistant", parts: [{ type: "text", text: "I'm sorry, but I cannot create that scene." }] },
+      divider,
+      { role: "user", parts: [{ type: "text", text: "fresh page hello" }] },
+    ];
+    expect(isFreshPageDivider(divider)).toBe(true);
+    expect(isFreshPageDivider(thread[0])).toBe(false);
+    expect(freshPageStart(thread).map((m) => m.role)).toEqual(["user"]);
+    const clean = recentCleanHistory(thread, 10);
+    expect(clean).toHaveLength(1);
+    expect(clean[0]?.parts.map((p) => p["text"])).toEqual(["fresh page hello"]);
+    const sent = toChatMessages(clean, "system prompt");
+    expect(JSON.stringify(sent)).not.toContain("old chapter question");
+    // The divider itself is never stripped while cleaning failed turns.
+    const kept = stripFailedTurns(thread);
+    expect(kept.some((m) => isFreshPageDivider(m))).toBe(true);
   });
 
   it("drops failed connection turns from recent server history", () => {
@@ -744,27 +769,6 @@ describe("Pi web search", () => {
     expect(out.results[0]?.url).toBe("https://en.wikipedia.org/wiki/Mobile_Legends:_Bang_Bang");
   });
 
-  it("reads DuckDuckGo Instant Answer JSON including related topics", async () => {
-    const fetchImpl = (async (url: unknown) => {
-      const u = String(url);
-      if (u.includes("api.duckduckgo.com")) {
-        expect(u).toContain("no_html=1");
-        expect(u).toContain("format=json");
-        return Response.json({
-          Heading: "Ladakh",
-          AbstractText: "Ladakh is a cold desert union territory.",
-          AbstractURL: "https://en.wikipedia.org/wiki/Ladakh",
-          RelatedTopics: [{ Text: "Ladakh travel guide - snowy passes", FirstURL: "https://example.org/ladakh-travel" }],
-        });
-      }
-      return Response.json({});
-    }) as typeof fetch;
-    const out = await webSearch("Ladakh", { fetchImpl });
-    expect(out.results.map((r) => r.url)).toContain("https://en.wikipedia.org/wiki/Ladakh");
-    expect(out.results.map((r) => r.url)).toContain("https://example.org/ladakh-travel");
-    expect(out.results.find((r) => r.url === "https://example.org/ladakh-travel")?.snippet).toContain("snowy passes");
-  });
-
   it("discards Google sorry/captcha pages and falls back to clean Bing-via-Jina results", async () => {
     const target = "https://mobile-legends.fandom.com/wiki/Dyrroth";
     const bingWrapped = `https://www.bing.com/ck/a?!&&p=abc&u=a1${btoa(target).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}&ntb=1`;
@@ -893,7 +897,7 @@ describe("Pi web search", () => {
     expect(searchNote(out)).toContain("Ladakh in winter");
   });
 
-  it("collects Google, Google News, DuckDuckGo, Wikipedia and Fandom and filters Spanish spam", async () => {
+  it("collects Google, Google News, Wikipedia and Fandom and filters Spanish spam", async () => {
     const urls: string[] = [];
     const fetchImpl = (async (url: unknown) => {
       const u = String(url);
@@ -907,12 +911,6 @@ describe("Pi web search", () => {
       if (u.includes("news.google.com/rss/search")) {
         return new Response(
           `<rss><channel><item><title>Dyrroth new skin announced</title><link>https://news.google.com/rss/articles/dyrroth</link><description>Dyrroth returns in a new Mobile Legends event.</description></item></channel></rss>`,
-          { status: 200 },
-        );
-      }
-      if (u.includes("html.duckduckgo.com/html")) {
-        return new Response(
-          "Markdown Content:\n[Duck Lore](https://duck.example/dyrroth)\nDyrroth leads the Abyss and fights in Mobile Legends.\n",
           { status: 200 },
         );
       }
@@ -935,9 +933,7 @@ describe("Pi web search", () => {
     expect(out.query).toBe("Dyrroth Mobile Legends Bang Bang");
     expect(urls.some((u) => u.includes("google.com/search") && u.includes("hl=en&gl=in"))).toBe(true);
     expect(urls.some((u) => u.includes("news.google.com/rss/search") && u.includes("hl=en-IN&gl=IN&ceid=IN:en"))).toBe(true);
-    expect(urls.some((u) => u.includes("html.duckduckgo.com/html"))).toBe(true);
     expect(urls.some((u) => u.includes("mobile-legends.fandom.com/api.php"))).toBe(true);
-    expect(urls.some((u) => u.includes("api.duckduckgo.com"))).toBe(true);
 
     const fandomResult = out.results.find((r) => r.source === "mobile-legends.fandom.com");
     expect(fandomResult?.snippet).toContain("Prince of the Abyss");

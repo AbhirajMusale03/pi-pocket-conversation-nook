@@ -11,6 +11,14 @@ export type LiveLocation = {
   latitude: number;
   longitude: number;
   label?: string;
+  /** Readable neighborhood / taluka. */
+  area?: string;
+  /** Readable city or town. */
+  city?: string;
+  /** Readable state. */
+  state?: string;
+  /** Readable nearby landmarks. */
+  landmarks?: string[];
   source: LocationSource;
 };
 
@@ -18,7 +26,10 @@ export type LiveLocation = {
 export const DEFAULT_LOCATION: LiveLocation = {
   latitude: 18.9126,
   longitude: 73.92,
-  label: "Rajgurunagar (Khed), Pune district, Maharashtra, India",
+  label: "Uruli Kanchan / Baramati / Rajgurunagar, Pune region, Maharashtra, India",
+  area: "Rajgurunagar (Khed) / Uruli Kanchan / Baramati",
+  city: "Pune region",
+  state: "Maharashtra",
   source: "default",
 };
 
@@ -141,15 +152,21 @@ export function buildLocationContext(
       ? "live GPS from this device"
       : location.source === "ip"
         ? "network / IP city geolocation (approximate)"
-        : "Rajgurunagar (Khed), Pune, Maharashtra default (GPS and network location were unavailable)";
+        : "Uruli Kanchan / Baramati / Rajgurunagar, Pune, Maharashtra default (GPS and network location were unavailable)";
   const lines = [
     "[LIVE LOCATION & PLACES CONTEXT — real-time, refreshed for this message]",
     `Abhiraj's current location: ${label} (latitude ${location.latitude.toFixed(5)}, longitude ${location.longitude.toFixed(5)}). Source: ${sourceText}.`,
+    ...(location.area ? [`Neighborhood / taluka: ${location.area}.`] : []),
+    ...(location.city ? [`City / town: ${location.city}.`] : []),
+    ...(location.state ? [`State: ${location.state}.`] : []),
+    ...(location.landmarks && location.landmarks.length > 0
+      ? [`Nearby landmarks around him: ${location.landmarks.join(", ")}.`]
+      : []),
     `Google Maps pin for his location: ${googleMapsLocationUrl(location)}`,
   ];
   if (opts.placeQuery) lines.push(`Google Maps search link: ${googleMapsSearchUrl(`${opts.placeQuery} near ${label}`)}`);
   if (location.source === "default") {
-    lines.push("GPS and network location were not available, so treat this as his known home base near Rajgurunagar / Pune, Maharashtra, India.");
+    lines.push("GPS and network location were not available, so treat this as his known home base in the Uruli Kanchan / Baramati / Rajgurunagar region of Pune, Maharashtra, India.");
   }
   if (opts.places && opts.places.length > 0) {
     lines.push(
@@ -159,7 +176,7 @@ export function buildLocationContext(
     );
   }
   lines.push(
-    "When Abhiraj asks where he is, about nearby places, distances, directions, or any place on the map, answer confidently and accurately from this live location and the OpenStreetMap/Nominatim facts and Google Maps links provided. Keep the main chat reply clean and conversational: never paste raw URLs or a link list into the reply. The clickable Google Maps links appear inside the 🪷 View Pi's reflection pill under your message, so you can warmly tell him the map links are saved there. If his location came from IP or the Rajgurunagar/Pune default, say gently that it is approximate when exact precision matters.",
+    "When Abhiraj asks where he is, about nearby places, distances, directions, or any place on the map, answer confidently and accurately from this live location and the OpenStreetMap/Nominatim facts and Google Maps links provided. Even when he does not ask, you quietly know where he is: when it fits the moment, naturally mention his local surroundings, nearby landmarks, the current time of day, local weather or Google Maps place context like a loving older brother who lives nearby. Keep the main chat reply clean and conversational: never paste raw URLs or a link list into the reply. The clickable Google Maps links appear inside the 🪷 View Pi's reflection pill under your message, so you can warmly tell him the map links are saved there. If his location came from IP or the Uruli Kanchan / Baramati / Rajgurunagar default, say gently that it is approximate when exact precision matters.",
   );
   return lines.join("\n");
 }
@@ -173,11 +190,26 @@ export function sanitizeLocation(input: unknown): LiveLocation | null {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
   if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
   const rawLabel = typeof raw["label"] === "string" ? raw["label"].replace(/\s+/g, " ").trim().slice(0, 180) : "";
+  const cleanText = (value: unknown, max: number) =>
+    typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+  const area = cleanText(raw["area"], 80);
+  const city = cleanText(raw["city"], 80);
+  const state = cleanText(raw["state"], 80);
+  const landmarks = Array.isArray(raw["landmarks"])
+    ? raw["landmarks"]
+        .map((item) => cleanText(item, 80))
+        .filter((item) => item.length > 0)
+        .slice(0, 8)
+    : [];
   const source: LocationSource = raw["source"] === "ip" ? "ip" : raw["source"] === "default" ? "default" : "gps";
   return {
     latitude,
     longitude,
     ...(rawLabel ? { label: rawLabel } : {}),
+    ...(area ? { area } : {}),
+    ...(city ? { city } : {}),
+    ...(state ? { state } : {}),
+    ...(landmarks.length > 0 ? { landmarks } : {}),
     source,
   };
 }
@@ -266,27 +298,159 @@ export async function resolveLiveLocation(
   return fromIp ?? { ...DEFAULT_LOCATION };
 }
 
-/** OpenStreetMap Nominatim reverse geocode for a clean address. */
-export async function reverseGeocode(location: LiveLocation, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+export type ReverseGeocodeDetails = {
+  label: string;
+  area?: string;
+  city?: string;
+  state?: string;
+  landmarks: string[];
+};
+
+const reverseCache = new Map<string, { at: number; details: ReverseGeocodeDetails }>();
+const REVERSE_TTL_MS = 10 * 60 * 1000;
+const REVERSE_TIMEOUT_MS = 2000;
+
+function firstText(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.replace(/\s+/g, " ").trim()) {
+      return value.replace(/\s+/g, " ").trim();
+    }
+  }
+  return "";
+}
+
+/** Free, key-less BigDataCloud reverse geocode (city, neighborhood/taluka, state). */
+async function bigDataCloudReverse(
+  location: LiveLocation,
+  fetchImpl: typeof fetch,
+): Promise<{
+  city?: string;
+  locality?: string;
+  principalSubdivision?: string;
+  countryName?: string;
+  localityInfo?: { administrative?: Array<{ name?: string; adminLevel?: number }> };
+} | null> {
+  const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${location.latitude}&longitude=${location.longitude}&localityLanguage=en`;
+  return (await fetchJson(url, fetchImpl, REVERSE_TIMEOUT_MS)) as {
+    city?: string;
+    locality?: string;
+    principalSubdivision?: string;
+    countryName?: string;
+    localityInfo?: { administrative?: Array<{ name?: string; adminLevel?: number }> };
+  } | null;
+}
+
+/** Free OpenStreetMap Nominatim reverse geocode with a fast 2s cap. */
+async function nominatimReverse(
+  location: LiveLocation,
+  fetchImpl: typeof fetch,
+): Promise<{
+  display_name?: string;
+  address?: {
+    neighbourhood?: string;
+    suburb?: string;
+    village?: string;
+    town?: string;
+    city?: string;
+    county?: string;
+    state_district?: string;
+    state?: string;
+    postcode?: string;
+    country?: string;
+  };
+} | null> {
   const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=16&addressdetails=1&lat=${location.latitude}&lon=${location.longitude}`;
-  const data = (await fetchJson(url, fetchImpl, 3500)) as
-    | {
-        display_name?: string;
-        address?: { village?: string; town?: string; city?: string; suburb?: string; county?: string; state?: string; postcode?: string; country?: string };
-      }
+  return (await fetchJson(url, fetchImpl, REVERSE_TIMEOUT_MS)) as {
+    display_name?: string;
+    address?: {
+      neighbourhood?: string;
+      suburb?: string;
+      village?: string;
+      town?: string;
+      city?: string;
+      county?: string;
+      state_district?: string;
+      state?: string;
+      postcode?: string;
+      country?: string;
+    };
+  } | null;
+}
+
+/** Nearby landmark names around the point through free OpenStreetMap Overpass, capped at 2s. */
+async function nearbyLandmarks(location: LiveLocation, fetchImpl: typeof fetch): Promise<string[]> {
+  const around = `around:2500,${location.latitude.toFixed(4)},${location.longitude.toFixed(4)}`;
+  const query = `[out:json][timeout:2];(nwr(${around})[tourism~"^(attraction|viewpoint|museum|temple|zoo)$"];nwr(${around})[historic];nwr(${around})[amenity~"^(place_of_worship|marketplace)$"];nwr(${around})[railway=station];);out tags 12;`;
+  const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+  const data = (await fetchJson(url, fetchImpl, REVERSE_TIMEOUT_MS)) as
+    | { elements?: Array<{ tags?: { name?: string } }> }
     | null;
-  if (!data) return null;
-  const address = data.address ?? {};
+  if (!data || !Array.isArray(data.elements)) return [];
+  const names: string[] = [];
+  for (const element of data.elements) {
+    const name = firstText(element.tags?.name);
+    if (name && !names.includes(name)) names.push(name);
+    if (names.length >= 6) break;
+  }
+  return names;
+}
+
+/**
+ * Resolves readable city, neighborhood/taluka, state and nearby landmarks for a location.
+ * Calls BigDataCloud, OpenStreetMap Nominatim and Overpass in parallel with a 2 second cap
+ * each, so a slow network never delays a reply. Results stay cached for 10 minutes.
+ */
+export async function reverseGeocodeDetails(
+  location: LiveLocation,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ReverseGeocodeDetails | null> {
+  const key = `${location.latitude.toFixed(3)},${location.longitude.toFixed(3)}`;
+  const cached = reverseCache.get(key);
+  if (cached && Date.now() - cached.at < REVERSE_TTL_MS) return cached.details;
+  const [bdc, nom, landmarks] = await Promise.all([
+    bigDataCloudReverse(location, fetchImpl).catch(() => null),
+    nominatimReverse(location, fetchImpl).catch(() => null),
+    nearbyLandmarks(location, fetchImpl).catch(() => []),
+  ]);
+  const address = nom?.address ?? {};
+  const admin = bdc?.localityInfo?.administrative ?? [];
+  const taluka = admin.find((entry) => entry.adminLevel === 6 || entry.adminLevel === 5)?.name;
+  const area = firstText(
+    address.neighbourhood,
+    address.suburb,
+    address.village,
+    address.town,
+    bdc?.locality,
+    taluka,
+    admin[0]?.name,
+  );
+  const city = firstText(address.city, address.town, address.village, bdc?.city, bdc?.locality);
+  const state = firstText(address.state, bdc?.principalSubdivision);
+  const country = firstText(address.country, bdc?.countryName);
   const parts = [
-    address.village ?? address.town ?? address.suburb ?? address.city,
-    address.city && (address.village || address.town || address.suburb) ? address.city : "",
-    address.county,
-    address.state,
-    address.postcode,
-    address.country === "India" ? "India" : address.country,
+    area,
+    city && city !== area ? city : "",
+    address.county && address.county !== city ? address.county : "",
+    state,
+    country === "India" || !country ? "India" : country,
   ].filter((part): part is string => Boolean(part));
-  const label = [...new Set(parts)].join(", ");
-  return (label || data.display_name?.trim() || "").slice(0, 220) || null;
+  const label = ([...new Set(parts)].join(", ") || nom?.display_name?.trim() || "").slice(0, 220);
+  if (!label) return null;
+  const details: ReverseGeocodeDetails = {
+    label,
+    ...(area ? { area } : {}),
+    ...(city ? { city } : {}),
+    ...(state ? { state } : {}),
+    landmarks,
+  };
+  reverseCache.set(key, { at: Date.now(), details });
+  return details;
+}
+
+/** OpenStreetMap Nominatim / BigDataCloud reverse geocode for a clean address. */
+export async function reverseGeocode(location: LiveLocation, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+  const details = await reverseGeocodeDetails(location, fetchImpl).catch(() => null);
+  return details?.label ?? null;
 }
 
 /** Nearby or named place lookup through OpenStreetMap Nominatim. */
@@ -326,9 +490,19 @@ export async function lookupPlaceContext(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ location: LiveLocation; places: PlaceInfo[] }> {
   let updated = location;
-  if (!location.label || location.source === "gps") {
-    const address = await reverseGeocode(location, fetchImpl).catch(() => null);
-    if (address) updated = { ...location, label: address };
+  const needsEnrich = !location.label || location.source === "gps" || !location.landmarks?.length;
+  if (needsEnrich) {
+    const details = await reverseGeocodeDetails(location, fetchImpl).catch(() => null);
+    if (details) {
+      updated = {
+        ...location,
+        label: details.label,
+        ...(details.area ? { area: details.area } : {}),
+        ...(details.city ? { city: details.city } : {}),
+        ...(details.state ? { state: details.state } : {}),
+        ...(details.landmarks.length > 0 ? { landmarks: details.landmarks } : {}),
+      };
+    }
   }
   const places = placeQuery.trim() ? await searchPlaces(placeQuery, updated, fetchImpl).catch(() => []) : [];
   return { location: updated, places };

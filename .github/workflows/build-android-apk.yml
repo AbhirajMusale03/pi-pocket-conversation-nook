@@ -3,21 +3,12 @@ name: Build Android APK
 on:
   workflow_dispatch:
     inputs:
-      version_name:
-        description: "Version name, e.g. 1.0.5. Leave empty to use 1.0.<run_number>."
+      versionName:
+        description: "Version name (optional). Default is 1.0.<run number>."
         required: false
         default: ""
-      version_code:
-        description: "Version code (whole number, must grow each release). Leave empty to use 1000 + run_number."
-        required: false
-        default: ""
-      app_url:
-        description: "Web app URL to load inside the native app."
-        required: false
-        default: "https://pi-pocket-conversation-nook.vercel.app"
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "android/**"
       - ".github/workflows/build-android-apk.yml"
@@ -26,16 +17,14 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: android-apk
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build signed APK and publish release
+  build-apk:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -44,90 +33,92 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager -type f | head -1)
+          fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
 
-      - name: Resolve app version
+      - name: Compute version
         id: version
         run: |
-          set -euo pipefail
-          NAME="${{ inputs.version_name }}"
-          CODE="${{ inputs.version_code }}"
-          URL="${{ inputs.app_url }}"
-          if [ -z "$NAME" ]; then NAME="1.0.${GITHUB_RUN_NUMBER}"; fi
-          if [ -z "$CODE" ]; then CODE="$((1000 + GITHUB_RUN_NUMBER))"; fi
-          if [ -z "$URL" ]; then URL="https://pi-pocket-conversation-nook.vercel.app"; fi
-          case "$NAME" in
-            *[!0-9.]*|"") echo "version_name must look like 1.0.5" >&2; exit 1 ;;
-          esac
-          case "$CODE" in
-            *[!0-9]*) echo "version_code must be a whole number" >&2; exit 1 ;;
-          esac
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          CODE="${{ github.run_number }}"
+          NAME="${{ inputs.versionName }}"
+          if [ -z "$NAME" ]; then NAME="1.0.${CODE}"; fi
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "app_url=$URL" >> "$GITHUB_OUTPUT"
-          echo "Building Pi v$NAME (code $CODE) for $URL"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "Building versionCode=$CODE versionName=$NAME"
 
       - name: Prepare signing key
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/pi-pocket-release.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/pi-pocket-release.keystore" >> "$GITHUB_ENV"
+            echo "Using keystore from GitHub Secrets."
+          else
+            echo "Using the built-in project release keystore."
+          fi
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -euo pipefail
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/release.keystore
-            echo "ANDROID_KEYSTORE_FILE=release.keystore" >> "$GITHUB_ENV"
-            echo "ANDROID_KEYSTORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS=${ANDROID_KEY_ALIAS}" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD}" >> "$GITHUB_ENV"
-            echo "Using repository secret keystore for signing."
-          else
-            echo "No keystore secrets found. Using the fallback keystore in android/keystore for stable update signing."
-          fi
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }}
 
-      - name: Build signed release APK
+      - name: Verify and name APK
         run: |
-          set -euo pipefail
-          cd android
-          gradle --no-daemon assembleRelease \
-            -PPI_VERSION_NAME="${{ steps.version.outputs.name }}" \
-            -PPI_VERSION_CODE="${{ steps.version.outputs.code }}" \
-            -PPI_APP_URL="${{ steps.version.outputs.app_url }}"
-          cp app/build/outputs/apk/release/app-release.apk ../Pi-Your-Personal-Ai.apk
-          ls -lh ../Pi-Your-Personal-Ai.apk
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          cp "$APK" Pi-Your-Personal-Ai.apk
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$APKSIGNER" verify --print-certs Pi-Your-Personal-Ai.apk | head -5
+          ls -lh Pi-Your-Personal-Ai.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pi-Your-Personal-Ai-${{ steps.version.outputs.name }}
+          name: Pi-Your-Personal-Ai-apk
           path: Pi-Your-Personal-Ai.apk
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish or update the latest Android release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: android-v${{ steps.version.outputs.name }}
-          name: "Pi, Your Personal Ai — latest-android-apk (v${{ steps.version.outputs.name }})"
-          body: |
-            latest-android-apk · Native Android app for Pi, Your Personal Ai
+      - name: Publish latest-android-apk release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CODE="${{ steps.version.outputs.code }}"
+          NAME="${{ steps.version.outputs.name }}"
+          NOTES=$(cat <<EOF
+          Native Android app for Pi, Your Personal Ai.
+          Signed APK built from commit ${{ github.sha }}.
 
-            - Version name: `${{ steps.version.outputs.name }}`
-            - Version code: `${{ steps.version.outputs.code }}`
-            - Web app: ${{ steps.version.outputs.app_url }}
-            - Package: `com.abhiraj.pipocket`
+          versionCode=$CODE
+          versionName=$NAME
 
-            Download **Pi-Your-Personal-Ai.apk** below and install it on your Android phone.
-            Installed apps check this release and show a golden update banner when a newer build is published.
-          files: Pi-Your-Personal-Ai.apk
-          fail_on_unmatched_files: true
-          make_latest: "true"
-          draft: false
-          prerelease: false
+          Download Pi-Your-Personal-Ai.apk below, or open the installed app to get a one-tap update banner.
+          EOF
+          )
+          if gh release view latest-android-apk >/dev/null 2>&1; then
+            gh release edit latest-android-apk --title "Pi, Your Personal Ai — Android APK" --notes "$NOTES"
+          else
+            gh release create latest-android-apk --title "Pi, Your Personal Ai — Android APK" --notes "$NOTES" --target main
+          fi
+          gh release upload latest-android-apk Pi-Your-Personal-Ai.apk --clobber

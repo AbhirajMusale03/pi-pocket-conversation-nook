@@ -92,7 +92,7 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
         </SheetHeader>
 
         <div className="space-y-2 px-3">
-          <Button className="w-full justify-start rounded-xl" onClick={() => { onNewChat(); onOpenChange(false); }}>
+          <Button className="min-h-11 w-full justify-start rounded-xl" onClick={() => { onNewChat(); onOpenChange(false); }}>
             <SquarePen /> New Chat
           </Button>
           <Button variant="soft" className="h-auto w-full justify-start rounded-xl px-3 py-2.5" onClick={openSettings}>

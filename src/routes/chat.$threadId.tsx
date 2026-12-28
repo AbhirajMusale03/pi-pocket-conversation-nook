@@ -1,4 +1,4 @@
-import { ClientOnly, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 
 import { GreetingSanctuary } from "@/components/pi/GreetingSanctuary";
@@ -28,10 +28,11 @@ export const Route = createFileRoute("/chat/$threadId")({
 
 function ChatPage() {
   const { threadId: routeThreadId } = Route.useParams();
-  const navigate = useNavigate();
-  // Every visit opens the same single timeless conversation, never a chat list.
-  const threadId = ETERNAL_THREAD_ID;
-  const [entered, setEntered] = useState(false);
+  // The eternal conversation stays the home thread; "+ New Chat" opens clean new threads.
+  // Old threads are never deleted and still open by their own id.
+  const threadId = routeThreadId || ETERNAL_THREAD_ID;
+  // The home thread shows the greeting first; other chats open straight to their messages.
+  const [entered, setEntered] = useState(() => threadId !== ETERNAL_THREAD_ID);
   const [Chat, setChat] = useState<ComponentType<{ threadId: string }> | null>(
     () => getLoadedChatScreen() ?? null,
   );
@@ -47,10 +48,7 @@ function ChatPage() {
   }, []);
 
   const enterSanctuary = () => {
-    ensureEternalThread();
-    if (routeThreadId !== ETERNAL_THREAD_ID) {
-      void navigate({ to: "/chat/$threadId", params: { threadId: ETERNAL_THREAD_ID }, replace: true });
-    }
+    if (threadId === ETERNAL_THREAD_ID) ensureEternalThread();
     setEntered(true);
   };
 

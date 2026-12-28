@@ -5,37 +5,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val keystoreProps = Properties().apply {
-    val file = rootProject.file("keystore.properties")
+val versionProps = Properties().apply {
+    val file = rootProject.file("version.properties")
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
-fun envOrNull(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
-
-fun buildValue(name: String, env: String = name, fallback: String): String =
-    (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
-        ?: envOrNull(env)
-        ?: fallback
-
-val piVersionName = buildValue("PI_VERSION_NAME", fallback = "1.0.0")
-val piVersionCode = buildValue("PI_VERSION_CODE", fallback = "1").toInt()
-val piAppUrl = buildValue("PI_APP_URL", fallback = "https://pi-pocket-conversation-nook.vercel.app")
-val piUpdateRepo = buildValue("PI_UPDATE_REPO", fallback = "AbhirajMusale03/pi-pocket-conversation-nook")
-
-val storeFilePath = envOrNull("ANDROID_KEYSTORE_FILE")
-    ?: keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
-    ?: "keystore/pi-pocket-release.jks"
-val signingStorePassword = envOrNull("ANDROID_KEYSTORE_PASSWORD")
-    ?: keystoreProps.getProperty("storePassword").orEmpty()
-val signingKeyAlias = envOrNull("ANDROID_KEY_ALIAS")
-    ?: keystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
-    ?: "pipocket"
-val signingKeyPassword = envOrNull("ANDROID_KEY_PASSWORD")
-    ?: keystoreProps.getProperty("keyPassword").orEmpty()
-val releaseKeystore = rootProject.file(storeFilePath)
-val hasReleaseKeystore = releaseKeystore.exists() && signingStorePassword.isNotEmpty() && signingKeyPassword.isNotEmpty()
-
-fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+val appVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull()
+    ?: versionProps.getProperty("versionCode", "1").toInt()
+val appVersionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() }
+    ?: versionProps.getProperty("versionName", "1.0.0")
+val piHomeUrl = (project.findProperty("piHomeUrl") as String?)?.takeIf { it.isNotBlank() }
+    ?: "https://pi-pocket-conversation-nook.vercel.app/"
 
 android {
     namespace = "com.abhiraj.pipocket"
@@ -45,27 +25,18 @@ android {
         applicationId = "com.abhiraj.pipocket"
         minSdk = 24
         targetSdk = 35
-        versionCode = piVersionCode
-        versionName = piVersionName
-
-        buildConfigField("String", "APP_URL", quoted(piAppUrl))
-        buildConfigField("String", "UPDATE_REPO", quoted(piUpdateRepo))
-        buildConfigField("String", "UPDATE_API_URL", quoted("https://api.github.com/repos/$piUpdateRepo/releases?per_page=10"))
-        buildConfigField(
-            "String",
-            "UPDATE_FALLBACK_APK_URL",
-            quoted("https://github.com/$piUpdateRepo/releases/latest/download/Pi-Your-Personal-Ai.apk"),
-        )
+        versionCode = appVersionCode
+        versionName = appVersionName
+        buildConfigField("String", "PI_HOME_URL", "\"$piHomeUrl\"")
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
-            create("release") {
-                storeFile = releaseKeystore
-                storePassword = signingStorePassword
-                keyAlias = signingKeyAlias
-                keyPassword = signingKeyPassword
-            }
+        create("release") {
+            val envStore = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+            storeFile = if (envStore != null) file(envStore) else rootProject.file("app/pi-pocket-release.keystore")
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "pipocket"
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "pipocket"
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "pipocket"
         }
     }
 
@@ -73,11 +44,7 @@ android {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-        }
-        debug {
-            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -96,7 +63,6 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-ktx:1.9.3")
 }

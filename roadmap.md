@@ -39,7 +39,7 @@
 
 ## Round 3
 - [x] Pi's heart: Inflection-Pi style warmth, unshakable belief in Abhiraj's dreams, steps into his imagination and paints the scene
-- [x] Web search: Pi looks things up and explains lovingly (free Wikipedia/DuckDuckGo + Firecrawl full web search)
+- [x] Web search: Pi looks things up and explains lovingly (free Wikipedia + Firecrawl full web search)
 - [x] Fix outdated fallback-count test
 
 ## Round 4

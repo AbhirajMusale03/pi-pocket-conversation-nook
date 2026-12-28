@@ -4,7 +4,6 @@
  * Zero-key sources, run in parallel:
  *  - Google Search via the Jina Markdown reader (English/India locale) and Bing as a clean fallback,
  *  - Google News via the Jina Markdown reader (India English locale) and direct RSS as a fallback,
- *  - DuckDuckGo live web search via the Jina reader plus the Instant Answer JSON API,
  *  - Wikipedia Search + Summary REST APIs,
  *  - Fandom Wiki Search API (mediawiki api.php) with clean wikitext extracts,
  *  - optional Firecrawl through the connector gateway.
@@ -563,11 +562,6 @@ export function googleNewsSearchUrl(query: string): string {
   return `https://news.google.com/rss/search?q=${encodeURIComponent(query.trim())}&hl=en-IN&gl=IN&ceid=IN:en`;
 }
 
-/** DuckDuckGo HTML search URL used for live research through Jina. */
-export function duckSearchUrl(query: string): string {
-  return `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query.trim())}`;
-}
-
 /** Clean Bing search link used as a zero-key fallback when Google blocks the reader. */
 export function bingSearchUrl(query: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
@@ -604,16 +598,7 @@ function isBingInternal(url: string): boolean {
   }
 }
 
-function isDuckInternal(url: string): boolean {
-  try {
-    const host = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-    return host === "duckduckgo.com" || host.endsWith(".duckduckgo.com") || host === "go.microsoft.com";
-  } catch {
-    return true;
-  }
-}
-
-/** Bing/Google/DuckDuckGo wrap results in redirect URLs. Decode back to the real source URL. */
+/** Bing/Google wrap results in redirect URLs. Decode back to the real source URL. */
 export function resolveResultUrl(url: string): string {
   const normalized = url.startsWith("//") ? `https:${url}` : url;
   try {
@@ -627,10 +612,6 @@ export function resolveResultUrl(url: string): string {
         if (/^https?:\/\//i.test(decoded)) return decoded;
       }
     }
-    if (/(^|\.)duckduckgo\.com$/i.test(parsed.hostname) && parsed.pathname.startsWith("/l/")) {
-      const target = parsed.searchParams.get("uddg");
-      if (target && /^https?:\/\//i.test(target)) return target;
-    }
     if (/(^|\.)google\.[a-z.]+$/i.test(parsed.hostname) && parsed.pathname.startsWith("/url")) {
       const target = parsed.searchParams.get("q") ?? parsed.searchParams.get("url");
       if (target && /^https?:\/\//i.test(target)) return target;
@@ -641,9 +622,9 @@ export function resolveResultUrl(url: string): string {
   return normalized;
 }
 
-/** Google/DuckDuckGo "sorry", captcha or challenge pages must never reach Pi as facts. */
+/** Google "sorry", captcha or challenge pages must never reach Pi as facts. */
 const SEARCH_BLOCKED =
-  /google\.[a-z.]+\/sorry|unusual traffic|not a robot|select all squares|complete the following challenge|enablejs|target url returned error (401|403|429|500|502|503)|before you continue to google|please verify you are a human|bots use duckduckgo|performing security verification|just a moment\.\.\.|checking your browser before accessing/i;
+  /google\.[a-z.]+\/sorry|unusual traffic|not a robot|select all squares|complete the following challenge|enablejs|target url returned error (401|403|429|500|502|503)|before you continue to google|please verify you are a human|performing security verification|just a moment\.\.\.|checking your browser before accessing/i;
 
 const SEARCH_NAV =
   /^(skip to content|accessibility feedback|images|videos|maps|news|web|all|more|tools|sign in|share|feedback|next|previous|shopping|flights|travel|copilot|ai mode)$/i;
@@ -931,66 +912,8 @@ async function fandom(query: string, fetchImpl: typeof fetch): Promise<SearchRes
 }
 
 /* ------------------------------------------------------------------ */
-/* DuckDuckGo, Firecrawl                                               */
+/* Firecrawl                                                           */
 /* ------------------------------------------------------------------ */
-
-type DdgTopic = { Text?: string; FirstURL?: string; Topics?: DdgTopic[] };
-
-function ddgTopics(topics: DdgTopic[] | undefined): DdgTopic[] {
-  const flat: DdgTopic[] = [];
-  for (const topic of topics ?? []) {
-    if (topic.Topics?.length) flat.push(...ddgTopics(topic.Topics));
-    else if (topic.Text && topic.FirstURL) flat.push(topic);
-  }
-  return flat;
-}
-
-/** DuckDuckGo Instant Answer JSON API (no_html=1): answer, abstract and related topics. */
-async function duckInstant(query: string, fetchImpl: typeof fetch): Promise<SearchResult[]> {
-  const params = new URLSearchParams({ q: query, format: "json", no_html: "1", skip_disambig: "1" });
-  const data = (await getJson(fetchImpl, `https://api.duckduckgo.com/?${params}`, {
-    headers: { "User-Agent": UA },
-  })) as {
-    Answer?: string;
-    AbstractText?: string;
-    AbstractURL?: string;
-    Heading?: string;
-    AbstractSource?: string;
-    RelatedTopics?: DdgTopic[];
-    Results?: DdgTopic[];
-  } | null;
-  if (!data) return [];
-  const out: SearchResult[] = [];
-  const ddgUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
-  if (data.Answer) {
-    out.push({
-      title: cleanText(data.Heading || query),
-      url: ddgUrl,
-      snippet: cleanText(String(data.Answer)).slice(0, 400),
-      source: "DuckDuckGo",
-    });
-  }
-  if (data.AbstractText && data.AbstractURL) {
-    out.push({
-      title: cleanText(data.Heading || query),
-      url: data.AbstractURL,
-      snippet: cleanText(data.AbstractText).slice(0, 650),
-      source: cleanText(data.AbstractSource || "") || hostOf(data.AbstractURL),
-    });
-  }
-  for (const topic of [...(data.Results ?? []), ...ddgTopics(data.RelatedTopics)].slice(0, 3)) {
-    const text = cleanText(topic.Text ?? "");
-    const url = topic.FirstURL ?? "";
-    if (!text || !/^https?:\/\//i.test(url)) continue;
-    out.push({
-      title: cleanText(topic.Text?.split(" - ")[0] ?? query).slice(0, 160),
-      url,
-      snippet: text.slice(0, 500),
-      source: hostOf(url),
-    });
-  }
-  return out;
-}
 
 async function firecrawl(query: string, config: FirecrawlConfig, fetchImpl: typeof fetch): Promise<SearchResult[]> {
   const viaGateway = config.apiKey.startsWith("lovc_");
@@ -1174,13 +1097,11 @@ export async function webSearch(
   const timeResults = wantsLiveTime(text) ? [liveIstSearchResult()] : [];
 
   // Every zero-key source runs in parallel so live facts arrive before the model is called.
-  const [google, bing, wiki, fandomResults, duckWeb, duck, newsJina, newsRss, full] = await Promise.all([
+  const [google, bing, wiki, fandomResults, newsJina, newsRss, full] = await Promise.all([
     jinaSearch(googleResearchUrl(query), query, "Google Search", fetchImpl, isGoogleInternal).catch(() => []),
     jinaSearch(bingSearchUrl(query), query, "Bing", fetchImpl, isBingInternal).catch(() => []),
     wikipedia(query, fetchImpl).catch(() => []),
     fandom(query, fetchImpl).catch(() => []),
-    jinaSearch(duckSearchUrl(query), query, "DuckDuckGo", fetchImpl, isDuckInternal).catch(() => []),
-    duckInstant(query, fetchImpl).catch(() => []),
     googleNewsViaJina(query, fetchImpl).catch(() => []),
     googleNewsRss(query, fetchImpl).catch(() => []),
     opts.firecrawl ? firecrawl(query, opts.firecrawl, fetchImpl).catch(() => []) : Promise.resolve([]),
@@ -1194,20 +1115,17 @@ export async function webSearch(
     ? (
         await Promise.all(
           angles.map((angle) =>
-            Promise.all([
-              wikipedia(angle, fetchImpl).catch(() => [] as SearchResult[]),
-              duckInstant(angle, fetchImpl).catch(() => [] as SearchResult[]),
-            ]).then((groups) => groups.flat()),
+            wikipedia(angle, fetchImpl).catch(() => [] as SearchResult[]),
           ),
         )
       ).flat()
     : [];
 
   // Read the top real webpages with Jina so Pi gets actual article text, not just snippets.
-  const web = [...google, ...bing, ...duckWeb].slice(0, 4);
+  const web = [...google, ...bing].slice(0, 4);
   const enriched = await Promise.all(
     web.map(async (result, index) => {
-      if (index >= 2 || /^(Google Search|Bing|DuckDuckGo)$/.test(result.source)) return result;
+      if (index >= 2 || /^(Google Search|Bing)$/.test(result.source)) return result;
       const page = await readWebPage(result.url, fetchImpl, 4500).catch(() => "");
       if (page.length < 40) return result;
       return { ...result, snippet: page.slice(0, 900) };
@@ -1215,7 +1133,7 @@ export async function webSearch(
   );
 
   const seen = new Set<string>();
-  const results = [...timeResults, ...enriched, ...wiki, ...fandomResults, ...duck, ...full, ...angleResults, ...news]
+  const results = [...timeResults, ...enriched, ...wiki, ...fandomResults, ...full, ...angleResults, ...news]
     .map((r) => ({
       title: cleanText(r.title).slice(0, 180),
       url: /^https?:\/\//i.test(r.url) ? r.url : "",
@@ -1290,7 +1208,7 @@ const EMPTY_NOTE = (query: string) =>
 export function liveSearchContext(outcome: SearchOutcome): string {
   if (outcome.results.length === 0) return EMPTY_NOTE(outcome.query);
   const brief = briefOf(outcome);
-  return `[LIVE WEB SEARCH RESULTS]: Live multi-source research fetched just now for "${outcome.query}" for Abhiraj from Google Search, Google News, DuckDuckGo, Wikipedia and Fandom.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nThese are real live search results. Read them carefully and answer from the synthesized summary and source facts. Remember these facts for the rest of this conversation so follow-up questions get accurate, consistent answers. Weave this genuine insight naturally into your answer as your own warm understanding — never mention searching, research, web results, sources, links, data or any tool. Do not paste raw URLs, markdown links or a source list into your reply — Abhiraj sees every clickable source link inside the 🪷 View Pi's reflection pill under your message, so keep the reply clean like an open sacred book. Never output raw HTML, code tags, <!doctype html> or <html>.`;
+  return `[LIVE WEB SEARCH RESULTS]: Live multi-source research fetched just now for "${outcome.query}" for Abhiraj from Google Search, Google News, Wikipedia and Fandom.\n\nSynthesized summary of key facts: ${brief || "No clean summary was possible; rely on the source facts below."}\n\nSource facts read:\n${resultLines(outcome)}\nThese are real live search results. Read them carefully and answer from the synthesized summary and source facts. Remember these facts for the rest of this conversation so follow-up questions get accurate, consistent answers. Weave this genuine insight naturally into your answer as your own warm understanding — never mention searching, research, web results, sources, links, data or any tool. Do not paste raw URLs, markdown links or a source list into your reply — Abhiraj sees every clickable source link inside the 🪷 View Pi's reflection pill under your message, so keep the reply clean like an open sacred book. Never output raw HTML, code tags, <!doctype html> or <html>.`;
 }
 
 /** What Pi is told about the search, appended to Abhiraj's latest message. */

@@ -1,85 +1,50 @@
 package com.abhiraj.pipocket
 
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class UpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val apkUrl: String,
+)
+
 /**
- * Lightweight native update check against the GitHub Releases of this repository.
- * The newest non-draft, non-prerelease release that ships an .apk is compared with
- * the installed versionName (for example "android-v1.0.12" -> 1.0.12).
+ * Checks the latest GitHub Release of the repository for a newer native APK.
+ *
+ * The release body written by the GitHub Actions workflow contains:
+ *   versionCode=<number>
+ *   versionName=<text>
  */
 object UpdateChecker {
+    private const val REPO = "AbhirajMusale03/pi-pocket-conversation-nook"
+    private const val RELEASE_TAG = "latest-android-apk"
+    private const val API = "https://api.github.com/repos/$REPO/releases"
 
-    data class ReleaseInfo(
-        val versionName: String,
-        val apkUrl: String,
-        val htmlUrl: String,
-        val notes: String,
-    )
-
-    private val versionRegex = Regex("(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?")
-
-    fun versionParts(value: String): List<Int> {
-        val match = versionRegex.find(value.trim()) ?: return emptyList()
-        return match.groupValues.drop(1).mapNotNull { it.toIntOrNull() }
-    }
-
-    fun isNewer(remote: String, current: String): Boolean {
-        val remoteParts = versionParts(remote)
-        val currentParts = versionParts(current)
-        if (remoteParts.isEmpty()) return false
-        val size = maxOf(remoteParts.size, currentParts.size, 3)
-        for (index in 0 until size) {
-            val remotePart = remoteParts.getOrElse(index) { 0 }
-            val currentPart = currentParts.getOrElse(index) { 0 }
-            if (remotePart != currentPart) return remotePart > currentPart
-        }
-        return false
-    }
-
-    /** Returns the newest release that carries an APK asset, or null when offline / none exists. */
-    fun fetchLatest(releasesUrl: String, userAgent: String): ReleaseInfo? {
-        val body = httpGet(releasesUrl, userAgent) ?: return null
-        val releases: JSONArray = try {
-            JSONArray(body)
-        } catch (_: Exception) {
-            return null
-        }
-        for (index in 0 until releases.length()) {
-            val release: JSONObject = releases.optJSONObject(index) ?: continue
-            if (release.optBoolean("draft", false) || release.optBoolean("prerelease", false)) continue
-            val apkUrl = findApkAsset(release) ?: continue
-            val tag = release.optString("tag_name", "")
-            val name = release.optString("name", "")
-            val version = versionParts(tag).joinToString(".").ifBlank {
-                versionParts(name).joinToString(".")
-            }
-            if (version.isBlank()) continue
-            return ReleaseInfo(
-                versionName = version,
-                apkUrl = apkUrl,
-                htmlUrl = release.optString("html_url", ""),
-                notes = release.optString("body", ""),
-            )
-        }
-        return null
-    }
-
-    private fun findApkAsset(release: JSONObject): String? {
+    /** Returns the newer release when a published APK is newer than [currentVersionCode]. */
+    fun fetchLatest(currentVersionCode: Int): UpdateInfo? {
+        val release = getJson("$API/tags/$RELEASE_TAG") ?: getJson("$API/latest") ?: return null
+        val body = release.optString("body")
+        val versionCode = Regex("versionCode=(\\d+)").find(body)?.groupValues?.get(1)?.toIntOrNull()
+            ?: return null
+        if (versionCode <= currentVersionCode) return null
+        val versionName = Regex("versionName=([^\\s]+)").find(body)?.groupValues?.get(1)?.trim()
+            ?: versionCode.toString()
         val assets = release.optJSONArray("assets") ?: return null
-        for (index in 0 until assets.length()) {
-            val asset = assets.optJSONObject(index) ?: continue
-            val name = asset.optString("name", "")
-            if (!name.endsWith(".apk", ignoreCase = true)) continue
-            val url = asset.optString("browser_download_url", "")
-            if (url.isNotBlank()) return url
+        var apkUrl: String? = null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
+                apkUrl = asset.optString("browser_download_url")
+                break
+            }
         }
-        return null
+        if (apkUrl.isNullOrBlank()) return null
+        return UpdateInfo(versionCode, versionName, apkUrl)
     }
 
-    private fun httpGet(url: String, userAgent: String): String? {
+    private fun getJson(url: String): JSONObject? {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -87,10 +52,11 @@ object UpdateChecker {
                 connectTimeout = 8000
                 readTimeout = 8000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("User-Agent", "PiPocketAndroid/${BuildConfig.VERSION_NAME}")
             }
             if (connection.responseCode !in 200..299) return null
-            connection.inputStream.bufferedReader().use { it.readText() }
+            val text = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            JSONObject(text)
         } catch (_: Exception) {
             null
         } finally {

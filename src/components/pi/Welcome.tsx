@@ -16,7 +16,7 @@ export function Welcome({ onPick }: { onPick: (text: string) => void }) {
   // Fresh, time-aware welcome each time the empty chat opens; never one canned line.
   const [intro] = useState(() => buildWelcomeIntro());
   return (
-    <div className="pi-welcome flex min-h-full flex-col items-center justify-center px-4 py-10 text-center">
+    <div className="pi-welcome flex min-h-full flex-col items-center justify-center-safe px-4 py-10 text-center">
       <PiEmblem size="lg" className="animate-rise" />
       <h2
         className="mt-6 max-w-xs font-serif text-[1.65rem] leading-snug text-foreground animate-rise"

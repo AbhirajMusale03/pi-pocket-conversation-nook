@@ -2,9 +2,9 @@
  * Pi's live chat with silent, automatic fallback through a high-IQ chain of
  * GEMINI_API_KEY models (gemini-2.5-flash with 256 thinking budget, gemini-2.5-flash-lite,
  * gemini-2.0-flash), OPENROUTER_API_KEY free models (Hermes 3 Llama 3.1 405B, Llama 3.3 70B,
- * Gemma 3 27B, DeepSeek R1, Qwen 2.5 72B, OpenRouter auto-router), and a key-free final
- * safety net through DuckDuckGo AI Chat (key-free, no API key). Every model attempt uses a
- * strict AbortController timeout with a shared 8-second fast budget; a timeout, 429 rate
+ * Gemma 3 27B, DeepSeek R1, Qwen 2.5 72B, OpenRouter auto-router), and CLOUDFLARE_ACCOUNT_ID +
+ * CLOUDFLARE_API_TOKEN Workers AI models. Only these three keyed providers are used. Every
+ * model attempt uses a strict AbortController timeout with a shared 8-second fast budget; a timeout, 429 rate
  * limit or any error instantly steps to the next model. Replies arrive as one compact JSON
  * packet (completeWithBackup) or as a stream (streamWithBackup). Every reply comes from a
  * real live model using the real conversation; there are no canned local reply templates.
@@ -14,14 +14,6 @@
  */
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-/** Key-free DuckDuckGo AI Chat endpoints used only when every keyed provider is busy. */
-export const DDG_STATUS_URL = "https://duckduckgo.com/duckchat/v1/status";
-export const DDG_CHAT_URL = "https://duckduckgo.com/duckchat/v1/chat";
-export const DDG_MODELS = [
-  "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-  "gpt-4o-mini",
-  "mistralai/Mixtral-8x7B-Instruct-v0.1",
-] as const;
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Cloudflare Workers AI: high-IQ, daily-free provider used when the keys are set. */
 export const CLOUDFLARE_AI_MODELS = [
@@ -179,6 +171,40 @@ export function modelOrder(needs: Modality[] | boolean): string[] {
     .map((x) => x.model);
 }
 
+/**
+ * Models that read tender creative scenes with nuance and emotional intelligence,
+ * tried first so wholesome storytelling never hits a false-positive refusal.
+ */
+export const SCENE_MODELS = [
+  "nousresearch/hermes-3-llama-3.1-405b:free",
+  "deepseek/deepseek-r1-0528:free",
+] as const;
+
+/** Creative scene request pattern: scene, story, romance, intimacy, seasonal tale, character dialogue. */
+const SCENE_PATTERN =
+  /\b(scene|story|storytelling|unfold|romantic|romance|intimacy|intimate|tender|cuddle|embrace|seasonal|winter|monsoon|autumn|spring|novel|chapter|dialogue|fanfic|roleplay|character|poem|poetic|दृश्य|कथा|कविता)\b/i;
+
+/** True when Abhiraj's latest message asks to unfold a creative scene or story. */
+export function isCreativeScene(messages: ChatMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message || message.role !== "user") continue;
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : message.content.map((part) => (part.type === "text" ? part.text : "")).join(" ");
+    return SCENE_PATTERN.test(text);
+  }
+  return false;
+}
+
+/** Model order for creative scenes: nuanced storytellers first, then the rest in normal order. */
+export function sceneModelOrder(needs: Modality[] | boolean = false): string[] {
+  const base = modelOrder(needs);
+  const priority: string[] = SCENE_MODELS.filter((model) => base.includes(model));
+  return [...priority, ...base.filter((model) => !priority.includes(model))];
+}
+
 export function messagesHaveImages(messages: ChatMessage[]): boolean {
   return neededModalities(messages).includes("image");
 }
@@ -292,7 +318,7 @@ type StreamOptions = {
 
 /** A skipped live model and the exact HTTP status that made Pi move on. */
 export type ProviderSkip = {
-  provider: "Gemini" | "OpenRouter" | "Cloudflare" | "DuckDuckGo";
+  provider: "Gemini" | "OpenRouter" | "Cloudflare";
   model: string;
   status: number;
 };
@@ -644,7 +670,8 @@ export async function streamWithFallback(opts: StreamOptions): Promise<{ model: 
  * 429 rate limit, daily limit (402) or any error rotates to the next model at once.
  */
 async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string }> {
-  const ordered = modelOrder(neededModalities(opts.messages));
+  const needs = neededModalities(opts.messages);
+  const ordered = isCreativeScene(opts.messages) ? sceneModelOrder(needs) : modelOrder(needs);
   const available = opts.availableModels ? new Set(opts.availableModels) : null;
   const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
   const preferred =
@@ -667,129 +694,6 @@ async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string
 
   const status = last && !last.ok ? last.status : 503;
   throw new OpenRouterError("OpenRouter free models were unavailable.", status);
-}
-
-const DDG_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-  Accept: "text/event-stream",
-  "Accept-Language": "en-US,en;q=0.9",
-};
-
-/** Flattens our system + chat turns into DuckDuckGo's user/assistant message list. */
-function duckDuckGoMessages(messages: ChatMessage[]): { role: "user" | "assistant"; content: string }[] {
-  const out: { role: "user" | "assistant"; content: string }[] = [];
-  let system = "";
-  for (const message of sanitizeConversation(messages)) {
-    const text =
-      typeof message.content === "string"
-        ? message.content
-        : message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-    if (!text.trim()) continue;
-    if (message.role === "system") {
-      system += text + "\n\n";
-      continue;
-    }
-    const content = message.role === "user" && system ? system + text : text;
-    if (message.role === "user") system = "";
-    const prev = out[out.length - 1];
-    if (prev && prev.role === message.role) prev.content += "\n" + content;
-    else out.push({ role: message.role, content });
-  }
-  return out;
-}
-
-/** One key-free DuckDuckGo AI Chat call with strict AbortController timeouts. */
-async function duckDuckGoChatOnce(
-  model: string,
-  opts: StreamOptions,
-  onDelta?: (delta: string) => void,
-): Promise<{ model: string; text: string }> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const abort = () => controller.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener("abort", abort, { once: true });
-  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
-  if (remaining <= 0) {
-    opts.signal?.removeEventListener("abort", abort);
-    throw new OpenRouterError("deadline", 504);
-  }
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
-  try {
-    const statusRes = await fetchImpl(DDG_STATUS_URL, {
-      method: "GET",
-      signal: controller.signal,
-      headers: { ...DDG_HEADERS, "x-vqd-accept": "1", Accept: "application/json" },
-    });
-    const vqd = statusRes.headers.get("x-vqd-4");
-    if (!statusRes.ok || !vqd) {
-      await statusRes.body?.cancel().catch(() => {});
-      throw new OpenRouterError("DuckDuckGo status failed", statusRes.status || 502);
-    }
-    const res = await fetchImpl(DDG_CHAT_URL, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        ...DDG_HEADERS,
-        "Content-Type": "application/json",
-        "x-vqd-4": vqd,
-        Referer: "https://duckduckgo.com/",
-        Origin: "https://duckduckgo.com",
-      },
-      body: JSON.stringify({ model, messages: duckDuckGoMessages(opts.messages) }),
-    });
-    if (!res.ok || !res.body) {
-      const body = await res.text().catch(() => "");
-      throw new OpenRouterError(body.slice(0, 300) || "DuckDuckGo AI Chat failed", res.status || 502);
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let text = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (controller.signal.aborted) throw new Error("Request stopped");
-        buffer += done ? decoder.decode() + "\n" : decoder.decode(value, { stream: true });
-        let newline: number;
-        while ((newline = buffer.indexOf("\n")) !== -1) {
-          const line = buffer.slice(0, newline).trim();
-          buffer = buffer.slice(newline + 1);
-          if (!line.startsWith("data:")) continue;
-          const data = line.slice(5).trim();
-          if (!data || data === "[DONE]") continue;
-          let chunk: { message?: string; action?: string; type?: string };
-          try {
-            chunk = JSON.parse(data) as { message?: string; action?: string; type?: string };
-          } catch {
-            continue;
-          }
-          if (chunk.action === "error" || (chunk.type && chunk.type.startsWith("ERR_"))) {
-            throw new OpenRouterError(chunk.type ?? "DuckDuckGo error", 502);
-          }
-          if (typeof chunk.message === "string" && chunk.message) {
-            text += chunk.message;
-            onDelta?.(chunk.message);
-          }
-        }
-        if (done) break;
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
-    }
-    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
-    return { model: `duckduckgo/${model}`, text };
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    if (error instanceof OpenRouterError) throw error;
-    throw new OpenRouterError(
-      error instanceof Error ? error.message : "DuckDuckGo network error",
-      controller.signal.aborted ? 504 : 0,
-    );
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener("abort", abort);
-  }
 }
 
 /** Flattens chat turns to plain role + text messages for Cloudflare Workers AI. */
@@ -916,27 +820,6 @@ async function streamCloudflare(
   throw last ?? new OpenRouterError("Cloudflare Workers AI was unavailable.", 503);
 }
 
-/** Key-free streaming fallback across DuckDuckGo AI Chat models when keys are limited. */
-async function streamDuckDuckGo(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
-  let last: OpenRouterError | undefined;
-  for (const model of DDG_MODELS) {
-    if (opts.deadline !== undefined && opts.deadline - Date.now() <= 100) break;
-    try {
-      const r = await duckDuckGoChatOnce(model, opts, opts.onDelta);
-      return { model: r.model, search: opts.search as boolean };
-    } catch (error) {
-      if (opts.signal?.aborted) throw error;
-      last =
-        error instanceof OpenRouterError
-          ? error
-          : new OpenRouterError(error instanceof Error ? error.message : "DuckDuckGo unavailable", 503);
-      opts.onSkip?.({ provider: "DuckDuckGo", model, status: last.status });
-      console.warn(`[pi] duckduckgo/${model} failed: ${last.message}`);
-    }
-  }
-  throw last ?? new OpenRouterError("DuckDuckGo AI Chat was unavailable.", 503);
-}
-
 export async function streamWithBackup(opts: StreamOptions): Promise<{ model: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -996,18 +879,6 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
       remember(error, "Cloudflare Workers AI was unavailable.");
       console.warn(`[pi] Cloudflare fallback: ${error instanceof Error ? error.message : "unavailable"}`);
     }
-  }
-  // Key-free final safety net: DuckDuckGo AI Chat (no API key), its own 6-second phase.
-  try {
-    return await streamDuckDuckGo({
-      ...liveOpts,
-      deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS,
-      firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
-    });
-  } catch (error) {
-    keepAbort(error);
-    remember(error, "DuckDuckGo AI Chat was unavailable.");
-    console.warn(`[pi] DuckDuckGo fallback: ${error instanceof Error ? error.message : "unavailable"}`);
   }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }
@@ -1112,7 +983,7 @@ async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promi
   }
 }
 
-/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then Cloudflare Workers AI, then key-free DuckDuckGo AI Chat. */
+/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then Cloudflare Workers AI (all keyed). */
 export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -1132,10 +1003,14 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   };
 
   // Gemini and OpenRouter attempts share the remaining wall-clock budget evenly, so the
-  // keyed phase finishes inside totalTimeoutMs. Cloudflare and DuckDuckGo each get their
-  // own dedicated 6-second phase deadline below, so they are never starved.
+  // keyed phase finishes inside totalTimeoutMs. Cloudflare gets its own dedicated
+  // 6-second phase deadline below, so it is never starved.
   const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
-  const openRouterModels = openRouterKey ? [...FREE_MODELS] : [];
+  const openRouterModels = openRouterKey
+    ? isCreativeScene(opts.messages)
+      ? sceneModelOrder(false)
+      : [...FREE_MODELS]
+    : [];
   const cloudflareModels = cloudflareAccountId && cloudflareApiToken ? [...CLOUDFLARE_AI_MODELS] : [];
   let slotsLeft = geminiModels.length + openRouterModels.length;
   const nextCap = (): number => {
@@ -1194,24 +1069,5 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
     }
   }
 
-  // 4. Key-free final safety net: DuckDuckGo AI Chat (no API key), its own 6-second phase.
-  const ddgDeadline = Date.now() + CLOUDFLARE_ATTEMPT_MS;
-  let ddgSlotsLeft: number = DDG_MODELS.length;
-  for (const model of DDG_MODELS) {
-    const remaining = ddgDeadline - Date.now();
-    if (remaining <= 100) break;
-    const share = ddgSlotsLeft > 0 ? Math.floor(remaining / ddgSlotsLeft) : remaining;
-    ddgSlotsLeft = Math.max(0, ddgSlotsLeft - 1);
-    const cap = Math.max(1, Math.min(CLOUDFLARE_ATTEMPT_MS, remaining, Math.max(1, share)));
-    try {
-      const r = await duckDuckGoChatOnce(model, { ...liveOpts, deadline: ddgDeadline, firstTokenMs: cap });
-      return { model: r.model, text: r.text, search: opts.search as boolean };
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "DuckDuckGo AI Chat was unavailable.");
-      opts.onSkip?.({ provider: "DuckDuckGo", model, status: error instanceof OpenRouterError ? error.status : 503 });
-      console.warn(`[pi] duckduckgo/${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
-    }
-  }
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }

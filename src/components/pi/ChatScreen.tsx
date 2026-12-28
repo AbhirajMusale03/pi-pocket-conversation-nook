@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Paperclip, RotateCcw, Settings } from "lucide-react";
+import { History, Paperclip, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -34,9 +34,11 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
-import { HISTORY_LIMIT, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
+import { requestLiveLocation } from "@/lib/pi/location-client";
 import { memoryContext } from "@/lib/pi/memory-client";
+import { CUSTOM_INSTRUCTIONS_MAX_CHARS } from "@/lib/pi/preferences";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
 import {
   addMemories,
@@ -53,6 +55,7 @@ import type { PiUIMessage } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
 import { AttachmentsPreview } from "./AttachmentsPreview";
+import { ChatsDrawer } from "./ChatsDrawer";
 import { MessageView } from "./MessageView";
 import { SanctuaryBackdrop } from './SanctuaryBackdrop';
 import { SettingsDrawer } from "./SettingsDrawer";
@@ -438,7 +441,7 @@ function cleanPiMessages(messages: PiUIMessage[]): PiUIMessage[] {
 
 /** Sends the whole thread compactly (full history so Pi can build its #1-to-now timeline), merges consecutive same-role turns, and caps each message. */
 function compactWireMessages(messages: WireMessage[], limit: number): WireMessage[] {
-  const recent = stripFailedTurns(messages).slice(-limit);
+  const recent = stripFailedTurns(messages).filter((message) => !isStaleRefusalTurn(message)).slice(-limit);
   const merged: WireMessage[] = [];
   recent.forEach((message, index) => {
     const fromEnd = recent.length - 1 - index;
@@ -553,6 +556,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const settings = useSettings();
   const [initialMessages] = useState(() => loadMessages(threadId));
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chatsOpen, setChatsOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
   // Latest edit state for event listeners that outlive one render (keyboard sync, scroll lock).
@@ -612,7 +616,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         fetch: piSinglePacketFetch,
         prepareSendMessagesRequest: async ({ id, messages }) => {
           const current = getSettings();
-          const wireMessages = compactWireMessages(trimForRequest(messages), HISTORY_LIMIT);
+          // Only the chapter below the newest ✨ Fresh Page divider is sent to /api/chat.
+          const activeMessages = freshPageStart(messages);
+          const wireMessages = compactWireMessages(trimForRequest(activeMessages), HISTORY_LIMIT);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const relevantMemories = await memoryContext(saved, query);
@@ -631,7 +637,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
                 name: String(memory.name ?? "").slice(0, 80),
                 text: String(memory.text ?? "").slice(0, 120),
               })),
-              instructions: String(current.instructions ?? "").slice(0, 180),
+              instructions: String(current.instructions ?? "").slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS),
               model: current.model,
               styleImages,
               memoryImages,
@@ -664,29 +670,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     upgradeStoredInstructions();
   }, []);
 
-  // Quiet live location: use GPS only when the browser already allows it. Otherwise the
-  // server uses Vercel city headers, IP geolocation or the Rajgurunagar/Pune default.
+  // Live location: gently ask the browser/WebView for GPS, resolve the readable city,
+  // neighborhood/taluka, state and nearby landmarks through free reverse geocoding, and
+  // fall back cleanly to the Uruli Kanchan / Baramati / Rajgurunagar home base when denied
+  // or unavailable. The server repeats the lookup with a 2s cap when the label is missing.
   useEffect(() => {
     let cancelled = false;
-    const saveGps = (latitude: number, longitude: number) => {
-      if (!cancelled) locationRef.current = { latitude, longitude, source: "gps" };
-    };
-    const readGps = () => {
-      navigator.geolocation.getCurrentPosition(
-        (position) => saveGps(position.coords.latitude, position.coords.longitude),
-        () => {},
-        { enableHighAccuracy: false, timeout: 6000, maximumAge: 10 * 60 * 1000 },
-      );
-    };
-    if (!("geolocation" in navigator)) return;
-    const permissions = navigator.permissions;
-    if (!permissions?.query) return;
-    permissions
-      .query({ name: "geolocation" as PermissionName })
-      .then((result) => {
-        if (cancelled) return;
-        if (result.state === "granted") readGps();
-        else result.onchange = () => { if (!cancelled && result.state === "granted") readGps(); };
+    void requestLiveLocation()
+      .then((location) => {
+        if (!cancelled) locationRef.current = location;
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -1087,12 +1079,76 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause, releaseAutoScroll, clearError],
   );
 
+  const startNewThread = useCallback(() => {
+    if (busy) return;
+    setChatsOpen(false);
+    // A fresh thread id gives a clean chat. Old threads stay saved and keep their own ids.
+    void navigate({ to: "/chat/$threadId", params: { threadId: `thread-${nanoid(10)}` } });
+  }, [busy, navigate]);
+
+  // Turns a fresh golden page inside the same Eternal Thread: every old message above the
+  // divider stays saved and scrollable, while /api/chat starts fresh from the new page down.
+  const turnFreshPage = useCallback(() => {
+    if (busy) return;
+    const current = messagesRef.current;
+    if (current.length === 0) return;
+    const last = current[current.length - 1];
+    if (last && isFreshPageDivider(last)) return;
+    if (status === "error") clearError();
+    const divider: PiUIMessage = {
+      id: `${FRESH_PAGE_ID_PREFIX}${nanoid(10)}`,
+      role: "system",
+      parts: [{ type: "text", text: FRESH_PAGE_LABEL }],
+    };
+    const next = [...current, divider];
+    dirty.current = true;
+    saveThreadMessages(threadId, next);
+    setMessages(next);
+    releaseAutoScroll();
+    requestPiScrollToBottom();
+  }, [busy, status, clearError, threadId, setMessages, releaseAutoScroll]);
+
   return (
     <div
       className="pi-sanctuary dark parchment-wash flex h-dvh flex-col"
       style={{ "--pi-text-size": `${settings.textSize}px` } as CSSProperties}
     >
       <SanctuaryBackdrop />
+
+      <header
+        className="relative z-30 flex flex-wrap items-center gap-2 px-4"
+        style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+      >
+        <button
+          type="button"
+          onClick={startNewThread}
+          disabled={busy}
+          aria-label="+ New Chat"
+          title="Start a new chat — all old chats stay safe"
+          className="flex min-h-11 items-center gap-2 rounded-full border border-[rgba(255,215,0,0.5)] bg-[rgba(255,215,0,0.16)] px-5 text-sm font-semibold tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.8)] hover:bg-[rgba(255,215,0,0.26)] active:bg-[rgba(255,215,0,0.32)] disabled:opacity-50"
+        >
+          <Plus className="size-4" /> New Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => setChatsOpen(true)}
+          aria-label="Open chat history"
+          title="Your chat history"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.22)] bg-[rgba(7,11,24,0.5)] px-4 text-xs font-medium tracking-wide text-[#FFF0C8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.45)] hover:text-[#FFE9A8]"
+        >
+          <History className="size-4" /> Chats
+        </button>
+        <button
+          type="button"
+          onClick={turnFreshPage}
+          disabled={busy || messages.length === 0}
+          aria-label="Turn a Fresh Golden Page"
+          title="Turn a fresh golden page — old messages stay safe above the divider"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.3)] bg-[rgba(255,215,0,0.1)] px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.55)] hover:bg-[rgba(255,215,0,0.18)] active:bg-[rgba(255,215,0,0.24)] disabled:opacity-50"
+        >
+          <Sparkles className="size-4" /> Fresh Page
+        </button>
+      </header>
 
       <button
         type="button"
@@ -1104,7 +1160,11 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <Settings className="size-4" />
       </button>
 
-      <Conversation className="min-h-0 flex-1" targetScrollTop={holdStreamScroll}>
+      <Conversation
+        className="min-h-0 flex-1"
+        initial={messages.length === 0 ? false : "smooth"}
+        targetScrollTop={holdStreamScroll}
+      >
         <ScrollToBottomOnSignal />
         <ConversationContent
           scrollClassName="pi-scroll-surface"
@@ -1115,6 +1175,24 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <Welcome onPick={sendStarter} />
           ) : (
             displayMessages.map((message, index) => {
+              // Non-destructive golden chapter divider: old messages stay above, untouched.
+              if (isFreshPageDivider(message)) {
+                return (
+                  <div
+                    key={message.id}
+                    role="separator"
+                    aria-label="New golden chapter begins"
+                    data-pi-fresh-page="true"
+                    className="flex flex-col items-center gap-2 py-1 text-center animate-rise"
+                  >
+                    <span aria-hidden="true" className="h-px w-full max-w-xs bg-gradient-to-r from-transparent via-[rgba(255,215,0,0.55)] to-transparent" />
+                    <span className="rounded-full border border-[rgba(255,215,0,0.35)] bg-[rgba(255,215,0,0.08)] px-4 py-1.5 text-xs font-medium tracking-wide text-[#FFE9A8]">
+                      {FRESH_PAGE_LABEL}
+                    </span>
+                    <span aria-hidden="true" className="h-px w-full max-w-xs bg-gradient-to-r from-transparent via-[rgba(255,215,0,0.55)] to-transparent" />
+                  </div>
+                );
+              }
               // Hide the fresh reply during the sacred 4 second writing pause.
               if (holdReply && message.role === "assistant" && index > lastUserIndex) return null;
               return (
@@ -1165,9 +1243,20 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         onStop={stop}
       />
 
+      <ChatsDrawer
+        open={chatsOpen}
+        onOpenChange={setChatsOpen}
+        activeId={threadId}
+        onNewChat={startNewThread}
+        onOpenSettings={openSettings}
+      />
       <SettingsDrawer
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
+        onOpenChats={() => {
+          setSettingsOpen(false);
+          setChatsOpen(true);
+        }}
         onLiveCall={() => {
           setSettingsOpen(false);
           setCallOpen(true);

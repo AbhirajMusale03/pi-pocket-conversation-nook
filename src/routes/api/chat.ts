@@ -63,6 +63,10 @@ const bodySchema = z.object({
       latitude: z.number().min(-90).max(90),
       longitude: z.number().min(-180).max(180),
       label: z.string().max(200).optional(),
+      area: z.string().max(120).optional(),
+      city: z.string().max(120).optional(),
+      state: z.string().max(120).optional(),
+      landmarks: z.array(z.string().max(120)).max(10).optional(),
       source: z.enum(["gps", "ip", "default"]).optional(),
     })
     .optional(),
@@ -99,7 +103,7 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
 
 /** Whole request payload cap (chars) so HTTP 413 Payload Too Large never happens. */
 const MAX_CHAT_PAYLOAD_CHARS = 3_700;
-const MAX_SYSTEM_PROMPT_CHARS = 2_650;
+const MAX_SYSTEM_PROMPT_CHARS = 3_200;
 
 /**
  * Keeps the outgoing model request tiny: base system prompt <= 1,800 chars (plus the compact
@@ -184,13 +188,15 @@ async function handleChatPost(request: Request): Promise<Response> {
           return invalidRequest();
         }
 
-        // An 8-model emotionally intelligent chain using only GEMINI_API_KEY and OPENROUTER_API_KEY:
-        // gemini-2.5-flash (256 thinking budget), then OpenRouter Hermes 3 Llama 3.1 405B,
-        // Llama 3.3 70B, Gemma 3 27B, DeepSeek R1 0528, Qwen 2.5 72B, GPT-OSS 120B and
-        // openrouter/free. Every attempt has a strict 5-second timeout; a timeout, 429 or
-        // any error instantly steps to the next model, with temperature 0.85 and
-        // anti-repetition penalties on each call. Every skipped model's exact HTTP status
-        // is streamed for the reflection panel.
+        // Only three keyed AI providers are used, with no key-free or weak fallback:
+        // 1. Google Gemini (GEMINI_API_KEY): gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash
+        // 2. OpenRouter (OPENROUTER_API_KEY): Hermes 3 Llama 3.1 405B, Llama 3.3 70B, Gemma 3 27B,
+        //    DeepSeek R1 0528, Qwen 2.5 72B and openrouter/free
+        // 3. Cloudflare Workers AI (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN):
+        //    llama-3.3-70b-instruct-fp8-fast and gemma-3-12b-it.
+        // Every attempt has a strict timeout; a timeout, 429, 402 or any error instantly
+        // steps to the next model, with temperature 0.85 and anti-repetition penalties.
+        // Every skipped model's exact HTTP status is streamed for the reflection panel.
         const { geminiKey, openRouterKey } = resolveProviderKeys({
           geminiKey: process.env["GEMINI_API_KEY"],
           openRouterKey: process.env["OPENROUTER_API_KEY"],
@@ -241,9 +247,9 @@ async function handleChatPost(request: Request): Promise<Response> {
           resolveLiveLocation(request.headers, parsed.location).catch(() => ({ ...DEFAULT_LOCATION })),
         ]);
         const placeQuery = placeSearchQuery(userText);
-        const place = locationQuery
-          ? await lookupPlaceContext(baseLocation, placeQuery).catch(() => null)
-          : null;
+        // Always resolve a readable place (city, area/taluka, state, nearby landmarks) so Pi
+        // knows where Abhiraj is on every message, using a 2s-capped cached reverse geocode.
+        const place = await lookupPlaceContext(baseLocation, locationQuery ? placeQuery : "").catch(() => null);
         const liveLocation = place?.location ?? baseLocation;
         const locationContext = buildLocationContext(liveLocation, {
           places: place?.places ?? [],
