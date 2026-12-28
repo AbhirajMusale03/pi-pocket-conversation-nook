@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { History, Paperclip, Plus, RotateCcw, Settings } from "lucide-react";
+import { History, Paperclip, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -34,7 +34,7 @@ import {
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
-import { HISTORY_LIMIT, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { requestLiveLocation } from "@/lib/pi/location-client";
 import { memoryContext } from "@/lib/pi/memory-client";
@@ -616,7 +616,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         fetch: piSinglePacketFetch,
         prepareSendMessagesRequest: async ({ id, messages }) => {
           const current = getSettings();
-          const wireMessages = compactWireMessages(trimForRequest(messages), HISTORY_LIMIT);
+          // Only the chapter below the newest ✨ Fresh Page divider is sent to /api/chat.
+          const activeMessages = freshPageStart(messages);
+          const wireMessages = compactWireMessages(trimForRequest(activeMessages), HISTORY_LIMIT);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const relevantMemories = await memoryContext(saved, query);
@@ -1084,6 +1086,28 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     void navigate({ to: "/chat/$threadId", params: { threadId: `thread-${nanoid(10)}` } });
   }, [busy, navigate]);
 
+  // Turns a fresh golden page inside the same Eternal Thread: every old message above the
+  // divider stays saved and scrollable, while /api/chat starts fresh from the new page down.
+  const turnFreshPage = useCallback(() => {
+    if (busy) return;
+    const current = messagesRef.current;
+    if (current.length === 0) return;
+    const last = current[current.length - 1];
+    if (last && isFreshPageDivider(last)) return;
+    if (status === "error") clearError();
+    const divider: PiUIMessage = {
+      id: `${FRESH_PAGE_ID_PREFIX}${nanoid(10)}`,
+      role: "system",
+      parts: [{ type: "text", text: FRESH_PAGE_LABEL }],
+    };
+    const next = [...current, divider];
+    dirty.current = true;
+    saveThreadMessages(threadId, next);
+    setMessages(next);
+    releaseAutoScroll();
+    requestPiScrollToBottom();
+  }, [busy, status, clearError, threadId, setMessages, releaseAutoScroll]);
+
   return (
     <div
       className="pi-sanctuary dark parchment-wash flex h-dvh flex-col"
@@ -1092,7 +1116,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       <SanctuaryBackdrop />
 
       <header
-        className="relative z-30 flex items-center gap-2 px-4"
+        className="relative z-30 flex flex-wrap items-center gap-2 px-4"
         style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
       >
         <button
@@ -1113,6 +1137,16 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.22)] bg-[rgba(7,11,24,0.5)] px-4 text-xs font-medium tracking-wide text-[#FFF0C8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.45)] hover:text-[#FFE9A8]"
         >
           <History className="size-4" /> Chats
+        </button>
+        <button
+          type="button"
+          onClick={turnFreshPage}
+          disabled={busy || messages.length === 0}
+          aria-label="Turn a Fresh Golden Page"
+          title="Turn a fresh golden page — old messages stay safe above the divider"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.3)] bg-[rgba(255,215,0,0.1)] px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.55)] hover:bg-[rgba(255,215,0,0.18)] active:bg-[rgba(255,215,0,0.24)] disabled:opacity-50"
+        >
+          <Sparkles className="size-4" /> Fresh Page
         </button>
       </header>
 
@@ -1141,6 +1175,24 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
             <Welcome onPick={sendStarter} />
           ) : (
             displayMessages.map((message, index) => {
+              // Non-destructive golden chapter divider: old messages stay above, untouched.
+              if (isFreshPageDivider(message)) {
+                return (
+                  <div
+                    key={message.id}
+                    role="separator"
+                    aria-label="New golden chapter begins"
+                    data-pi-fresh-page="true"
+                    className="flex flex-col items-center gap-2 py-1 text-center animate-rise"
+                  >
+                    <span aria-hidden="true" className="h-px w-full max-w-xs bg-gradient-to-r from-transparent via-[rgba(255,215,0,0.55)] to-transparent" />
+                    <span className="rounded-full border border-[rgba(255,215,0,0.35)] bg-[rgba(255,215,0,0.08)] px-4 py-1.5 text-xs font-medium tracking-wide text-[#FFE9A8]">
+                      {FRESH_PAGE_LABEL}
+                    </span>
+                    <span aria-hidden="true" className="h-px w-full max-w-xs bg-gradient-to-r from-transparent via-[rgba(255,215,0,0.55)] to-transparent" />
+                  </div>
+                );
+              }
               // Hide the fresh reply during the sacred 4 second writing pause.
               if (holdReply && message.role === "assistant" && index > lastUserIndex) return null;
               return (

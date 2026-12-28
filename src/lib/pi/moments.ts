@@ -1,4 +1,4 @@
-import { normalizeWireMessages } from './convert';
+import { stripFailedTurns } from './convert';
 import type { Memory, PiUIMessage } from './types';
 export const MOMENT_PREFIX = '✨ Cherished: ';
 export function messageText(message: PiUIMessage) { return message.parts.map(p => p.type === 'text' ? p.text : '').join(''); }
@@ -9,8 +9,9 @@ export function editedConversation(messages: PiUIMessage[], id: string, text: st
   const edited: PiUIMessage = { ...original, parts: [...original.parts.filter(p => p.type !== 'text'), { type: 'text', text: text.trim() }] };
   const next = messages.map(m => m.id === id ? edited : m);
   const rebuilt = original.role === 'user' ? next.slice(0, index + 1) : next;
-  // Rebuild strictly up to the edited message with clean, valid alternating user/assistant turns.
-  return normalizeWireMessages(rebuilt) as PiUIMessage[];
+  // Rebuild strictly up to the edited message with clean alternating turns, keeping every
+  // ✨ Fresh Page divider in place so old chapters stay preserved.
+  return stripFailedTurns(rebuilt) as PiUIMessage[];
 }
 export function makeMoment(id: string, title: string, text: string, tags: string[], threadId: string, now: number): Memory {
   return { id, name: MOMENT_PREFIX + (title.trim() || 'A treasured scene'), kind: 'markdown', text: `Tags: ${[...new Set(tags.map(t => t.trim()).filter(Boolean))].join(', ')}\nChat: ${threadId}\n\n${text}`, addedAt: now, purpose: 'memory' };

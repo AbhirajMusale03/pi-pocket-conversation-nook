@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { FRESH_PAGE_LABEL, freshPageStart, isFreshPageDivider, recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
 import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
@@ -286,6 +286,31 @@ describe("Pi model fallback", () => {
     expect(cleaned).toHaveLength(1);
     expect(cleaned[0]?.role).toBe("user");
     expect(cleaned[0]?.parts.map((part) => part["text"])).toEqual(["old question", "are you there?", "hello again"]);
+  });
+
+  it("keeps old chapter messages above a Fresh Page divider away from the model", () => {
+    const divider = {
+      id: "fresh-page-test1",
+      role: "system" as const,
+      parts: [{ type: "text", text: FRESH_PAGE_LABEL }],
+    };
+    const thread: WireMessage[] = [
+      { role: "user", parts: [{ type: "text", text: "old chapter question" }] },
+      { role: "assistant", parts: [{ type: "text", text: "I'm sorry, but I cannot create that scene." }] },
+      divider,
+      { role: "user", parts: [{ type: "text", text: "fresh page hello" }] },
+    ];
+    expect(isFreshPageDivider(divider)).toBe(true);
+    expect(isFreshPageDivider(thread[0])).toBe(false);
+    expect(freshPageStart(thread).map((m) => m.role)).toEqual(["user"]);
+    const clean = recentCleanHistory(thread, 10);
+    expect(clean).toHaveLength(1);
+    expect(clean[0]?.parts.map((p) => p["text"])).toEqual(["fresh page hello"]);
+    const sent = toChatMessages(clean, "system prompt");
+    expect(JSON.stringify(sent)).not.toContain("old chapter question");
+    // The divider itself is never stripped while cleaning failed turns.
+    const kept = stripFailedTurns(thread);
+    expect(kept.some((m) => isFreshPageDivider(m))).toBe(true);
   });
 
   it("drops failed connection turns from recent server history", () => {
