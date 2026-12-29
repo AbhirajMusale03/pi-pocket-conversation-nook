@@ -217,7 +217,7 @@ describe("Pi model fallback", () => {
     );
     expect(cfCalls[0]?.headers["Authorization"]).toBe("Bearer cf-token");
     expect(cfCalls[0]?.headers["Content-Type"]).toBe("application/json");
-    expect(cfCalls[0]?.body["max_tokens"]).toBe(1400);
+    expect(cfCalls[0]?.body["max_tokens"]).toBe(2400);
     expect(cfCalls[0]?.body["temperature"]).toBe(0.85);
     expect(JSON.stringify(cfCalls[0]?.body).length).toBeLessThan(3_000);
     expect(result.model).toBe(`cloudflare/${CLOUDFLARE_AI_MODELS[0]}`);
@@ -517,7 +517,7 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.url.startsWith(GEMINI_API_BASE)).toBe(true);
     expect(calls[0]?.key).toBe("AIzaTestKey123");
     expect(calls[0]?.body.systemInstruction?.parts[0]?.text).toBeTruthy();
-    expect(calls[0]?.body.generationConfig.maxOutputTokens).toBe(1400);
+    expect(calls[0]?.body.generationConfig.maxOutputTokens).toBe(2400);
     expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
     expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
     expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
@@ -1031,14 +1031,14 @@ describe("Pi web search", () => {
 });
 
 describe("Pi's long, soft replies", () => {
-  it("preserves the requested 1400-token output budget and rich human temperature", async () => {
+  it("preserves the requested 2400-token output budget and rich human temperature", async () => {
     let sent: { max_tokens?: number; temperature?: number; presence_penalty?: number; frequency_penalty?: number } = {};
     const impl = (async (_url: unknown, init?: RequestInit) => {
       sent = JSON.parse(String(init?.body));
       return sse(["Hey Abhiraj 💖"]);
     }) as typeof fetch;
     await streamWithFallback({ ...base, fetchImpl: impl, onDelta: () => {} });
-    expect(sent.max_tokens).toBe(1400);
+    expect(sent.max_tokens).toBe(2400);
     expect(sent.temperature).toBe(0.85);
     expect(sent.presence_penalty).toBe(0.7);
     expect(sent.frequency_penalty).toBe(0.6);

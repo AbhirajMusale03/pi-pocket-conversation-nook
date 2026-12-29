@@ -25,7 +25,10 @@ import {
   withStyleReferences,
 } from "@/lib/pi/convert";
 import { readLinks } from "@/lib/pi/links";
-import { completeWithBackup, resolveProviderKeys, sanitizeConversation, FAST_CHAIN_BUDGET_MS, type ChatMessage, type ProviderSkip } from "@/lib/pi/openrouter";
+import { completeWithBackup, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, type ChatMessage, type ProviderSkip } from "@/lib/pi/openrouter";
+
+/** Vercel serverless route limit (seconds) so long 2,400-token replies finish completely. */
+export const maxDuration = 60;
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
 import { buildSystemPrompt } from "@/lib/pi/prompt";
 import {
@@ -298,7 +301,7 @@ async function handleChatPost(request: Request): Promise<Response> {
             messages: chatMessages,
             signal: request.signal,
             referer: origin,
-            totalTimeoutMs: FAST_CHAIN_BUDGET_MS,
+            totalTimeoutMs: RESPONSE_TIMEOUT_MS,
             onSkip: (skip) => {
               skips.push(skip);
             },

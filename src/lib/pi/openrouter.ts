@@ -31,8 +31,9 @@ export function cloudflareAiUrl(accountId: string, model: string): string {
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
 export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
 
-/** Room for Pi's long, heartfelt multi-paragraph replies so they never get cut off. */
-export const MAX_TOKENS = 1400;
+/** Room for Pi's long, heartfelt multi-paragraph replies plus the 4-line closing signature (min 2048). */
+export const MAX_TOKENS = 2400;
+export const MIN_OUTPUT_TOKENS = 2048;
 
 /** Rich human spontaneity for every live model. */
 export const TEMPERATURE = 0.85;
@@ -410,7 +411,7 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
         if (data === "[DONE]") continue;
         let chunk: {
           error?: { message?: string; code?: number };
-          choices?: { delta?: { content?: string | null } }[];
+          choices?: { delta?: { content?: string | null }; finish_reason?: string | null }[];
         };
         try {
           chunk = JSON.parse(data);
@@ -432,6 +433,8 @@ async function tryModel(model: string, opts: StreamOptions): Promise<Attempt> {
           gotText = true;
           opts.onDelta?.(delta);
         }
+        // finish_reason only marks the end of one chunk; keep reading the whole stream
+        // until the body closes (\[DONE]) so a reply never stops mid-sentence.
       }
       if (done) break;
     }
@@ -614,6 +617,8 @@ async function tryGemini(model: string, key: string, opts: StreamOptions): Promi
           gotText = true;
           opts.onDelta?.(delta);
         }
+        // Keep reading every chunk until the stream closes (finishReason STOP / body end)
+        // so a long reply never stops on an early chunk.
       }
       if (done) break;
     }
