@@ -189,11 +189,11 @@ async function handleChatPost(request: Request): Promise<Response> {
         }
 
         // Only three keyed AI providers are used, with no key-free or weak fallback:
-        // 1. Google Gemini (GEMINI_API_KEY): gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash
-        // 2. OpenRouter (OPENROUTER_API_KEY): Hermes 3 Llama 3.1 405B, Llama 3.3 70B, Gemma 3 27B,
-        //    DeepSeek R1 0528, Qwen 2.5 72B and openrouter/free
+        // 1. Google Gemini (GEMINI_API_KEY): gemini-3.5-flash-lite, gemini-3.8-flash, gemini-3.6-flash
+        // 2. OpenRouter (OPENROUTER_API_KEY): Gemma 4 31B, GLM 5.3, Nemotron 3.5 Lightning,
+        //    Gemma 4 26B A4B, Intellect 4, Particle-1 and openrouter/free
         // 3. Cloudflare Workers AI (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN):
-        //    llama-3.3-70b-instruct-fp8-fast and gemma-3-12b-it.
+        //    gemma-4-26b-a4b-it and llama-3.3-70b-instruct-fp8-fast.
         // Every attempt has a strict timeout; a timeout, 429, 402 or any error instantly
         // steps to the next model, with temperature 0.85 and anti-repetition penalties.
         // Every skipped model's exact HTTP status is streamed for the reflection panel.

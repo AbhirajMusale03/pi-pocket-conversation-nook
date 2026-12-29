@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, OPENROUTER_URL, OpenRouterError, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
+import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, GEMINI_MODELS, OPENROUTER_URL, OpenRouterError, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
 import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
@@ -45,7 +45,7 @@ describe('Sanctuary streaming', () => {
     const result = streamWithBackup({ ...base, geminiApiKey: 'AIzaTestKey123', fetchImpl, onDelta: delta => { text += delta; } });
     await vi.runAllTimersAsync();
     await expect(result).resolves.toEqual({ model: FREE_MODELS[0] });
-    expect(urls[0]).toContain('gemini-2.5-flash');
+    expect(urls[0]).toContain(`/${GEMINI_MODELS[0]}:`);
     expect(urls.some(url => url.startsWith(GEMINI_API_BASE))).toBe(true);
   });
 

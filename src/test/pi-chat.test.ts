@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { FRESH_PAGE_LABEL, freshPageStart, isFreshPageDivider, recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_BUDGET, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingBudgetFor, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_LEVEL, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingLevelFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
@@ -32,15 +32,16 @@ const base = { apiKey: "sk-or-test", messages: [{ role: "user" as const, content
 describe("Pi model fallback", () => {
   it("uses the high-IQ fallback chain in order", () => {
     expect(FREE_MODELS).toEqual([
-      "nousresearch/hermes-3-llama-3.1-405b:free",
-      "meta-llama/llama-3.3-70b-instruct:free",
-      "google/gemma-3-27b-it:free",
-      "deepseek/deepseek-r1-0528:free",
-      "qwen/qwen-2.5-72b-instruct:free",
+      "google/gemma-4-31b-it:free",
+      "z-ai/glm-5.3:free",
+      "nvidia/nemotron-3.5-lightning:free",
+      "google/gemma-4-26b-a4b-it:free",
+      "prime-intellect/intellect-4:free",
+      "particle-ai/particle-1:free",
       "openrouter/free",
     ]);
     expect(modelOrder(false)).toEqual([...FREE_MODELS, ...BACKUP_MODELS]);
-    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(9);
+    expect(GEMINI_MODELS.length + FREE_MODELS.length).toBe(10);
   });
 
   it("merges consecutive same-role messages with a newline and keeps strict alternation", () => {
@@ -182,10 +183,10 @@ describe("Pi model fallback", () => {
   });
 
   it("falls back to Cloudflare Workers AI when Gemini and OpenRouter hit limits", async () => {
-    expect(CLOUDFLARE_AI_MODELS).toEqual(["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-3-12b-it"]);
-    expect(CLOUDFLARE_ATTEMPT_MS).toBe(6_000);
+    expect(CLOUDFLARE_AI_MODELS).toEqual(["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"]);
+    expect(CLOUDFLARE_ATTEMPT_MS).toBe(9_000);
     expect(cloudflareAiUrl("acc123", CLOUDFLARE_AI_MODELS[0])).toBe(
-      "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/google/gemma-4-26b-a4b-it",
     );
     const cfCalls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
@@ -212,9 +213,7 @@ describe("Pi model fallback", () => {
       totalTimeoutMs: 5_000,
     });
     expect(cfCalls).toHaveLength(1);
-    expect(cfCalls[0]?.url).toBe(
-      "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    );
+    expect(cfCalls[0]?.url).toBe(cloudflareAiUrl("acc123", CLOUDFLARE_AI_MODELS[0]));
     expect(cfCalls[0]?.headers["Authorization"]).toBe("Bearer cf-token");
     expect(cfCalls[0]?.headers["Content-Type"]).toBe("application/json");
     expect(cfCalls[0]?.body["max_tokens"]).toBe(1400);
@@ -247,7 +246,7 @@ describe("Pi model fallback", () => {
     expect(result.text).toBe("Choice reply 🤍");
   });
 
-  it("gives Cloudflare its own dedicated 6s budget after the shared 8s cap runs out", async () => {
+  it("gives Cloudflare its own dedicated budget after the shared chain cap runs out", async () => {
     const cfModels: string[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
       const u = String(url);
@@ -454,15 +453,15 @@ describe("Pi model fallback", () => {
     });
   });
 
-  it("gives every model attempt a strict timeout and caps the fast chain at 8 seconds", () => {
+  it("gives every model attempt a strict timeout and a 24-second shared chain cap", () => {
     expect(MODEL_ATTEMPT_MS).toBe(8_000);
     expect(FIRST_TOKEN_MS).toBe(8_000);
     expect(RESPONSE_TIMEOUT_MS).toBe(45_000);
-    expect(FAST_CHAIN_BUDGET_MS).toBe(8_000);
+    expect(FAST_CHAIN_BUDGET_MS).toBe(24_000);
   });
 
-  it("tries Gemini gemini-2.5-flash first, then falls back to OpenRouter", async () => {
-    expect(GEMINI_MODELS).toEqual(["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]);
+  it("tries the current Gemini flash models first, then falls back to OpenRouter", async () => {
+    expect(GEMINI_MODELS).toEqual(["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]);
     const urls: string[] = [];
     const impl = (async (url: unknown) => {
       urls.push(String(url));
@@ -479,15 +478,16 @@ describe("Pi model fallback", () => {
     });
     expect(result.model).toBe(FREE_MODELS[0]);
     expect(text).toBe("Gemini warmth 🤍");
-    expect(urls[0]).toContain("/gemini-2.5-flash:");
+    expect(urls[0]).toContain(`/${GEMINI_MODELS[0]}:`);
     expect(urls[urls.length - 1]).toBe(OPENROUTER_URL);
   });
 
-  it("streams Gemini replies with x-goog-api-key, 256 thinking budget only on 2.5 Flash, penalties and temperature", async () => {
-    expect(GEMINI_THINKING_BUDGET).toBe(256);
-    expect(thinkingBudgetFor("gemini-2.5-flash")).toBe(256);
-    expect(thinkingBudgetFor("gemini-2.5-flash-lite")).toBeUndefined();
-    expect(thinkingBudgetFor("gemini-2.0-flash")).toBeUndefined();
+  it("streams Gemini replies with x-goog-api-key, low thinking level on Gemini 3, penalties and temperature", async () => {
+    expect(GEMINI_THINKING_LEVEL).toBe("low");
+    expect(thinkingLevelFor("gemini-3.5-flash-lite")).toBe("low");
+    expect(thinkingLevelFor("gemini-3.8-flash")).toBe("low");
+    expect(thinkingLevelFor("gemini-3.6-flash")).toBe("low");
+    expect(thinkingLevelFor("gemini-2.5-flash-lite")).toBeUndefined();
     const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
       calls.push({
@@ -521,7 +521,7 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
     expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
     expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
-    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 256, includeThoughts: false });
+    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low", includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
