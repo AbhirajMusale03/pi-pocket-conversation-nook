@@ -18,8 +18,8 @@ export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Cloudflare Workers AI: high-IQ, daily-free provider used when the keys are set. */
 export const CLOUDFLARE_AI_MODELS = [
-  "@cf/google/gemma-4-26b-a4b-it",
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/google/gemma-4-26b-a4b-it",
 ] as const;
 /** Strict per-attempt timeout for Cloudflare Workers AI (9s). */
 export const CLOUDFLARE_ATTEMPT_MS = 9_000;
@@ -519,11 +519,10 @@ export function toGeminiBody(messages: ChatMessage[], model: string = GEMINI_MOD
     }
     if (parts.length) contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
   }
+  // Gemini 3.x rejects non-zero presencePenalty / frequencyPenalty with HTTP 400
+  // ("Penalty is not enabled for this model") and ignores temperature, so send neither.
   const generationConfig: GeminiBody["generationConfig"] = {
     maxOutputTokens: MAX_TOKENS,
-    temperature: TEMPERATURE,
-    presencePenalty: PRESENCE_PENALTY,
-    frequencyPenalty: FREQUENCY_PENALTY,
   };
   const thinkingLevel = thinkingLevelFor(model);
   if (thinkingLevel !== undefined) {

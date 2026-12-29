@@ -183,10 +183,10 @@ describe("Pi model fallback", () => {
   });
 
   it("falls back to Cloudflare Workers AI when Gemini and OpenRouter hit limits", async () => {
-    expect(CLOUDFLARE_AI_MODELS).toEqual(["@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"]);
+    expect(CLOUDFLARE_AI_MODELS).toEqual(["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-4-26b-a4b-it"]);
     expect(CLOUDFLARE_ATTEMPT_MS).toBe(9_000);
     expect(cloudflareAiUrl("acc123", CLOUDFLARE_AI_MODELS[0])).toBe(
-      "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/google/gemma-4-26b-a4b-it",
+      "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     );
     const cfCalls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
@@ -482,7 +482,7 @@ describe("Pi model fallback", () => {
     expect(urls[urls.length - 1]).toBe(OPENROUTER_URL);
   });
 
-  it("streams Gemini replies with x-goog-api-key, low thinking level on Gemini 3, penalties and temperature", async () => {
+  it("streams Gemini replies with x-goog-api-key, LOW thinking level and no penalties", async () => {
     expect(GEMINI_THINKING_LEVEL).toBe("LOW");
     expect(thinkingLevelFor("gemini-3.5-flash-lite")).toBe("LOW");
     expect(thinkingLevelFor("gemini-3.8-flash")).toBe("LOW");
@@ -518,9 +518,9 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.key).toBe("AIzaTestKey123");
     expect(calls[0]?.body.systemInstruction?.parts[0]?.text).toBeTruthy();
     expect(calls[0]?.body.generationConfig.maxOutputTokens).toBe(1400);
-    expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
-    expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
-    expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
+    expect(calls[0]?.body.generationConfig.temperature).toBeUndefined();
+    expect(calls[0]?.body.generationConfig.presencePenalty).toBeUndefined();
+    expect(calls[0]?.body.generationConfig.frequencyPenalty).toBeUndefined();
     expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "LOW", includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
