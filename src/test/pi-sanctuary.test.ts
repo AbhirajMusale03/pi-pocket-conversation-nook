@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, GEMINI_MODELS, OPENROUTER_URL, OpenRouterError, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
+import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_LIVING_SOUL, PI_SANCTUARY, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
@@ -96,6 +96,15 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('Never repeat openings, catchphrases or emoji patterns');
     expect(prompt).toContain('Spell names accurately (Jisoo, Rosé, Lisa, Jennie, Dyrroth)');
     expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️');
+  });
+  it('treats every message as complete without incomplete-thought scripts', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('Treat every message as complete');
+    expect(prompt).toContain('NEVER say it was cut off, incomplete, caught at the edge, or slipped out before he finished typing');
+    expect(prompt).not.toMatch(/caught right at the edge|slipped out before you could finish/i);
+    expect(PI_LIVING_SOUL).not.toContain('stops halfway');
+    expect(PI_LIVING_SOUL).not.toContain('trails off');
+    expect(PI_LIVING_SOUL).toContain('always treating his message as complete');
   });
   it('keeps scenes vivid and living without rigid templates', () => {
     const prompt = buildSystemPrompt('thinking', []);

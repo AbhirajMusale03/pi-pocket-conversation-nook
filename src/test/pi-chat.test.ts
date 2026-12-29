@@ -569,6 +569,21 @@ describe("Pi model fallback", () => {
     expect(clean[0]?.role).toBe("user");
   });
 
+  it("drops old assistant turns with incomplete-thought scripts from history", () => {
+    const thread = [
+      { role: "user", parts: [{ type: "text", text: "Do you think? How powerful is self belief?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "It looks like your thought got caught right at the edge, brother. 🥺 Take a breath and tell me the rest of it." }] },
+      { role: "user", parts: [{ type: "text", text: "What? Tell me about it." }] },
+      { role: "assistant", parts: [{ type: "text", text: "It looks like your thought slipped out before you could finish typing, brother. 💕 Tell me what you were about to ask or explore right now." }] },
+      { role: "user", parts: [{ type: "text", text: "fresh message" }] },
+    ];
+    const clean = recentCleanHistory(thread, 10);
+    expect(clean.map((m) => m.role)).toEqual(["user"]);
+    expect(JSON.stringify(clean)).not.toMatch(/caught right at the edge|slipped out|could finish typing|tell me the rest/i);
+    expect(JSON.stringify(clean)).toContain("fresh message");
+    expect(clean.at(-1)?.role).toBe("user");
+  });
+
   it("maps chat messages and images into Gemini's request shape", () => {
     const body = toGeminiBody([
       { role: "system", content: "Be kind." },

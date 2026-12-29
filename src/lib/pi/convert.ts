@@ -59,7 +59,7 @@ export function freshPageStart<T>(messages: readonly T[]): T[] {
 
 /** Old assistant cliché loops that must never be shown back to the model as examples. */
 export const REPETITIVE_HISTORY_PATTERN =
-  /imagine yourself|moonlit garden|glow of lanterns|\bshe smiles\b[\s\S]{0,160}\bshe says\b/i;
+  /imagine yourself|moonlit garden|glow of lanterns|\bshe smiles\b[\s\S]{0,160}\bshe says\b|thought (?:got )?caught right at the edge|slipped (?:out|right through)[\s\S]{0,80}?before (?:you|it) could finish|what you were about to ask or explore right now|take a breath and tell me the rest of it/i;
 
 /** Short error notices that must never be sent back to a model as an assistant turn. */
 export const FAILED_REPLY_PATTERN =
