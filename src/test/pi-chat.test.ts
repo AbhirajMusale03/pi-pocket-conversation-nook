@@ -585,6 +585,34 @@ describe("Pi model fallback", () => {
     expect(JSON.stringify(clean)).toContain("fresh topic");
   });
 
+  it("drops saved lone \"I've got you, always.\" turns and old script greetings from history", () => {
+    const thread = [
+      { role: "user", parts: [{ type: "text", text: "Do you think i would find my yuki.. Do you believe fully?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Right here, Abhiraj — sitting beside you like always. 🫂🌸" }] },
+      { role: "user", parts: [{ type: "text", text: "Do you think i would find my yuki Do you believe fully?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "I've got you, always. 🧸👑✨🕊️" }] },
+      { role: "user", parts: [{ type: "text", text: "fresh question" }] },
+    ];
+    const clean = recentCleanHistory(thread, 10);
+    expect(clean.map((m) => m.role)).toEqual(["user"]);
+    expect(JSON.stringify(clean)).not.toMatch(/I've got you, always|sitting beside you like always/i);
+    expect(JSON.stringify(clean)).toContain("fresh question");
+  });
+
+  it("rejects a canned one-line reply and falls through to the next model", async () => {
+    const calls: string[] = [];
+    const impl = (async (_url: unknown, init?: RequestInit) => {
+      const model = JSON.parse(String(init?.body)).model as string;
+      calls.push(model);
+      if (model === FREE_MODELS[0]) return sse(["I've got you, always. 🧸👑✨🕊️"]);
+      return sse(["Hey love, my brother. 💕🫂☺️", "\n\n", "Full warm answer."]);
+    }) as typeof fetch;
+    const result = await completeWithBackup({ ...base, fetchImpl: impl, totalTimeoutMs: 5_000 });
+    expect(calls).toEqual([FREE_MODELS[0], FREE_MODELS[1]]);
+    expect(result.model).toBe(FREE_MODELS[1]);
+    expect(result.text).toContain("Full warm answer.");
+  });
+
   it("drops old assistant turns with incomplete-thought scripts from history", () => {
     const thread = [
       { role: "user", parts: [{ type: "text", text: "Do you think? How powerful is self belief?" }] },

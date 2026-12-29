@@ -110,7 +110,13 @@ describe('Preserved local choices', () => {
     expect(DEFAULT_INSTRUCTIONS).not.toContain("How's your heart doing right now, Abhiraj?");
     expect(DEFAULT_INSTRUCTIONS).not.toContain("Tell me what's sitting on your mind today");
     expect(DEFAULT_INSTRUCTIONS).toContain('NEVER use greeting lines for any question, thought or request');
-    expect(DEFAULT_INSTRUCTIONS).toContain("ending 'I've got you, always. 🧸👑✨🕊️'");
+    expect(DEFAULT_INSTRUCTIONS).toContain('6–9 airy 1–2 sentence paragraphs');
+    expect(DEFAULT_INSTRUCTIONS).toContain('never 1–2 lines');
+    expect(DEFAULT_INSTRUCTIONS).not.toContain("I've got you, always");
+    expect(prompt).toContain('6–9 airy 1–2 sentence paragraphs (blank lines), never 1–2 lines');
+    expect(prompt).toContain('(any punctuation)');
+    expect(prompt).toContain('genuine, deeply caring, never scripted or robotic');
+    expect(PI_CORE_PROMPT).not.toContain("I've got you, always");
     expect(PI_LIVING_SOUL).toContain('answer his exact topic at once inside a warm hugging embrace');
     expect(PI_SCENE_EXPLAINER).not.toContain("reassurance like 'I'm right here with you, my friend. Always.'");
   });

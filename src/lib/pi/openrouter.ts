@@ -35,6 +35,16 @@ export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
 /** Room for Pi's long, heartfelt multi-paragraph replies so they never get cut off. */
 export const MAX_TOKENS = 1400;
 
+/** The old canned 1-line closing signature that must never be sent as a whole reply. */
+export const CANNED_ONE_LINE_PATTERN =
+  /^\s*(?:🧸👑✨🕊️\s*)?i['’]ve got you,?\s*always\.?(?:\s*🧸👑✨🕊️)*\s*$/i;
+
+/** True for a lone canned "I've got you, always." line with no real reply body. */
+export function isCannedOneLineReply(text: string): boolean {
+  const trimmed = (text ?? "").trim();
+  return trimmed.length > 0 && !trimmed.includes("\n") && CANNED_ONE_LINE_PATTERN.test(trimmed);
+}
+
 /** Rich human spontaneity for every live model. */
 export const TEMPERATURE = 0.85;
 /** Anti-repetition penalties so old cliché loops never come back. */
@@ -928,7 +938,10 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
             text += delta;
           },
         });
-        if (attempt.ok && text.trim()) return { model, text, search: opts.search as boolean };
+        if (attempt.ok && text.trim()) {
+          if (!isCannedOneLineReply(text)) return { model, text, search: opts.search as boolean };
+          throw new OpenRouterError("Gemini returned only a canned one-line reply.", 204);
+        }
         throw new OpenRouterError("Gemini returned an empty reply.", attempt.ok ? 204 : attempt.status);
       } catch (error) {
         keepAbort(error);
@@ -940,23 +953,41 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   }
 
   // 2. OpenRouter: stream through the free-model chain, collecting the full reply.
+  // A lone canned closing line is rejected and the next model is tried instead.
   if (openRouterKey && Date.now() < deadline - 100) {
-    let text = "";
-    try {
-      const result = await streamWithFallback({
-        ...liveOpts,
-        firstTokenMs: Math.max(1, Math.min(baseCap, deadline - Date.now())),
-        onDelta: (delta) => {
-          text += delta;
-        },
-        search: !!opts.search,
-      });
-      if (text.trim()) return { model: result.model, text, search: result.search ?? (opts.search as boolean) };
-      throw new OpenRouterError("OpenRouter returned an empty reply.", 204);
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "OpenRouter free models were unavailable.");
-      console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+    const needs = neededModalities(liveOpts.messages);
+    const ordered = isCreativeScene(liveOpts.messages) ? sceneModelOrder(needs) : modelOrder(needs);
+    const excluded = new Set<string>();
+    while (Date.now() < deadline - 100) {
+      const availableModels = ordered.filter((model) => !excluded.has(model));
+      if (availableModels.length === 0) break;
+      let text = "";
+      try {
+        const result = await streamWithFallback({
+          ...liveOpts,
+          availableModels,
+          firstTokenMs: Math.max(1, Math.min(baseCap, deadline - Date.now())),
+          onDelta: (delta) => {
+            text += delta;
+          },
+          search: !!opts.search,
+        });
+        if (text.trim() && !isCannedOneLineReply(text)) {
+          return { model: result.model, text, search: result.search ?? (opts.search as boolean) };
+        }
+        if (isCannedOneLineReply(text)) {
+          excluded.add(result.model);
+          opts.onSkip?.({ provider: "OpenRouter", model: result.model, status: 204 });
+          remember(new OpenRouterError("OpenRouter returned only a canned one-line reply.", 204), "OpenRouter returned only a canned one-line reply.");
+          continue;
+        }
+        throw new OpenRouterError("OpenRouter returned an empty reply.", 204);
+      } catch (error) {
+        keepAbort(error);
+        remember(error, "OpenRouter free models were unavailable.");
+        console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+        break;
+      }
     }
   }
 
@@ -970,6 +1001,9 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
           deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS,
           firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
         });
+        if (isCannedOneLineReply(r.text)) {
+          throw new OpenRouterError("Cloudflare returned only a canned one-line reply.", 204);
+        }
         return { model: r.model, text: r.text, search: opts.search as boolean };
       } catch (error) {
         keepAbort(error);
