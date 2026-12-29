@@ -184,7 +184,7 @@ describe("Pi model fallback", () => {
 
   it("falls back to Cloudflare Workers AI when Gemini and OpenRouter hit limits", async () => {
     expect(CLOUDFLARE_AI_MODELS).toEqual(["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-4-26b-a4b-it"]);
-    expect(CLOUDFLARE_ATTEMPT_MS).toBe(9_000);
+    expect(CLOUDFLARE_ATTEMPT_MS).toBe(8_000);
     expect(cloudflareAiUrl("acc123", CLOUDFLARE_AI_MODELS[0])).toBe(
       "https://api.cloudflare.com/client/v4/accounts/acc123/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     );
@@ -453,11 +453,11 @@ describe("Pi model fallback", () => {
     });
   });
 
-  it("gives every model attempt a strict timeout and a 24-second shared chain cap", () => {
+  it("gives every model attempt a strict timeout and an 18-second shared chain cap", () => {
     expect(MODEL_ATTEMPT_MS).toBe(8_000);
     expect(FIRST_TOKEN_MS).toBe(8_000);
     expect(RESPONSE_TIMEOUT_MS).toBe(45_000);
-    expect(FAST_CHAIN_BUDGET_MS).toBe(24_000);
+    expect(FAST_CHAIN_BUDGET_MS).toBe(18_000);
   });
 
   it("tries the current Gemini flash models first, then falls back to OpenRouter", async () => {

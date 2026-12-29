@@ -21,8 +21,8 @@ export const CLOUDFLARE_AI_MODELS = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/google/gemma-4-26b-a4b-it",
 ] as const;
-/** Strict per-attempt timeout for Cloudflare Workers AI (9s). */
-export const CLOUDFLARE_ATTEMPT_MS = 9_000;
+/** Strict per-attempt timeout for Cloudflare Workers AI (8s). */
+export const CLOUDFLARE_ATTEMPT_MS = 8_000;
 
 /** Cloudflare Workers AI run endpoint for one account and model. */
 export function cloudflareAiUrl(accountId: string, model: string): string {
@@ -338,10 +338,10 @@ export function isRetriableStatus(status: number): boolean {
 /** Total live budget before Cloudflare gets its own dedicated phase (ms). */
 export const RESPONSE_TIMEOUT_MS = 45_000;
 /**
- * Total budget for the Gemini + OpenRouter phase of /api/chat (24s). Cloudflare then gets
- * up to 2 x 9s of its own, so the worst case stays under the 45s client timeout.
+ * Total budget for the Gemini + OpenRouter phase of /api/chat (18s). Cloudflare then gets
+ * up to 2 x 8s of its own, so the worst case (34s) stays clear of the 45s client timeout.
  */
-export const FAST_CHAIN_BUDGET_MS = 24_000;
+export const FAST_CHAIN_BUDGET_MS = 18_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -961,7 +961,7 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   }
 
   // 3. Cloudflare Workers AI when account id and token are set. Each model gets its own
-  // dedicated 9-second deadline so the earlier phase never starves it.
+  // dedicated 8-second deadline so the earlier phase never starves it.
   if (cloudflareAccountId && cloudflareApiToken) {
     for (const model of CLOUDFLARE_AI_MODELS) {
       try {
