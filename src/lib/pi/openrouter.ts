@@ -41,8 +41,8 @@ export const TEMPERATURE = 0.85;
 export const PRESENCE_PENALTY = 0.7;
 export const FREQUENCY_PENALTY = 0.6;
 
-/** Thinking level for Gemini 3+ models: "low" keeps first-token latency fast. */
-export const GEMINI_THINKING_LEVEL = "low";
+/** Thinking level for Gemini 3+ models (REST enum is uppercase). LOW keeps latency fast. */
+export const GEMINI_THINKING_LEVEL = "LOW";
 
 /** Gemini models used when a GEMINI_API_KEY is set, in fallback order (current GA models). */
 export const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"] as const;

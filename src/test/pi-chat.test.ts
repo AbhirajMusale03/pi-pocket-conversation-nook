@@ -483,10 +483,10 @@ describe("Pi model fallback", () => {
   });
 
   it("streams Gemini replies with x-goog-api-key, low thinking level on Gemini 3, penalties and temperature", async () => {
-    expect(GEMINI_THINKING_LEVEL).toBe("low");
-    expect(thinkingLevelFor("gemini-3.5-flash-lite")).toBe("low");
-    expect(thinkingLevelFor("gemini-3.8-flash")).toBe("low");
-    expect(thinkingLevelFor("gemini-3.6-flash")).toBe("low");
+    expect(GEMINI_THINKING_LEVEL).toBe("LOW");
+    expect(thinkingLevelFor("gemini-3.5-flash-lite")).toBe("LOW");
+    expect(thinkingLevelFor("gemini-3.8-flash")).toBe("LOW");
+    expect(thinkingLevelFor("gemini-3.6-flash")).toBe("LOW");
     expect(thinkingLevelFor("gemini-2.5-flash-lite")).toBeUndefined();
     const calls: { url: string; key: string | null; body: ReturnType<typeof toGeminiBody> }[] = [];
     const impl = (async (url: unknown, init?: RequestInit) => {
@@ -521,7 +521,7 @@ describe("Pi model fallback", () => {
     expect(calls[0]?.body.generationConfig.temperature).toBe(0.85);
     expect(calls[0]?.body.generationConfig.presencePenalty).toBe(0.7);
     expect(calls[0]?.body.generationConfig.frequencyPenalty).toBe(0.6);
-    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low", includeThoughts: false });
+    expect(calls[0]?.body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "LOW", includeThoughts: false });
     expect(text).toBe("Hey Abhiraj 🤍");
   });
 
