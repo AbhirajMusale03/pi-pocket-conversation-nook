@@ -1,16 +1,17 @@
 /**
- * Pi's live chat with silent, automatic fallback through a high-IQ chain of
- * GEMINI_API_KEY models (gemini-2.5-flash with 256 thinking budget, gemini-2.5-flash-lite,
- * gemini-2.0-flash), OPENROUTER_API_KEY free models (Hermes 3 Llama 3.1 405B, Llama 3.3 70B,
- * Gemma 3 27B, DeepSeek R1, Qwen 2.5 72B, OpenRouter auto-router), and CLOUDFLARE_ACCOUNT_ID +
- * CLOUDFLARE_API_TOKEN Workers AI models. Only these three keyed providers are used. Every
- * model attempt uses a strict AbortController timeout with a shared 8-second fast budget; a timeout, 429 rate
- * limit or any error instantly steps to the next model. Replies arrive as one compact JSON
- * packet (completeWithBackup) or as a stream (streamWithBackup). Every reply comes from a
- * real live model using the real conversation; there are no canned local reply templates.
- * Conversation history is sanitized so same-role messages merge into one turn and roles
- * always alternate (no 400 Bad Request).
- * Pure module (no env reads) so it can be unit-tested and used from the server route.
+ * Pi's live chat with silent, automatic fallback through a chain of current
+ * GEMINI_API_KEY models (gemini-3.5-flash-lite, gemini-3.8-flash, gemini-3.6-flash with
+ * thinkingLevel low), OPENROUTER_API_KEY free models (Gemma 4 31B, GLM 5.3, Nemotron 3.5
+ * Lightning, Gemma 4 26B A4B, Intellect 4, Particle-1, OpenRouter auto-router), and
+ * CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN Workers AI models (gemma-4-26b-a4b-it,
+ * llama-3.3-70b-instruct-fp8-fast). Only these three keyed providers are used. Every model
+ * attempt has a strict first-visible-token AbortController timeout; a timeout, 404, 410, 429
+ * rate limit, 402 limit or any error instantly steps to the next model. Replies arrive as
+ * one compact JSON packet (completeWithBackup, streamed internally so long replies finish)
+ * or as a stream (streamWithBackup). Every reply comes from a real live model using the
+ * real conversation; there are no canned local reply templates. Conversation history is
+ * sanitized so same-role messages merge into one turn and roles always alternate (no 400
+ * Bad Request). Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -18,10 +19,10 @@ export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta
 /** Cloudflare Workers AI: high-IQ, daily-free provider used when the keys are set. */
 export const CLOUDFLARE_AI_MODELS = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-  "@cf/google/gemma-3-12b-it",
+  "@cf/google/gemma-4-26b-a4b-it",
 ] as const;
-/** Strict per-attempt timeout for Cloudflare Workers AI (6s). */
-export const CLOUDFLARE_ATTEMPT_MS = 6_000;
+/** Strict per-attempt timeout for Cloudflare Workers AI (8s). */
+export const CLOUDFLARE_ATTEMPT_MS = 8_000;
 
 /** Cloudflare Workers AI run endpoint for one account and model. */
 export function cloudflareAiUrl(accountId: string, model: string): string {
@@ -35,25 +36,36 @@ export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
 export const MAX_TOKENS = 2400;
 export const MIN_OUTPUT_TOKENS = 2048;
 
+/** The old canned 1-line closing signature that must never be sent as a whole reply. */
+export const CANNED_ONE_LINE_PATTERN =
+  /^\s*(?:🧸👑✨🕊️\s*)?i['’]ve got you,?\s*always\.?(?:\s*🧸👑✨🕊️)*\s*$/i;
+
+/** True for a lone canned "I've got you, always." line with no real reply body. */
+export function isCannedOneLineReply(text: string): boolean {
+  const trimmed = (text ?? "").trim();
+  return trimmed.length > 0 && !trimmed.includes("\n") && CANNED_ONE_LINE_PATTERN.test(trimmed);
+}
+
 /** Rich human spontaneity for every live model. */
 export const TEMPERATURE = 0.85;
 /** Anti-repetition penalties so old cliché loops never come back. */
 export const PRESENCE_PENALTY = 0.7;
 export const FREQUENCY_PENALTY = 0.6;
 
-/** Thinking budget for Gemini 2.5 Flash only (256). Other Gemini models get no thinkingConfig. */
-export const GEMINI_THINKING_BUDGET = 256;
+/** Thinking level for Gemini 3+ models (REST enum is uppercase). LOW keeps latency fast. */
+export const GEMINI_THINKING_LEVEL = "LOW";
 
-/** Gemini models used when a GEMINI_API_KEY is set, in fallback order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
+/** Gemini models used when a GEMINI_API_KEY is set, in fallback order (current GA models). */
+export const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"] as const;
 
-/** Live OpenRouter chain used when OPENROUTER_API_KEY is set. */
+/** Live OpenRouter chain used when OPENROUTER_API_KEY is set (current free models). */
 export const FREE_MODELS = [
-  "nousresearch/hermes-3-llama-3.1-405b:free",
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "google/gemma-3-27b-it:free",
-  "deepseek/deepseek-r1-0528:free",
-  "qwen/qwen-2.5-72b-instruct:free",
+  "google/gemma-4-31b-it:free",
+  "z-ai/glm-5.3:free",
+  "nvidia/nemotron-3.5-lightning:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "prime-intellect/intellect-4:free",
+  "particle-ai/particle-1:free",
   "openrouter/free",
 ] as const;
 
@@ -116,10 +128,10 @@ const CAPABILITIES: Record<string, Modality[]> = {
   "openrouter/free": ["image"],
   "openai/gpt-4o-mini": ["image"],
   "gpt-4o-mini": ["image"],
-  "google/gemma-3-27b-it:free": ["image"],
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": ["image", "audio", "video"],
   "google/gemma-4-31b-it:free": ["image", "video"],
   "google/gemma-4-26b-a4b-it:free": ["image", "video"],
+  "particle-ai/particle-1:free": ["image"],
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": ["image", "audio", "video"],
   "nvidia/nemotron-3.5-super-vl:free": ["image", "video"],
 };
 
@@ -177,8 +189,8 @@ export function modelOrder(needs: Modality[] | boolean): string[] {
  * tried first so wholesome storytelling never hits a false-positive refusal.
  */
 export const SCENE_MODELS = [
-  "nousresearch/hermes-3-llama-3.1-405b:free",
-  "deepseek/deepseek-r1-0528:free",
+  "google/gemma-4-31b-it:free",
+  "z-ai/glm-5.3:free",
 ] as const;
 
 /** Creative scene request pattern: scene, story, romance, intimacy, seasonal tale, character dialogue. */
@@ -334,10 +346,13 @@ export const RETRIABLE_STATUSES: readonly number[] = [429, 500, 502, 503, 504];
 export function isRetriableStatus(status: number): boolean {
   return RETRIABLE_STATUSES.includes(status);
 }
-/** Total live budget for the parallel groups, capped at 8s so Vercel never times out. */
+/** Total live budget before Cloudflare gets its own dedicated phase (ms). */
 export const RESPONSE_TIMEOUT_MS = 45_000;
-/** Total upstream wait for the fast single-packet chain (ms), so /api/chat never hits a gateway timeout. */
-export const FAST_CHAIN_BUDGET_MS = 8_000;
+/**
+ * Total budget for the Gemini + OpenRouter phase of /api/chat (18s). Cloudflare then gets
+ * up to 2 x 8s of its own, so the worst case (34s) stays clear of the 45s client timeout.
+ */
+export const FAST_CHAIN_BUDGET_MS = 18_000;
 
 type Attempt = { ok: true; model: string } | { ok: false; status: number; reason: string };
 
@@ -464,21 +479,21 @@ type GeminiBody = {
     temperature?: number;
     presencePenalty?: number;
     frequencyPenalty?: number;
-    thinkingConfig?: { thinkingBudget: number; includeThoughts?: boolean };
+    thinkingConfig?: { thinkingLevel?: string; includeThoughts?: boolean };
   };
 };
 
-/** True for Gemini models that support thinking/reasoning (2.5 and newer). */
+/** True for Gemini 3 and newer models, which take thinkingLevel (not thinkingBudget). */
 export function supportsThinking(model: string): boolean {
-  return /gemini-(?:2\.5|3)/i.test(model);
+  return /gemini-(?:3|4)/i.test(model);
 }
 
 /**
- * thinkingConfig is attached ONLY to gemini-2.5-flash (budget 256).
- * gemini-2.5-flash-lite and gemini-2.0-flash get none, so they never return HTTP 400.
+ * thinkingConfig.thinkingLevel is attached to Gemini 3+ models. Older models get none, and
+ * thinkingBudget is never sent because Gemini 3+ rejects it with HTTP 400.
  */
-export function thinkingBudgetFor(model: string): number | undefined {
-  return /^gemini-2\.5-flash$/i.test(model.trim()) ? GEMINI_THINKING_BUDGET : undefined;
+export function thinkingLevelFor(model: string): string | undefined {
+  return supportsThinking(model) ? GEMINI_THINKING_LEVEL : undefined;
 }
 
 /** Converts the chat messages into Gemini's native request shape. */
@@ -517,15 +532,14 @@ export function toGeminiBody(messages: ChatMessage[], model: string = GEMINI_MOD
     }
     if (parts.length) contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
   }
+  // Gemini 3.x rejects non-zero presencePenalty / frequencyPenalty with HTTP 400
+  // ("Penalty is not enabled for this model") and ignores temperature, so send neither.
   const generationConfig: GeminiBody["generationConfig"] = {
     maxOutputTokens: MAX_TOKENS,
-    temperature: TEMPERATURE,
-    presencePenalty: PRESENCE_PENALTY,
-    frequencyPenalty: FREQUENCY_PENALTY,
   };
-  const thinkingBudget = thinkingBudgetFor(model);
-  if (thinkingBudget !== undefined) {
-    generationConfig.thinkingConfig = { thinkingBudget, includeThoughts: false };
+  const thinkingLevel = thinkingLevelFor(model);
+  if (thinkingLevel !== undefined) {
+    generationConfig.thinkingConfig = { thinkingLevel, includeThoughts: false };
   }
   const body: GeminiBody = { contents, generationConfig };
   if (systemText.length) body.systemInstruction = { parts: [{ text: systemText.join("\n\n") }] };
@@ -888,107 +902,13 @@ export async function streamWithBackup(opts: StreamOptions): Promise<{ model: st
   throw lastError ?? new OpenRouterError("Every live AI provider was unavailable.", 503);
 }
 
-/** Non-streaming Gemini endpoint used for single-packet replies. */
-export function geminiCompleteUrl(model: string): string {
-  return `${GEMINI_API_BASE}/${model}:generateContent`;
-}
-
-/** Single-packet Gemini attempt: one JSON response, strict 5-second timeout. */
-async function completeGeminiOnce(model: string, key: string, opts: StreamOptions): Promise<{ model: string; text: string }> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const abort = () => controller.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener("abort", abort, { once: true });
-  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
-  if (remaining <= 0) {
-    opts.signal?.removeEventListener("abort", abort);
-    throw new OpenRouterError("deadline", 504);
-  }
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
-  try {
-    const res = await fetchImpl(geminiCompleteUrl(model), {
-      method: "POST",
-      signal: controller.signal,
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify(toGeminiBody(opts.messages, model)),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new OpenRouterError(body.slice(0, 300) || "Gemini failed", res.status);
-    }
-    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[]; error?: { message?: string; code?: number } };
-    if (json.error) throw new OpenRouterError(json.error.message ?? "Gemini error", json.error.code ?? 502);
-    const text = (json.candidates?.[0]?.content?.parts ?? [])
-      .filter((p) => !p.thought && typeof p.text === "string")
-      .map((p) => p.text ?? "")
-      .join("");
-    if (!text.trim()) throw new OpenRouterError("empty reply", 204);
-    return { model, text };
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    if (error instanceof OpenRouterError) throw error;
-    throw new OpenRouterError(error instanceof Error ? error.message : "Gemini network error", controller.signal.aborted ? 504 : 0);
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener("abort", abort);
-  }
-}
-
-/** Single-packet OpenRouter attempt: one JSON response, strict 5-second timeout. */
-async function completeOpenRouterOnce(model: string, opts: StreamOptions): Promise<{ model: string; text: string }> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const abort = () => controller.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) throw opts.signal.reason;
-  opts.signal?.addEventListener("abort", abort, { once: true });
-  const remaining = opts.deadline !== undefined ? opts.deadline - Date.now() : Number.POSITIVE_INFINITY;
-  if (remaining <= 0) {
-    opts.signal?.removeEventListener("abort", abort);
-    throw new OpenRouterError("deadline", 504);
-  }
-  const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(opts.firstTokenMs ?? FIRST_TOKEN_MS, remaining)));
-  try {
-    const res = await fetchImpl(OPENROUTER_URL, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${opts.apiKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": opts.referer ?? "https://personal-pi.app",
-        "X-Title": "Pi, Your Personal Ai",
-      },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        max_tokens: MAX_TOKENS,
-        temperature: TEMPERATURE,
-        presence_penalty: PRESENCE_PENALTY,
-        frequency_penalty: FREQUENCY_PENALTY,
-        messages: adaptForModel(sanitizeConversation(opts.messages), model),
-        ...(opts.search ? { plugins: OPENROUTER_PLUGINS } : {}),
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new OpenRouterError(body.slice(0, 300) || "OpenRouter failed", res.status);
-    }
-    const json = (await res.json()) as { choices?: { message?: { content?: string | null } }[]; error?: { message?: string; code?: number } };
-    if (json.error) throw new OpenRouterError(json.error.message ?? "OpenRouter error", json.error.code ?? 502);
-    const text = json.choices?.[0]?.message?.content ?? "";
-    if (!String(text).trim()) throw new OpenRouterError("empty reply", 204);
-    return { model, text: String(text) };
-  } catch (error) {
-    if (opts.signal?.aborted) throw error;
-    if (error instanceof OpenRouterError) throw error;
-    throw new OpenRouterError(error instanceof Error ? error.message : "OpenRouter network error", controller.signal.aborted ? 504 : 0);
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener("abort", abort);
-  }
-}
-
-/** Single-packet reply: sequential Gemini, then sequential OpenRouter, then Cloudflare Workers AI (all keyed). */
+/**
+ * Single-packet reply for /api/chat. Each provider is streamed internally with a
+ * first-visible-token deadline, then the full text is returned as one JSON packet.
+ * Once the first token arrives the stream is never cut off, so long Pi replies finish.
+ * Chain: Gemini -> OpenRouter -> Cloudflare Workers AI, all keyed. A timeout, 404, 410,
+ * 429 rate limit, 402 limit or any error instantly rotates to the next model/provider.
+ */
 export async function completeWithBackup(opts: StreamOptions): Promise<{ model: string; text: string; search?: boolean }> {
   const start = Date.now();
   const totalBudget = Math.max(250, opts.totalTimeoutMs ?? RESPONSE_TIMEOUT_MS);
@@ -1006,71 +926,96 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
   const keepAbort = (error: unknown) => {
     if (opts.signal?.aborted) throw error;
   };
+  const baseCap = opts.firstTokenMs ?? MODEL_ATTEMPT_MS;
 
-  // Gemini and OpenRouter attempts share the remaining wall-clock budget evenly, so the
-  // keyed phase finishes inside totalTimeoutMs. Cloudflare gets its own dedicated
-  // 6-second phase deadline below, so it is never starved.
-  const geminiModels = geminiKey ? [...GEMINI_MODELS] : [];
-  const openRouterModels = openRouterKey
-    ? isCreativeScene(opts.messages)
-      ? sceneModelOrder(false)
-      : [...FREE_MODELS]
-    : [];
-  const cloudflareModels = cloudflareAccountId && cloudflareApiToken ? [...CLOUDFLARE_AI_MODELS] : [];
-  let slotsLeft = geminiModels.length + openRouterModels.length;
-  const nextCap = (): number => {
-    const remaining = (liveOpts.deadline ?? Date.now() + MODEL_ATTEMPT_MS) - Date.now();
-    const share = slotsLeft > 0 ? Math.floor(remaining / slotsLeft) : remaining;
-    slotsLeft = Math.max(0, slotsLeft - 1);
-    return Math.max(1, Math.min(MODEL_ATTEMPT_MS, opts.firstTokenMs ?? MODEL_ATTEMPT_MS, remaining, Math.max(1, share)));
-  };
-
-  // 1. Gemini sequentially, each attempt inside its share of the budget.
-  for (const model of geminiModels) {
-    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
-    const cap = nextCap();
-    try {
-      const r = await completeGeminiOnce(model, geminiKey, { ...liveOpts, firstTokenMs: cap });
-      return { model: r.model, text: r.text, search: opts.search as boolean };
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "Gemini was unavailable.");
-      opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
-      console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+  // 1. Gemini: each model gets its own first-visible-token deadline (never a fraction of
+  // the budget), so one slow model cannot starve the rest of the chain.
+  if (geminiKey) {
+    for (const model of GEMINI_MODELS) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 100) break;
+      let text = "";
+      try {
+        const attempt = await tryGemini(model, geminiKey, {
+          ...liveOpts,
+          firstTokenMs: Math.max(1, Math.min(baseCap, remaining)),
+          onDelta: (delta) => {
+            text += delta;
+          },
+        });
+        if (attempt.ok && text.trim()) {
+          if (!isCannedOneLineReply(text)) return { model, text, search: opts.search as boolean };
+          throw new OpenRouterError("Gemini returned only a canned one-line reply.", 204);
+        }
+        throw new OpenRouterError("Gemini returned an empty reply.", attempt.ok ? 204 : attempt.status);
+      } catch (error) {
+        keepAbort(error);
+        remember(error, "Gemini was unavailable.");
+        opts.onSkip?.({ provider: "Gemini", model, status: error instanceof OpenRouterError ? error.status : 503 });
+        console.warn(`[pi] gemini ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+      }
     }
   }
 
-  // 2. OpenRouter sequentially, each attempt inside its share of the budget.
-  for (const model of openRouterModels) {
-    if (liveOpts.deadline !== undefined && (liveOpts.deadline as number) - Date.now() <= 100) break;
-    const cap = nextCap();
-    try {
-      const r = await completeOpenRouterOnce(model, { ...liveOpts, firstTokenMs: cap, search: !!opts.search });
-      return { model: r.model, text: r.text, search: opts.search as boolean };
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "OpenRouter free models were unavailable.");
-      opts.onSkip?.({ provider: "OpenRouter", model, status: error instanceof OpenRouterError ? error.status : 503 });
-      console.warn(`[pi] ${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+  // 2. OpenRouter: stream through the free-model chain, collecting the full reply.
+  // A lone canned closing line is rejected and the next model is tried instead.
+  if (openRouterKey && Date.now() < deadline - 100) {
+    const needs = neededModalities(liveOpts.messages);
+    const ordered = isCreativeScene(liveOpts.messages) ? sceneModelOrder(needs) : modelOrder(needs);
+    const excluded = new Set<string>();
+    while (Date.now() < deadline - 100) {
+      const availableModels = ordered.filter((model) => !excluded.has(model));
+      if (availableModels.length === 0) break;
+      let text = "";
+      try {
+        const result = await streamWithFallback({
+          ...liveOpts,
+          availableModels,
+          firstTokenMs: Math.max(1, Math.min(baseCap, deadline - Date.now())),
+          onDelta: (delta) => {
+            text += delta;
+          },
+          search: !!opts.search,
+        });
+        if (text.trim() && !isCannedOneLineReply(text)) {
+          return { model: result.model, text, search: result.search ?? (opts.search as boolean) };
+        }
+        if (isCannedOneLineReply(text)) {
+          excluded.add(result.model);
+          opts.onSkip?.({ provider: "OpenRouter", model: result.model, status: 204 });
+          remember(new OpenRouterError("OpenRouter returned only a canned one-line reply.", 204), "OpenRouter returned only a canned one-line reply.");
+          continue;
+        }
+        throw new OpenRouterError("OpenRouter returned an empty reply.", 204);
+      } catch (error) {
+        keepAbort(error);
+        remember(error, "OpenRouter free models were unavailable.");
+        console.warn(`[pi] OpenRouter fallback: ${error instanceof Error ? error.message : "unavailable"}`);
+        break;
+      }
     }
   }
 
-  // 3. Cloudflare Workers AI (high-IQ, daily-free) when account id and token are set.
-  // Each model gets its own dedicated 6-second timeout, never a share of the earlier 8s cap.
-  for (const model of cloudflareModels) {
-    const cloudflareDeadline = Date.now() + CLOUDFLARE_ATTEMPT_MS;
-    try {
-      const r = await completeCloudflareOnce(model, cloudflareAccountId, cloudflareApiToken, {
-        ...liveOpts,
-        deadline: cloudflareDeadline,
-        firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
-      });
-      return { model: r.model, text: r.text, search: opts.search as boolean };
-    } catch (error) {
-      keepAbort(error);
-      remember(error, "Cloudflare Workers AI was unavailable.");
-      opts.onSkip?.({ provider: "Cloudflare", model, status: error instanceof OpenRouterError ? error.status : 503 });
-      console.warn(`[pi] cloudflare/${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+  // 3. Cloudflare Workers AI when account id and token are set. Each model gets its own
+  // dedicated 8-second deadline so the earlier phase never starves it.
+  if (cloudflareAccountId && cloudflareApiToken) {
+    for (const model of CLOUDFLARE_AI_MODELS) {
+      try {
+        const r = await completeCloudflareOnce(model, cloudflareAccountId, cloudflareApiToken, {
+          ...liveOpts,
+          deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS,
+          firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
+        });
+        if (isCannedOneLineReply(r.text)) {
+          throw new OpenRouterError("Cloudflare returned only a canned one-line reply.", 204);
+        }
+        return { model: r.model, text: r.text, search: opts.search as boolean };
+      } catch (error) {
+        keepAbort(error);
+        remember(error, "Cloudflare Workers AI was unavailable.");
+        opts.onSkip?.({ provider: "Cloudflare", model, status: error instanceof OpenRouterError ? error.status : 503 });
+        console.warn(`[pi] cloudflare/${model} failed: ${error instanceof Error ? error.message : "unavailable"}`);
+      }
     }
   }
 

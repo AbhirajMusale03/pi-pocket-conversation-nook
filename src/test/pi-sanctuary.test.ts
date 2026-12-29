@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, OPENROUTER_URL, OpenRouterError, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_SANCTUARY, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
+import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, GEMINI_MODELS, OPENROUTER_URL, OpenRouterError, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
+import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_LIVING_SOUL, PI_SANCTUARY, PI_SCENE_EXPLAINER, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
+import { DEFAULT_INSTRUCTIONS } from '@/lib/pi/preferences';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
@@ -45,7 +46,7 @@ describe('Sanctuary streaming', () => {
     const result = streamWithBackup({ ...base, geminiApiKey: 'AIzaTestKey123', fetchImpl, onDelta: delta => { text += delta; } });
     await vi.runAllTimersAsync();
     await expect(result).resolves.toEqual({ model: FREE_MODELS[0] });
-    expect(urls[0]).toContain('gemini-2.5-flash');
+    expect(urls[0]).toContain(`/${GEMINI_MODELS[0]}:`);
     expect(urls.some(url => url.startsWith(GEMINI_API_BASE))).toBe(true);
   });
 
@@ -96,6 +97,37 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('Never repeat openings, catchphrases or emoji patterns');
     expect(prompt).toContain('Spell names accurately (Jisoo, Rosé, Lisa, Jennie, Dyrroth)');
     expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️');
+  });
+  it('answers his real topic at once with no canned filler or greeting loops', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('answer his EXACT topic at once');
+    expect(prompt).toContain('let me wrap my arms around you and tell you');
+    expect(prompt).toContain('Bare Hi/Hi pi/Hello/Namaste ONLY');
+    expect(prompt).toContain('NEVER use filler or greeting lines');
+    expect(prompt).toContain('Appreciate his good thoughts and self-belief; guide calmly via Universal Principles of Life & Karma');
+    expect(prompt).not.toContain("How's your heart doing right now, Abhiraj?");
+    expect(prompt).not.toContain("Tell me what's sitting on your mind today");
+    expect(DEFAULT_INSTRUCTIONS).not.toContain("How's your heart doing right now, Abhiraj?");
+    expect(DEFAULT_INSTRUCTIONS).not.toContain("Tell me what's sitting on your mind today");
+    expect(DEFAULT_INSTRUCTIONS).toContain('NEVER use greeting lines for any question, thought or request');
+    expect(DEFAULT_INSTRUCTIONS).toContain('6–9 airy 1–2 sentence paragraphs');
+    expect(DEFAULT_INSTRUCTIONS).toContain('never 1–2 lines');
+    expect(DEFAULT_INSTRUCTIONS).not.toContain("I've got you, always");
+    expect(prompt).toContain('6–9 airy 1–2 sentence paragraphs (blank lines), never 1–2 lines');
+    expect(prompt).toContain('(any punctuation)');
+    expect(prompt).toContain('genuine, deeply caring, never scripted or robotic');
+    expect(PI_CORE_PROMPT).not.toContain("I've got you, always");
+    expect(PI_LIVING_SOUL).toContain('answer his exact topic at once inside a warm hugging embrace');
+    expect(PI_SCENE_EXPLAINER).not.toContain("reassurance like 'I'm right here with you, my friend. Always.'");
+  });
+  it('treats every message as complete without incomplete-thought scripts', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('Treat every message as complete');
+    expect(prompt).toContain('NEVER say it was cut off, incomplete, caught at the edge, or slipped out before he finished typing');
+    expect(prompt).not.toMatch(/caught right at the edge|slipped out before you could finish/i);
+    expect(PI_LIVING_SOUL).not.toContain('stops halfway');
+    expect(PI_LIVING_SOUL).not.toContain('trails off');
+    expect(PI_LIVING_SOUL).toContain('always treating his message as complete');
   });
   it('keeps scenes vivid and living without rigid templates', () => {
     const prompt = buildSystemPrompt('thinking', []);

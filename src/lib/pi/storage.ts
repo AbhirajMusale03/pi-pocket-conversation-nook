@@ -288,6 +288,52 @@ export function togglePin(threadId: string) {
   );
 }
 
+/* ---------- permanent chat archive (nothing is ever deleted) ---------- */
+
+export function isThreadArchived(threadId: string): boolean {
+  return Boolean(getThreads().find((t) => t.id === threadId)?.archived);
+}
+
+/** Archives a chat permanently in Archived Chats, or brings it back. Messages stay untouched. */
+export function setThreadArchived(threadId: string, archived: boolean) {
+  const now = Date.now();
+  const threads = getThreads();
+  const existing = threads.find((t) => t.id === threadId);
+  if (existing) {
+    const id = existing.id;
+    write(
+      THREADS_KEY,
+      threads.map((t) => {
+        if (t.id !== id) return t;
+        if (archived) return { ...t, archived: true, archivedAt: now };
+        const next: Thread = { ...t, archived: false };
+        delete next.archivedAt;
+        return next;
+      }),
+    );
+    return;
+  }
+  if (!archived) return;
+  const messages = loadMessages(threadId);
+  if (messages.length === 0) return;
+  const entry: Thread = {
+    id: threadId,
+    title: titleFromMessages(messages),
+    createdAt: now,
+    updatedAt: now,
+    archived: true,
+    archivedAt: now,
+  };
+  write(THREADS_KEY, [entry, ...threads.filter((t) => t.id !== threadId)]);
+}
+
+/** One-tap archive toggle for any saved chat. */
+export function toggleArchive(threadId: string) {
+  const existing = getThreads().find((t) => t.id === threadId);
+  if (!existing && loadMessages(threadId).length === 0) return;
+  setThreadArchived(threadId, !existing?.archived);
+}
+
 const draftKey = (id: string) => `pi.draft.${id}`;
 export function loadDraft(threadId: string): string {
   if (typeof window === "undefined") return "";
@@ -371,7 +417,16 @@ export async function importBackup(data: unknown): Promise<{ chats: number; memo
     throw new Error("That file isn't a Pi backup.");
   }
   const existing = getThreads();
-  const accepted = backup.threads.filter(t => !existing.some(e => e.id === t.id && e.updatedAt > t.updatedAt));
+  const accepted = backup.threads
+    .filter(t => !existing.some(e => e.id === t.id && e.updatedAt > t.updatedAt))
+    .map((t) => {
+      // Cloud rows have no archive flag; keep the archive state saved on this device.
+      const local = existing.find(e => e.id === t.id);
+      if (local && t.archived === undefined) {
+        return { ...t, archived: local.archived, ...(local.archivedAt ? { archivedAt: local.archivedAt } : {}) };
+      }
+      return t;
+    });
   const incomingIds = new Set(accepted.map((t) => t.id));
   for (const t of accepted) {
     const msgs = backup.messages?.[t.id];

@@ -42,6 +42,9 @@ export type Thread = {
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
+  /** Stowed safely in Archived Chats. Messages are never deleted. */
+  archived?: boolean;
+  archivedAt?: number;
 };
 
 export type Memory = {

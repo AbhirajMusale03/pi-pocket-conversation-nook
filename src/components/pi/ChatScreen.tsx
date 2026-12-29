@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { History, Paperclip, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
+import { Archive, History, Paperclip, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -44,12 +44,15 @@ import {
   addMemories,
   getMemories,
   getSettings,
+  isThreadArchived,
   loadDraft,
   loadMessages,
   saveDraft,
   saveThreadMessages,
+  setThreadArchived,
   upgradeStoredInstructions,
   useSettings,
+  useThreads,
 } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
@@ -554,6 +557,7 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
 export default function ChatScreen({ threadId }: { threadId: string }) {
   const navigate = useNavigate();
   const settings = useSettings();
+  const threads = useThreads();
   const [initialMessages] = useState(() => loadMessages(threadId));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatsOpen, setChatsOpen] = useState(false);
@@ -772,6 +776,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           }
         }
         if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return false;
+        // Writing in an archived chat resumes it, so live chats stay out of Archived Chats.
+        if (isThreadArchived(threadId)) setThreadArchived(threadId, false);
         dirty.current = true;
         releaseAutoScroll();
         requestPiScrollToBottom();
@@ -1079,6 +1085,19 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     [threadId, setMessages, regenerate, resetStuckReply, holdReplyForSacredPause, releaseAutoScroll, clearError],
   );
 
+  const activeThread = threads.find((thread) => thread.id === threadId);
+  const isArchived = Boolean(activeThread?.archived);
+  const canArchiveCurrent = Boolean(activeThread) || messages.length > 0;
+  const toggleCurrentArchive = useCallback(() => {
+    if (busy || !canArchiveCurrent) return;
+    try {
+      setThreadArchived(threadId, !isArchived);
+      toast.success(isArchived ? "Chat restored to your chats 🤍" : "Chat archived safely — find it in Archived Chats 🤍");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't archive this chat.");
+    }
+  }, [busy, canArchiveCurrent, isArchived, threadId]);
+
   const startNewThread = useCallback(() => {
     if (busy) return;
     setChatsOpen(false);
@@ -1137,6 +1156,22 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.22)] bg-[rgba(7,11,24,0.5)] px-4 text-xs font-medium tracking-wide text-[#FFF0C8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.45)] hover:text-[#FFE9A8]"
         >
           <History className="size-4" /> Chats
+        </button>
+        <button
+          type="button"
+          onClick={toggleCurrentArchive}
+          disabled={busy || !canArchiveCurrent}
+          aria-label={isArchived ? "Unarchive this chat" : "Archive this chat"}
+          aria-pressed={isArchived}
+          title={isArchived ? "Bring this chat back from Archived Chats — nothing is ever deleted" : "Archive this chat — saved forever, never deleted"}
+          className={cn(
+            "flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors active:bg-[rgba(255,215,0,0.3)] disabled:opacity-50",
+            isArchived
+              ? "border-[rgba(255,215,0,0.85)] bg-[rgba(255,215,0,0.32)] hover:bg-[rgba(255,215,0,0.4)]"
+              : "border-[rgba(255,215,0,0.4)] bg-[rgba(255,215,0,0.12)] hover:border-[rgba(255,215,0,0.7)] hover:bg-[rgba(255,215,0,0.22)]",
+          )}
+        >
+          <Archive className="size-4" /> Archive
         </button>
         <button
           type="button"

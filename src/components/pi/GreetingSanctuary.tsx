@@ -63,17 +63,19 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
     return () => window.clearInterval(id);
   }, []);
 
-  const recent = useMemo(() => recentThreadWords(threads), [threads]);
+  // Archived chats stay out of the welcome card; they remain safe in Archived Chats.
+  const liveThreads = useMemo(() => threads.filter((thread) => !thread.archived), [threads]);
+  const recent = useMemo(() => recentThreadWords(liveThreads), [liveThreads]);
   const copy = useMemo(
     () =>
       buildGreetingCopy({
-        threads,
+        threads: liveThreads,
         memories,
         recent,
         rotation,
         now,
       }),
-    [threads, memories, recent, rotation, now],
+    [liveThreads, memories, recent, rotation, now],
   );
 
   return (

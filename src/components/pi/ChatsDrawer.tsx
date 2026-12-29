@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNow } from "date-fns";
 import {
+  Archive,
+  ArchiveRestore,
   BookOpen,
   CheckCircle2,
   Cloud,
@@ -23,7 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
 import { promptInstall, useInstall } from "@/lib/pi/install";
-import { loadMessages, togglePin, updateSettings, useMemories, useSettings, useThreads } from "@/lib/pi/storage";
+import { loadMessages, setThreadArchived, togglePin, updateSettings, useMemories, useSettings, useThreads } from "@/lib/pi/storage";
 import type { Thread } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
@@ -55,14 +57,41 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
   const account = useAccount();
   const install = useInstall();
   const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<"chats" | "archived">("chats");
+
+  const archivedCount = useMemo(() => threads.filter((thread) => thread.archived).length, [threads]);
+  const chatCount = threads.length - archivedCount;
+  const activeThread = threads.find((thread) => thread.id === activeId);
+  const activeArchived = Boolean(activeThread?.archived);
+  const canArchiveActive = Boolean(activeThread) || loadMessages(activeId).length > 0;
 
   const visibleThreads = useMemo(() => {
     const term = query.trim().toLowerCase();
     return threads
+      .filter((thread) => Boolean(thread.archived) === (tab === "archived"))
       .filter((thread) => !term || searchText(thread).includes(term))
       .slice()
       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt);
-  }, [threads, query]);
+  }, [threads, query, tab]);
+
+  const archiveActive = () => {
+    if (!canArchiveActive) return;
+    try {
+      setThreadArchived(activeId, !activeArchived);
+      toast.success(activeArchived ? "Chat restored to your chats 🤍" : "Chat archived safely — find it in Archived Chats 🤍");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't archive this chat.");
+    }
+  };
+
+  const setArchived = (thread: Thread, archived: boolean) => {
+    try {
+      setThreadArchived(thread.id, archived);
+      toast.success(archived ? "Chat archived safely — find it in Archived Chats 🤍" : "Chat restored to your chats 🤍");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Couldn't archive this chat.");
+    }
+  };
 
   const openSettings = () => {
     onOpenChange(false);
@@ -95,6 +124,21 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
           <Button className="min-h-11 w-full justify-start rounded-xl" onClick={() => { onNewChat(); onOpenChange(false); }}>
             <SquarePen /> New Chat
           </Button>
+          <Button
+            variant="soft"
+            aria-pressed={activeArchived}
+            disabled={!canArchiveActive}
+            onClick={archiveActive}
+            className={cn(
+              "min-h-11 w-full justify-start rounded-xl border px-3",
+              activeArchived
+                ? "border-sanctuary-gold/70 bg-sanctuary-gold/25 text-foreground hover:bg-sanctuary-gold/35"
+                : "border-sanctuary-gold/45 bg-sanctuary-gold/12 text-foreground hover:bg-sanctuary-gold/22",
+            )}
+          >
+            {activeArchived ? <ArchiveRestore /> : <Archive />}
+            {activeArchived ? "Unarchive this chat" : "Archive this chat"}
+          </Button>
           <Button variant="soft" className="h-auto w-full justify-start rounded-xl px-3 py-2.5" onClick={openSettings}>
             <Cloud className="shrink-0 text-forest-soft" />
             <span className="min-w-0 flex-1 text-left">
@@ -116,11 +160,43 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
           </div>
         </div>
 
-        <p className="px-5 pb-1 pt-4 text-xs font-medium uppercase tracking-wider text-muted-foreground">Your chats</p>
-        <nav className="min-h-24 flex-1 overflow-y-auto px-2 pb-2" aria-label="Saved chats">
+        <div className="mx-3 mb-1 mt-3 grid grid-cols-2 gap-1 rounded-xl bg-surface p-1" role="tablist" aria-label="Chat folders">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "chats"}
+            onClick={() => setTab("chats")}
+            className={cn(
+              "rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+              tab === "chats" ? "bg-sanctuary-gold/20 text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Chats {chatCount > 0 ? `(${chatCount})` : ""}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "archived"}
+            onClick={() => setTab("archived")}
+            className={cn(
+              "rounded-lg px-2 py-1.5 text-xs font-medium transition-colors",
+              tab === "archived" ? "bg-sanctuary-gold/20 text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Archived Chats {archivedCount > 0 ? `(${archivedCount})` : ""}
+          </button>
+        </div>
+        <p className="px-5 pb-1 pt-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+          {tab === "archived" ? "Archived Chats" : "Your chats"}
+        </p>
+        <nav className="min-h-24 flex-1 overflow-y-auto px-2 pb-2" aria-label={tab === "archived" ? "Archived chats" : "Saved chats"}>
           {visibleThreads.length === 0 ? (
             <p className="px-3 py-8 text-center font-serif text-sm italic text-muted-foreground">
-              {query ? "No chats match that search." : "No saved chats yet. Say hi to Pi 🌿"}
+              {query
+                ? "No chats match that search."
+                : tab === "archived"
+                  ? "No archived chats yet. Tap Archive on any chat to keep it safe here 🤍"
+                  : "No saved chats yet. Say hi to Pi 🌿"}
             </p>
           ) : (
             <ul className="flex flex-col gap-0.5">
@@ -143,6 +219,20 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
                       <span className="block text-xs text-muted-foreground">{formatDistanceToNow(thread.updatedAt, { addSuffix: true })}</span>
                     </span>
                   </Link>
+                  <Button
+                    variant="quiet"
+                    size="icon-sm"
+                    aria-label={thread.archived ? `Unarchive "${thread.title}"` : `Archive "${thread.title}"`}
+                    aria-pressed={Boolean(thread.archived)}
+                    title={thread.archived ? "Unarchive and resume anytime" : "Archive — always saved, never deleted"}
+                    onClick={() => setArchived(thread, !thread.archived)}
+                  >
+                    {thread.archived ? (
+                      <ArchiveRestore className="text-sanctuary-gold" />
+                    ) : (
+                      <Archive className="text-sanctuary-gold" />
+                    )}
+                  </Button>
                   <Button
                     variant="quiet"
                     size="icon-sm"
