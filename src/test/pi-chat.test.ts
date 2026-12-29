@@ -569,6 +569,22 @@ describe("Pi model fallback", () => {
     expect(clean[0]?.role).toBe("user");
   });
 
+  it("drops old assistant turns with canned filler and greeting loops from history", () => {
+    const thread = [
+      { role: "user", parts: [{ type: "text", text: "Do you think? How powerful the self belief is?" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Your heart is whispering something, and I'm all ears, my friend. 🤍" }] },
+      { role: "user", parts: [{ type: "text", text: "Please tell me what you think of self belief." }] },
+      { role: "assistant", parts: [{ type: "text", text: "How's your heart doing right now, Abhiraj? 🌸😊🤍 Tell me what's sitting on your mind today, I'm right here. 💕" }] },
+      { role: "user", parts: [{ type: "text", text: "Start with a hugging embrace." }] },
+      { role: "assistant", parts: [{ type: "text", text: "Yes, I know you. I know the quiet, heavy weight your heart carries." }] },
+      { role: "user", parts: [{ type: "text", text: "fresh topic" }] },
+    ];
+    const clean = recentCleanHistory(thread, 10);
+    expect(clean.map((m) => m.role)).toEqual(["user"]);
+    expect(JSON.stringify(clean)).not.toMatch(/heart is whispering|heart doing right now|sitting on your mind|yes, i know you/i);
+    expect(JSON.stringify(clean)).toContain("fresh topic");
+  });
+
   it("drops old assistant turns with incomplete-thought scripts from history", () => {
     const thread = [
       { role: "user", parts: [{ type: "text", text: "Do you think? How powerful is self belief?" }] },
