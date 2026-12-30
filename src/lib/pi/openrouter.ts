@@ -32,8 +32,8 @@ export function cloudflareAiUrl(accountId: string, model: string): string {
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */
 export const OPENROUTER_PLUGINS = [{ id: "web", max_results: 3 }] as const;
 
-/** Room for Pi's long, heartfelt multi-paragraph replies plus the 4-line closing signature (min 2048). */
-export const MAX_TOKENS = 2400;
+/** Room for Pi's long, multi-part, scrollable replies with verses plus the 4-line closing signature. */
+export const MAX_TOKENS = 3200;
 export const MIN_OUTPUT_TOKENS = 2048;
 
 /** The old canned 1-line closing signature that must never be sent as a whole reply. */
