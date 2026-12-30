@@ -158,6 +158,10 @@ function shortFailureReason(error: unknown, skips: ProviderSkip[]): string {
       // Keep the trimmed raw text.
     }
   }
+  // Never show raw URI/encoding errors: they are internal and not Abhiraj's fault.
+  if (/uri\s*malformed|urierror|decodeuri|encodeuri|malformed uri/i.test(reason)) {
+    reason = "something in this message could not be read — please try again";
+  }
   const lastSkip = skips.length > 0 ? skips[skips.length - 1] : undefined;
   if (lastSkip) {
     const tag = `${lastSkip.provider} ${lastSkip.status}`;
@@ -235,7 +239,7 @@ async function handleChatPost(request: Request): Promise<Response> {
           (timeQuery || locationQuery || ((wantsSearch(userText) || personQuery) && researchQuery.length > 0));
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
         const [links, found, baseLocation] = await Promise.all([
-          readLinks(userText),
+          readLinks(userText).catch((): { notes: string[]; videoUrls: string[] } => ({ notes: [], videoUrls: [] })),
           doSearch
             ? webSearchSafe(userText, {
                 recent: recentTexts,

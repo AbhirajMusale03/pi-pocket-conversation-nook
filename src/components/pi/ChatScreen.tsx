@@ -35,6 +35,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { sliceSafe, stripLoneSurrogates } from "@/lib/pi/uri";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { requestLiveLocation } from "@/lib/pi/location-client";
 import { memoryContext } from "@/lib/pi/memory-client";
@@ -453,7 +454,10 @@ function compactWireMessages(messages: WireMessage[], limit: number): WireMessag
     const cap = isLatest ? 1200 : fromEnd < 10 ? 180 : message.role === "user" ? 120 : 60;
     const parts = message.parts.map((part) => {
       if (part.type === "text" && typeof part["text"] === "string") {
-        const text = part["text"].length > cap ? `${part["text"].slice(0, cap)}…` : part["text"];
+        // Strip lone surrogates and never slice an emoji pair in half, so the
+        // request body can never contain broken URI text.
+        const safe = stripLoneSurrogates(part["text"]);
+        const text = safe.length > cap ? `${sliceSafe(safe, cap)}…` : safe;
         return { ...part, text };
       }
       // Media data is large; keep the request tiny so HTTP 413 never happens.
@@ -517,7 +521,11 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
         // treated as transient, so the retry loop runs quietly in the background.
         // The server's short reason, when present, is shown in the error subtitle.
         if (!text) {
-          const serverError = typeof json["error"] === "string" ? json["error"].trim() : "";
+          const rawError = typeof json["error"] === "string" ? json["error"].trim() : "";
+          // Never surface a raw URI/encoding error to Abhiraj.
+          const serverError = /uri\s*malformed|urierror|decodeuri|encodeuri/i.test(rawError)
+            ? "Connection failed. Something in this message could not be read — please try again."
+            : rawError;
           lastError = new Error(serverError || "Connection failed.");
           if (externalSignal?.aborted) throw lastError;
           continue;
@@ -745,7 +753,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const send = useCallback(
     async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
-      const message = raw.trim();
+      const message = stripLoneSurrogates(raw.trim());
       if (!message && files.length === 0) return false;
       const hasFiles = files.length > 0;
       // Only touch state when files really need preparing, so tapping Send is instant.

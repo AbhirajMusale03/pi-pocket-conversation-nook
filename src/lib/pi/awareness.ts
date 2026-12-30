@@ -2,6 +2,7 @@
  * Pi's live time, calendar and location awareness. Pure module: pass in dates,
  * headers, locations and fetch so it stays easy to test.
  */
+import { safeDecodeURIComponent, safeEncodeURIComponent, sliceSafe, stripLoneSurrogates } from "./uri";
 
 export const IST_TIME_ZONE = "Asia/Kolkata";
 
@@ -112,7 +113,7 @@ export function wantsLocation(text: string): boolean {
 
 /** Pulls the place or thing Abhiraj wants to find near him, for example "restaurants" or "Shaniwar Wada". */
 export function placeSearchQuery(text: string): string {
-  return (text ?? "")
+  const cleaned = stripLoneSurrogates(text ?? "")
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/['’]/g, "")
     .replace(/[?!.,;:"()[\]{}]/g, " ")
@@ -121,8 +122,9 @@ export function placeSearchQuery(text: string): string {
       " ",
     )
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120);
+    .trim();
+  // Slice safely so an emoji is never cut in half (a lone surrogate would break URI encoding).
+  return sliceSafe(cleaned, 120);
 }
 
 export function locationLabel(location: LiveLocation): string {
@@ -130,7 +132,7 @@ export function locationLabel(location: LiveLocation): string {
 }
 
 export function googleMapsSearchUrl(query: string): string {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query.trim())}`;
+  return `https://www.google.com/maps/search/?api=1&query=${safeEncodeURIComponent(query)}`;
 }
 
 export function googleMapsLocationUrl(location: LiveLocation): string {
@@ -138,7 +140,7 @@ export function googleMapsLocationUrl(location: LiveLocation): string {
 }
 
 export function googleMapsDirectionsUrl(location: LiveLocation, destination: string): string {
-  return `https://www.google.com/maps/dir/?api=1&origin=${location.latitude.toFixed(5)},${location.longitude.toFixed(5)}&destination=${encodeURIComponent(destination.trim())}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${location.latitude.toFixed(5)},${location.longitude.toFixed(5)}&destination=${safeEncodeURIComponent(destination)}`;
 }
 
 /** System-prompt block with Abhiraj's live location and place context. */
@@ -216,11 +218,7 @@ export function sanitizeLocation(input: unknown): LiveLocation | null {
 
 function decodeHeader(value: string | null): string {
   if (!value) return "";
-  try {
-    return decodeURIComponent(value).replace(/\s+/g, " ").trim().slice(0, 80);
-  } catch {
-    return value.trim().slice(0, 80);
-  }
+  return sliceSafe(safeDecodeURIComponent(value).replace(/\s+/g, " ").trim(), 80);
 }
 
 /** Vercel adds the visitor's city and coordinates to every request header. */
@@ -271,7 +269,7 @@ export async function locationFromIp(headers: Headers, fetchImpl: typeof fetch =
   const key = ip || "self";
   const cached = ipCache.get(key);
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.location;
-  const data = (await fetchJson(`https://ipwho.is/${encodeURIComponent(ip)}`, fetchImpl, 2500)) as
+  const data = (await fetchJson(`https://ipwho.is/${safeEncodeURIComponent(ip)}`, fetchImpl, 2500)) as
     | { success?: boolean; city?: string; region?: string; country?: string; latitude?: number; longitude?: number }
     | null;
   if (!data || data.success === false) return null;
@@ -381,7 +379,7 @@ async function nominatimReverse(
 async function nearbyLandmarks(location: LiveLocation, fetchImpl: typeof fetch): Promise<string[]> {
   const around = `around:2500,${location.latitude.toFixed(4)},${location.longitude.toFixed(4)}`;
   const query = `[out:json][timeout:2];(nwr(${around})[tourism~"^(attraction|viewpoint|museum|temple|zoo)$"];nwr(${around})[historic];nwr(${around})[amenity~"^(place_of_worship|marketplace)$"];nwr(${around})[railway=station];);out tags 12;`;
-  const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+  const url = `https://overpass-api.de/api/interpreter?data=${safeEncodeURIComponent(query)}`;
   const data = (await fetchJson(url, fetchImpl, REVERSE_TIMEOUT_MS)) as
     | { elements?: Array<{ tags?: { name?: string } }> }
     | null;

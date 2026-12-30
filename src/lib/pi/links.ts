@@ -4,6 +4,7 @@
  */
 import type { LinkContext } from "./convert";
 import { cleanText, readWebPage } from "./search";
+import { safeEncodeURIComponent } from "./uri";
 
 const URL_RE = /https?:\/\/[^\s<>"')]+/gi;
 const MAX_LINKS = 3;
@@ -37,7 +38,7 @@ export function platformOf(rawUrl: string): Platform {
   } catch {
     return { name: "link", kind: "page" };
   }
-  const enc = encodeURIComponent;
+  const enc = safeEncodeURIComponent;
   if (host === "music.youtube.com")
     return { name: "YouTube Music", kind: "music", watchable: true, oembed: (u) => `https://www.youtube.com/oembed?format=json&url=${enc(u.replace("music.youtube.com", "www.youtube.com"))}` };
   if (host === "youtube.com" || host === "youtu.be")

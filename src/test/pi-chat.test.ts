@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { FRESH_PAGE_LABEL, freshPageStart, isFreshPageDivider, recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { cleanThreadHistory, FRESH_PAGE_LABEL, freshPageStart, isFreshPageDivider, recentCleanHistory, REPETITIVE_HISTORY_PATTERN, stripFailedTurns, toChatMessages, trimForRequest, withMemoryImages, withStyleReferences, type WireMessage } from "@/lib/pi/convert";
+import { googleMapsSearchUrl, locationFromHeaders, placeSearchQuery } from "@/lib/pi/awareness";
+import { hasLoneSurrogate, safeDecodeURIComponent, sanitizeMediaUrl, sliceSafe, stripLoneSurrogates } from "@/lib/pi/uri";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
 import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_LEVEL, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingLevelFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
-import { bingSearchUrl, buildSearchQuery, cleanReplyText, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolvePronouns, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
+import { bingSearchUrl, buildSearchQuery, cleanReplyText, googleNewsSearchUrl, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolvePronouns, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
 function sse(chunks: string[]): Response {
@@ -1110,5 +1112,100 @@ describe("Pi's long, soft replies", () => {
   it("uses a Hindi/Marathi voice for Devanagari replies", () => {
     expect(speechLang("तू खूप छान आहेस 🤍")).toBe("hi-IN");
     expect(speechLang("You are doing great")).toBe("en-IN");
+  });
+});
+
+describe("URI safety on chat send", () => {
+  // An emoji cut in half by a slice leaves a lone surrogate that makes encodeURIComponent throw.
+  const loneSurrogate = "hello 🥺 world".slice(0, 7);
+
+  it("never throws on broken text in map, search and location helpers", () => {
+    expect(hasLoneSurrogate(loneSurrogate)).toBe(true);
+    expect(() => googleMapsSearchUrl(`near ${loneSurrogate}`)).not.toThrow();
+    expect(googleMapsSearchUrl(`near ${loneSurrogate}`)).toContain("near%20");
+    expect(() => googleSearchUrl(`who ${loneSurrogate}`)).not.toThrow();
+    expect(() => googleResearchUrl(`who ${loneSurrogate}`)).not.toThrow();
+    expect(() => googleNewsSearchUrl(loneSurrogate)).not.toThrow();
+    expect(() => bingSearchUrl(loneSurrogate)).not.toThrow();
+    expect(safeDecodeURIComponent("%E0%A4%A")).toBe("%E0%A4%A");
+    expect(hasLoneSurrogate(stripLoneSurrogates(`ab${loneSurrogate}cd`))).toBe(false);
+  });
+
+  it("slices emoji safely in placeSearchQuery, client trimming and location headers", () => {
+    const query = placeSearchQuery(`near ${"a".repeat(118)}🥺`);
+    expect(hasLoneSurrogate(query)).toBe(false);
+    expect(() => googleMapsSearchUrl(query)).not.toThrow();
+    const header = locationFromHeaders(
+      new Headers({
+        "x-vercel-ip-latitude": "18.9",
+        "x-vercel-ip-longitude": "73.9",
+        "x-vercel-ip-city": "%E0%A4%A",
+      }),
+    );
+    expect(header?.latitude).toBe(18.9);
+    expect(hasLoneSurrogate(sliceSafe("abc🥺def", 4))).toBe(false);
+    expect(hasLoneSurrogate(sliceSafe("abc🥺def", 5))).toBe(false);
+  });
+
+  it("strips expired blob: and malformed image URLs from history and requests", () => {
+    const messages: WireMessage[] = [
+      {
+        role: "user",
+        parts: [
+          { type: "text", text: "old" },
+          { type: "file", mediaType: "image/jpeg", filename: "old.jpg", url: "blob:https://example.com/dead" },
+        ],
+      },
+      { role: "assistant", parts: [{ type: "text", text: "reply" }] },
+      {
+        role: "user",
+        parts: [
+          { type: "text", text: `new ${loneSurrogate}` },
+          { type: "file", mediaType: "image/jpeg", filename: "new.jpg", url: "data:image/jpeg;base64,AAA" },
+          { type: "file", mediaType: "image/png", filename: "bad.png", url: "data:image/png;base64,@@@" },
+        ],
+      },
+    ];
+    const clean = cleanThreadHistory(messages);
+    expect(JSON.stringify(clean)).not.toContain("blob:");
+    expect(JSON.stringify(clean)).not.toContain("@@@");
+    const cleanText = clean.at(-1)?.parts.map((p) => String(p["text"] ?? "")).join("") ?? "";
+    expect(hasLoneSurrogate(cleanText)).toBe(false);
+
+    expect(sanitizeMediaUrl("blob:https://example.com/dead", "image")).toBeNull();
+    expect(sanitizeMediaUrl("data:image/png;base64,@@@", "image")).toBeNull();
+    expect(sanitizeMediaUrl("data:text/html;base64,AAAA", "image")).toBeNull();
+    expect(sanitizeMediaUrl("javascript:alert(1)", "image")).toBeNull();
+    expect(sanitizeMediaUrl("data:image/jpeg;base64,AAA", "image")).toBe("data:image/jpeg;base64,AAA");
+
+    const chat = toChatMessages(clean, "sys");
+    const last = chat.at(-1);
+    const parts = Array.isArray(last?.content) ? last.content : [];
+    expect(parts.some((p) => p.type === "image_url" && p.image_url.url === "data:image/jpeg;base64,AAA")).toBe(true);
+    expect(JSON.stringify(chat)).not.toContain("@@@");
+
+    // A latest message with only an expired blob: image still sends its text cleanly.
+    const plain = toChatMessages(
+      [
+        {
+          role: "user",
+          parts: [
+            { type: "text", text: "hi" },
+            { type: "file", mediaType: "image/jpeg", filename: "x.jpg", url: "blob:https://example.com/dead" },
+          ],
+        },
+      ],
+      "sys",
+    );
+    const plainContent = String(plain.at(-1)?.content ?? "");
+    expect(plainContent).toContain("hi");
+    expect(plainContent).not.toContain("blob:");
+  });
+
+  it("drops invalid style and memory image references safely", () => {
+    const base = [{ role: "user" as const, content: "hello" }];
+    expect(withStyleReferences(base, ["blob:https://example.com/x", "data:image/jpeg;base64,AAA"])[0]?.content).not.toBe("hello");
+    expect(withMemoryImages(base, ["blob:https://example.com/x"])).toEqual(base);
+    expect(withMemoryImages(base, ["data:image/png;base64,@@@"])).toEqual(base);
   });
 });
