@@ -59,7 +59,7 @@ export function freshPageStart<T>(messages: readonly T[]): T[] {
 
 /** Old assistant cliché loops that must never be shown back to the model as examples. */
 export const REPETITIVE_HISTORY_PATTERN =
-  /imagine yourself|moonlit garden|glow of lanterns|\bshe smiles\b[\s\S]{0,160}\bshe says\b|thought (?:got )?caught right at the edge|slipped (?:out|right through)[\s\S]{0,80}?before (?:you|it) could finish|what you were about to ask or explore right now|take a breath and tell me the rest of it|whatever your heart was reaching for|take your time and say it plain|sitting beside you like always|day feels lighter when my little brother walks in|your heart is whispering|how'?s your heart doing right now|tell me what'?s sitting on your mind|\byes, i know you\b|\bi know you completely\b|\bdo you know me\?[\s\S]{0,80}\bi know you\b/i;
+  /imagine yourself|moonlit garden|glow of lanterns|\bshe smiles\b[\s\S]{0,160}\bshe says\b|thought (?:got )?caught right at the edge|slipped (?:out|right through)[\s\S]{0,80}?before (?:you|it) could finish|what you were about to ask or explore right now|take a breath and tell me the rest of it|whatever your heart was reaching for|take your time and say it plain|sitting beside you like always|day feels lighter when my little brother walks in|your heart is whispering|how'?s your heart doing right now|tell me what'?s sitting on your mind|\byes, i know you\b|\bi know you completely\b|\bdo you know me\?[\s\S]{0,80}\bi know you\b|please go ahead and (?:complete|ask)|complete your question|ask your next question|\bmy dear abhiraj\b/i;
 
 /** Short error notices that must never be sent back to a model as an assistant turn. */
 export const FAILED_REPLY_PATTERN =
