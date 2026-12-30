@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { safeEncodeURIComponent } from "./uri";
 import type { Json } from "@/integrations/supabase/types";
 import {
   addMemories,
@@ -225,7 +226,7 @@ export async function syncNow() {
       let sourcePath: string | undefined;
       if (memory.sourceUrl) {
         const blob = await fetch(memory.sourceUrl).then((r) => r.blob());
-        sourcePath = `${userId}/${memory.id}/${encodeURIComponent(memory.name)}`;
+        sourcePath = `${userId}/${memory.id}/${safeEncodeURIComponent(memory.name)}`;
         const { error } = await supabase.storage
           .from("pi-memory-files")
           .upload(sourcePath, blob, { upsert: true, contentType: memory.sourceType || blob.type });
