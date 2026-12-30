@@ -332,6 +332,57 @@ describe('Cosmic sanctuary features', () => {
     expect(snapshot.period).toBe('Morning');
     expect(buildSystemPrompt('thinking', [])).toContain(`(${istTimeSnapshot().period})`);
   });
+  it('keeps only the newest real sanctuary thread and removes older duplicates', () => {
+    localStorage.clear();
+    const now = Date.now();
+    localStorage.setItem('pi.threads.v1', JSON.stringify([
+      { id: 'thread-old', title: SANCTUARY_THREAD_TITLE, createdAt: now - 1_500_000, updatedAt: now - 1_500_000, pinned: true },
+      { id: ETERNAL_THREAD_ID, title: SANCTUARY_THREAD_TITLE, createdAt: now - 600_000, updatedAt: now - 120_000, pinned: true },
+      { id: 'thread-normal', title: 'My dream', createdAt: now - 900_000, updatedAt: now - 180_000 },
+    ]));
+    localStorage.setItem('pi.messages.thread-old', JSON.stringify([{ id: 'old', role: 'user', parts: [{ type: 'text', text: 'Older duplicate words' }] }]));
+    localStorage.setItem(`pi.messages.${ETERNAL_THREAD_ID}`, JSON.stringify([{ id: 'new', role: 'user', parts: [{ type: 'text', text: 'Newest real words' }] }]));
+    ensureEternalThread();
+    ensureEternalThread();
+    const threads = getThreads();
+    expect(threads.filter((t) => t.title === SANCTUARY_THREAD_TITLE)).toHaveLength(1);
+    expect(threads.find((t) => t.id === ETERNAL_THREAD_ID)).toMatchObject({ title: SANCTUARY_THREAD_TITLE, pinned: true });
+    expect(threads.some((t) => t.id === 'thread-old')).toBe(false);
+    expect(localStorage.getItem('pi.messages.thread-old')).toBeNull();
+    expect(loadMessages(ETERNAL_THREAD_ID).map((m) => m.parts[0])).toEqual([{ type: 'text', text: 'Newest real words' }]);
+    // A regular chat is never auto-archived by opening or refreshing the app.
+    expect(threads.find((t) => t.id === 'thread-normal')?.archived).toBeFalsy();
+  });
+  it('adopts the newest legacy sanctuary thread as the one permanent primary thread', () => {
+    localStorage.clear();
+    const now = Date.now();
+    localStorage.setItem('pi.threads.v1', JSON.stringify([
+      { id: 'thread-legacy', title: SANCTUARY_THREAD_TITLE, createdAt: now - 300_000, updatedAt: now - 60_000, pinned: true },
+    ]));
+    localStorage.setItem('pi.messages.thread-legacy', JSON.stringify([{ id: 'u', role: 'user', parts: [{ type: 'text', text: 'Real recent sanctuary talk' }] }]));
+    ensureEternalThread();
+    const threads = getThreads();
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({ id: ETERNAL_THREAD_ID, title: SANCTUARY_THREAD_TITLE, pinned: true });
+    expect(threads[0]?.archived).toBeFalsy();
+    expect(loadMessages(ETERNAL_THREAD_ID).map((m) => m.parts[0])).toEqual([{ type: 'text', text: 'Real recent sanctuary talk' }]);
+    expect(localStorage.getItem('pi.messages.thread-legacy')).toBeNull();
+  });
+  it('never auto-archives the sanctuary or live chats on repeated app opens', () => {
+    localStorage.clear();
+    localStorage.setItem('pi.threads.v1', JSON.stringify([
+      { id: 'thread-normal', title: 'My dream', createdAt: 1, updatedAt: 2 },
+      { id: ETERNAL_THREAD_ID, title: SANCTUARY_THREAD_TITLE, createdAt: 1, updatedAt: 3, pinned: true },
+    ]));
+    localStorage.setItem(`pi.messages.${ETERNAL_THREAD_ID}`, JSON.stringify([{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Keep my sanctuary words' }] }]));
+    ensureEternalThread();
+    ensureEternalThread();
+    ensureEternalThread();
+    expect(isThreadArchived(ETERNAL_THREAD_ID)).toBe(false);
+    expect(getThreads().find((t) => t.id === 'thread-normal')?.archived).toBeFalsy();
+    expect(getThreads().filter((t) => t.title.startsWith(SANCTUARY_THREAD_TITLE))).toHaveLength(1);
+    expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(1);
+  });
   it('archives the old sanctuary page into Archive and starts a spotless fresh page', () => {
     ensureEternalThread();
     saveThreadMessages(ETERNAL_THREAD_ID, [

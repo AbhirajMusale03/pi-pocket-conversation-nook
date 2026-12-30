@@ -5,12 +5,14 @@ import type { Json } from "@/integrations/supabase/types";
 import {
   addMemories,
   currentWorkspace,
+  ETERNAL_THREAD_ID,
   exportBackup,
   getMemories,
   getSettings,
   getThreads,
   importBackup,
   loadMessages,
+  SANCTUARY_THREAD_TITLE,
   subscribeLocal,
   switchWorkspace,
   updateSettings,
@@ -135,6 +137,7 @@ async function pull(userId: string) {
   if (preferences.error) throw preferences.error;
   const threads: Thread[] = [];
   const messages: Record<string, PiUIMessage[]> = {};
+  const staleSanctuaryIds: string[] = [];
   for (const value of sessions) {
     const row = value as {
       id: string;
@@ -146,6 +149,8 @@ async function pull(userId: string) {
       deleted: boolean;
     };
     if (row.deleted) continue;
+    // Older cloud rows may hold duplicates of the one permanent sanctuary thread.
+    if (row.id !== ETERNAL_THREAD_ID && row.title === SANCTUARY_THREAD_TITLE) staleSanctuaryIds.push(row.id);
     threads.push({
       id: row.id,
       title: row.title,
@@ -189,6 +194,11 @@ async function pull(userId: string) {
       (m) => !localMemories.some((l) => l.id === m.id && l.addedAt >= m.addedAt),
     ),
   });
+  // Remove stale duplicate sanctuary rows from the cloud after import kept only the newest one.
+  for (const id of staleSanctuaryIds) {
+    if (getThreads().some((thread) => thread.id === id)) continue;
+    await deleteCloudItem("chat_sessions", id).catch(() => {});
+  }
   if (preferences.data && !localStorage.getItem(`pi.preferences-dirty.${userId}`)) {
     const settings = preferences.data.settings as Record<string, unknown>;
     const { apiKey: _key, ...safe } = settings;

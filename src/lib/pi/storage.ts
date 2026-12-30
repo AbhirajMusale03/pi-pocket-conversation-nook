@@ -152,14 +152,16 @@ export function saveThreadMessages(threadId: string, messages: PiUIMessage[]) {
       pinned: true,
     };
   } else {
+    const rawTitle = titleFromMessages(messages);
+    // Only the permanent thread may carry the locked sanctuary title.
+    const title = rawTitle === SANCTUARY_THREAD_TITLE ? `${rawTitle} · chat` : rawTitle;
     next = existing
-      ? { ...existing, title: titleFromMessages(messages), updatedAt: now }
-      : { id: threadId, title: titleFromMessages(messages), createdAt: now, updatedAt: now };
+      ? { ...existing, title, updatedAt: now }
+      : { id: threadId, title, createdAt: now, updatedAt: now };
   }
   write(THREADS_KEY, [next, ...threads.filter((t) => t.id !== threadId)]);
 }
 
-const SANCTUARY_FRESH_KEY = "pi.sanctuary.brandnew.v1";
 const SANCTUARY_SNAPSHOT_PREFIX = "pi-sanctuary-snapshot-";
 
 /** Safely copies the current sanctuary messages into Archive without losing anything. */
@@ -197,45 +199,59 @@ export function startFreshSanctuaryPage(): string {
 }
 
 /**
- * Keeps one eternal conversation with a locked identity: created once, pinned, never archived.
- * On first launch after the clean-start update, the previous test thread and every older live
- * chat are safely moved into Archive, and Abhiraj's Sacred Sanctuary opens as a fresh page.
+ * Keeps one eternal conversation with a locked identity: created once, pinned, never archived,
+ * and never moved into Archive automatically. Any older duplicate thread that carries the same
+ * sanctuary title is merged into the permanent thread (if it is the newest real one) and removed.
+ * Only an explicit ✨ Fresh Page archives a sanctuary snapshot.
  */
 export function ensureEternalThread(): string {
   if (typeof window === "undefined") return ETERNAL_THREAD_ID;
-  const migrated = read<boolean>(SANCTUARY_FRESH_KEY, false);
-  if (!migrated) {
-    // Preserve the previous test chat inside Archive, then begin a spotless sanctuary page.
-    if (loadMessages(ETERNAL_THREAD_ID).length > 0) archiveSanctuarySnapshot();
-    const now = Date.now();
-    const threads = getThreads();
-    const archived = threads.map((thread) => {
-      if (thread.id === ETERNAL_THREAD_ID) return thread;
-      if (thread.archived) return thread;
-      return { ...thread, archived: true, archivedAt: now };
-    });
-    if (archived.some((thread, index) => thread !== threads[index])) write(THREADS_KEY, archived);
-    write(messagesKey(ETERNAL_THREAD_ID), []);
-    write(SANCTUARY_FRESH_KEY, true);
-  }
-  // Always enforce the locked sanctuary identity: created once, pinned, unarchived, title locked.
   const threads = getThreads();
   const existing = threads.find((t) => t.id === ETERNAL_THREAD_ID);
+  // Old versions or cloud rows could leave extra live threads with the exact sanctuary title.
+  // Fresh Page snapshots use a "— saved page …" suffix, so they are never touched here.
+  const duplicates = threads
+    .filter((t) => t.id !== ETERNAL_THREAD_ID && !t.archived && t.title === SANCTUARY_THREAD_TITLE)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const newestDuplicate = duplicates[0];
+  const existingUpdatedAt = existing?.updatedAt ?? 0;
+  let adopted = false;
+  let adoptedCreatedAt: number | undefined;
+  let adoptedUpdatedAt: number | undefined;
+  if (newestDuplicate && newestDuplicate.updatedAt > existingUpdatedAt) {
+    // Keep the most recent real sanctuary thread as the single permanent primary thread.
+    const dupMessages = loadMessages(newestDuplicate.id);
+    if (dupMessages.length > 0 || existingUpdatedAt === 0) {
+      write(messagesKey(ETERNAL_THREAD_ID), stripHeavyMedia(dupMessages));
+      adopted = true;
+      adoptedCreatedAt = newestDuplicate.createdAt;
+      adoptedUpdatedAt = newestDuplicate.updatedAt;
+    }
+  }
+  // Remove every other duplicate sanctuary thread and its messages (no leftovers in Chats).
+  for (const duplicate of duplicates) {
+    window.localStorage.removeItem(scopedKey(messagesKey(duplicate.id)));
+    window.localStorage.removeItem(scopedKey(draftKey(duplicate.id)));
+  }
   const now = Date.now();
   const next: Thread = {
     id: ETERNAL_THREAD_ID,
     title: SANCTUARY_THREAD_TITLE,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: existing?.updatedAt ?? now,
+    createdAt: adoptedCreatedAt ?? existing?.createdAt ?? newestDuplicate?.createdAt ?? now,
+    updatedAt: adoptedUpdatedAt ?? existing?.updatedAt ?? newestDuplicate?.updatedAt ?? now,
     pinned: true,
   };
-  if (
+  const shouldWrite =
+    duplicates.length > 0 ||
+    adopted ||
     !existing ||
     existing.title !== next.title ||
     !existing.pinned ||
-    existing.archived
-  ) {
-    write(THREADS_KEY, [next, ...threads.filter((t) => t.id !== ETERNAL_THREAD_ID)]);
+    Boolean(existing.archived) ||
+    existing.createdAt !== next.createdAt ||
+    existing.updatedAt !== next.updatedAt;
+  if (shouldWrite) {
+    write(THREADS_KEY, [next, ...threads.filter((t) => t.id !== ETERNAL_THREAD_ID && !duplicates.some((d) => d.id === t.id))]);
   }
   return ETERNAL_THREAD_ID;
 }
@@ -530,6 +546,8 @@ export async function importBackup(data: unknown): Promise<{ chats: number; memo
   write(THREADS_KEY, merged);
   if (Array.isArray(backup.memories)) await addMemories(backup.memories);
   if (backup.settings) updateSettings(backup.settings);
+  // Cloud rows or old backups can carry duplicate sanctuary threads; merge and keep one.
+  ensureEternalThread();
   return { chats: backup.threads.length, memories: backup.memories?.length ?? 0 };
 }
 

@@ -39,6 +39,8 @@ function ChatPage() {
   );
 
   useEffect(() => {
+    // Refreshing or opening the app never creates a new sanctuary thread and never archives it.
+    ensureEternalThread();
     let alive = true;
     void preloadChatScreen().then((component) => {
       if (alive) setChat(() => component);
