@@ -1,6 +1,7 @@
 import { stripFailedTurns } from './convert';
 import type { Memory, PiUIMessage } from './types';
 export const MOMENT_PREFIX = '✨ Cherished: ';
+export const MILESTONE_PREFIX = '✨ Milestone: ';
 export function messageText(message: PiUIMessage) { return message.parts.map(p => p.type === 'text' ? p.text : '').join(''); }
 export function editedConversation(messages: PiUIMessage[], id: string, text: string): PiUIMessage[] {
   const index = messages.findIndex(m => m.id === id);
@@ -18,3 +19,9 @@ export function makeMoment(id: string, title: string, text: string, tags: string
 }
 export function momentBody(memory: Memory) { return memory.text.split('\n\n').slice(1).join('\n\n'); }
 export function momentTags(memory: Memory) { return (memory.text.match(/^Tags: (.*)/)?.[1] ?? '').split(',').map(t => t.trim()).filter(Boolean); }
+export function makeMilestone(id: string, title: string, text: string, threadId: string, now: number): Memory {
+  const clean = text.trim() || title.trim();
+  return { id, name: MILESTONE_PREFIX + (title.trim() || clean.slice(0, 60) || 'A golden milestone'), kind: 'markdown', text: `Sanctuary: ${threadId}\n\n${clean}`, addedAt: now, purpose: 'memory' };
+}
+export function milestoneBody(memory: Memory) { return memory.text.split('\n\n').slice(1).join('\n\n'); }
+export function isMilestone(memory: Memory) { return memory.name.startsWith(MILESTONE_PREFIX); }

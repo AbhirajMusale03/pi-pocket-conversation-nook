@@ -25,7 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
 import { promptInstall, useInstall } from "@/lib/pi/install";
-import { loadMessages, setThreadArchived, togglePin, updateSettings, useMemories, useSettings, useThreads } from "@/lib/pi/storage";
+import { isSanctuaryThread, loadMessages, setThreadArchived, togglePin, updateSettings, useMemories, useSettings, useThreads } from "@/lib/pi/storage";
 import type { Thread } from "@/lib/pi/types";
 import { cn } from "@/lib/utils";
 
@@ -63,6 +63,7 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
   const chatCount = threads.length - archivedCount;
   const activeThread = threads.find((thread) => thread.id === activeId);
   const activeArchived = Boolean(activeThread?.archived);
+  const activeSanctuary = isSanctuaryThread(activeId);
   const canArchiveActive = Boolean(activeThread) || loadMessages(activeId).length > 0;
 
   const visibleThreads = useMemo(() => {
@@ -75,7 +76,7 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
   }, [threads, query, tab]);
 
   const archiveActive = () => {
-    if (!canArchiveActive) return;
+    if (!canArchiveActive || activeSanctuary) return;
     try {
       setThreadArchived(activeId, !activeArchived);
       toast.success(activeArchived ? "Chat restored to your chats 🤍" : "Chat archived safely — find it in Archived Chats 🤍");
@@ -85,6 +86,7 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
   };
 
   const setArchived = (thread: Thread, archived: boolean) => {
+    if (isSanctuaryThread(thread.id)) return;
     try {
       setThreadArchived(thread.id, archived);
       toast.success(archived ? "Chat archived safely — find it in Archived Chats 🤍" : "Chat restored to your chats 🤍");
@@ -127,7 +129,8 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
           <Button
             variant="soft"
             aria-pressed={activeArchived}
-            disabled={!canArchiveActive}
+            disabled={!canArchiveActive || activeSanctuary}
+            title={activeSanctuary ? "Abhiraj's Sacred Sanctuary is permanent — it can never be archived" : undefined}
             onClick={archiveActive}
             className={cn(
               "min-h-11 w-full justify-start rounded-xl border px-3",
@@ -137,7 +140,7 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
             )}
           >
             {activeArchived ? <ArchiveRestore /> : <Archive />}
-            {activeArchived ? "Unarchive this chat" : "Archive this chat"}
+            {activeSanctuary ? "Permanent sanctuary" : activeArchived ? "Unarchive this chat" : "Archive this chat"}
           </Button>
           <Button variant="soft" className="h-auto w-full justify-start rounded-xl px-3 py-2.5" onClick={openSettings}>
             <Cloud className="shrink-0 text-forest-soft" />
@@ -222,9 +225,10 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
                   <Button
                     variant="quiet"
                     size="icon-sm"
-                    aria-label={thread.archived ? `Unarchive "${thread.title}"` : `Archive "${thread.title}"`}
+                    disabled={isSanctuaryThread(thread.id)}
+                    aria-label={isSanctuaryThread(thread.id) ? `"${thread.title}" is permanent and cannot be archived` : thread.archived ? `Unarchive "${thread.title}"` : `Archive "${thread.title}"`}
                     aria-pressed={Boolean(thread.archived)}
-                    title={thread.archived ? "Unarchive and resume anytime" : "Archive — always saved, never deleted"}
+                    title={isSanctuaryThread(thread.id) ? "Permanent sanctuary — it can never be archived" : thread.archived ? "Unarchive and resume anytime" : "Archive — always saved, never deleted"}
                     onClick={() => setArchived(thread, !thread.archived)}
                   >
                     {thread.archived ? (
@@ -236,11 +240,13 @@ export function ChatsDrawer({ open, onOpenChange, activeId, onNewChat, onOpenSet
                   <Button
                     variant="quiet"
                     size="icon-sm"
-                    aria-label={thread.pinned ? `Unpin "${thread.title}"` : `Pin "${thread.title}"`}
+                    disabled={isSanctuaryThread(thread.id)}
+                    aria-label={isSanctuaryThread(thread.id) ? `"${thread.title}" is pinned forever` : thread.pinned ? `Unpin "${thread.title}"` : `Pin "${thread.title}"`}
                     aria-pressed={thread.pinned}
+                    title={isSanctuaryThread(thread.id) ? "Pinned forever" : thread.pinned ? "Unpin" : "Pin to top"}
                     onClick={() => togglePin(thread.id)}
                   >
-                    <Pin className={thread.pinned ? "fill-current text-forest-soft" : ""} />
+                    <Pin className={thread.pinned || isSanctuaryThread(thread.id) ? "fill-current text-forest-soft" : ""} />
                   </Button>
                 </li>
               ))}

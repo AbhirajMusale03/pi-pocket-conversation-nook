@@ -41,7 +41,7 @@ import { InstallCard } from "./InstallCard";
 import { ReadingControls } from "./ReadingControls";
 import { DailyReminders } from "./DailyReminders";
 import { CherishedMoments } from "./CherishedMoments";
-import { MOMENT_PREFIX } from "@/lib/pi/moments";
+import { MILESTONE_PREFIX, MOMENT_PREFIX } from "@/lib/pi/moments";
 
 type Props = {
   open: boolean;
@@ -270,7 +270,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
               <p className="mb-3 font-serif text-sm italic text-muted-foreground">No memory files yet.</p>
             ) : (
               <ul className="mb-3 flex flex-col gap-1.5">
-                {memories.filter(memory => !memory.name.startsWith(MOMENT_PREFIX)).map((memory) => (
+                {memories.filter(memory => !memory.name.startsWith(MOMENT_PREFIX) && !memory.name.startsWith(MILESTONE_PREFIX)).map((memory) => (
                   <li key={memory.id} className="flex items-start gap-2 rounded-xl bg-surface px-3 py-2">
                     <FileText className="mt-0.5 size-4 shrink-0 text-forest-soft" />
                     <span className="min-w-0 flex-1">

@@ -44,6 +44,7 @@ import {
   addMemories,
   getMemories,
   getSettings,
+  isSanctuaryThread,
   isThreadArchived,
   loadDraft,
   loadMessages,
@@ -66,6 +67,7 @@ import { Welcome } from "./Welcome";
 import { LiveCall } from "./LiveCall";
 import { BookmarkMoment } from "./BookmarkMoment";
 import { ReminderClock } from "./DailyReminders";
+import { MilestonesDrawer } from "./MilestonesDrawer";
 import { editedConversation, makeMoment, messageText } from "@/lib/pi/moments";
 
 function SubmitButton({
@@ -561,6 +563,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [initialMessages] = useState(() => loadMessages(threadId));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatsOpen, setChatsOpen] = useState(false);
+  const [milestonesOpen, setMilestonesOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
   // Latest edit state for event listeners that outlive one render (keyboard sync, scroll lock).
@@ -1087,16 +1090,17 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const activeThread = threads.find((thread) => thread.id === threadId);
   const isArchived = Boolean(activeThread?.archived);
+  const isSanctuary = isSanctuaryThread(threadId);
   const canArchiveCurrent = Boolean(activeThread) || messages.length > 0;
   const toggleCurrentArchive = useCallback(() => {
-    if (busy || !canArchiveCurrent) return;
+    if (busy || !canArchiveCurrent || isSanctuary) return;
     try {
       setThreadArchived(threadId, !isArchived);
       toast.success(isArchived ? "Chat restored to your chats 🤍" : "Chat archived safely — find it in Archived Chats 🤍");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't archive this chat.");
     }
-  }, [busy, canArchiveCurrent, isArchived, threadId]);
+  }, [busy, canArchiveCurrent, isArchived, isSanctuary, threadId]);
 
   const startNewThread = useCallback(() => {
     if (busy) return;
@@ -1160,10 +1164,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <button
           type="button"
           onClick={toggleCurrentArchive}
-          disabled={busy || !canArchiveCurrent}
+          disabled={busy || !canArchiveCurrent || isSanctuary}
           aria-label={isArchived ? "Unarchive this chat" : "Archive this chat"}
           aria-pressed={isArchived}
-          title={isArchived ? "Bring this chat back from Archived Chats — nothing is ever deleted" : "Archive this chat — saved forever, never deleted"}
+          title={isSanctuary ? "Abhiraj's Sacred Sanctuary is permanent — it can never be archived" : isArchived ? "Bring this chat back from Archived Chats — nothing is ever deleted" : "Archive this chat — saved forever, never deleted"}
           className={cn(
             "flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors active:bg-[rgba(255,215,0,0.3)] disabled:opacity-50",
             isArchived
@@ -1182,6 +1186,15 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.3)] bg-[rgba(255,215,0,0.1)] px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.55)] hover:bg-[rgba(255,215,0,0.18)] active:bg-[rgba(255,215,0,0.24)] disabled:opacity-50"
         >
           <Sparkles className="size-4" /> Fresh Page
+        </button>
+        <button
+          type="button"
+          onClick={() => setMilestonesOpen(true)}
+          aria-label="✨ Milestones"
+          title="Your milestones, breakthroughs and favourite replies"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.3)] bg-[rgba(255,215,0,0.12)] px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.55)] hover:bg-[rgba(255,215,0,0.2)] active:bg-[rgba(255,215,0,0.26)]"
+        >
+          <span aria-hidden="true">✨</span> Milestones
         </button>
       </header>
 
@@ -1305,6 +1318,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       />
       <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
       <BookmarkMoment message={bookmark} threadId={threadId} onClose={() => setBookmark(null)} />
+      <MilestonesDrawer open={milestonesOpen} onOpenChange={setMilestonesOpen} threadId={threadId} />
       <ReminderClock />
     </div>
   );

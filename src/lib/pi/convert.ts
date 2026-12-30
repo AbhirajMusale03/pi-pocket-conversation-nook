@@ -91,8 +91,10 @@ export function isFailedWireTurn(message: WireMessage): boolean {
 }
 
 /**
- * Strips prior failed/empty error turns and merges adjacent same-role turns, so an old thread
- * that hit "Connection failed." recovers cleanly on Try again or when a new message is sent.
+ * Strips prior failed/empty error turns, stale refusals, canned one-line replies and old
+ * cliché-loop assistant turns, then merges adjacent same-role turns. An old thread that hit
+ * "Connection failed." recovers cleanly on Try again, on a new message, or inside the
+ * permanent sanctuary thread, while every genuine user turn and memory is kept untouched.
  */
 export function stripFailedTurns<T extends WireMessage>(messages: readonly T[]): T[] {
   // Clean each chapter on its own and keep every golden Fresh Page divider in place.
@@ -100,7 +102,14 @@ export function stripFailedTurns<T extends WireMessage>(messages: readonly T[]):
   let segment: T[] = [];
   const flush = () => {
     if (segment.length === 0) return;
-    const filtered = normalizeWireMessages(segment).filter((message) => !isFailedWireTurn(message));
+    const filtered = normalizeWireMessages(segment).filter((message) => {
+      if (isFailedWireTurn(message)) return false;
+      if (message.role !== "assistant") return true;
+      const text = wireText(message);
+      if (isStaleRefusalTurn(message)) return false;
+      if (isCannedOneLineReply(text)) return false;
+      return !REPETITIVE_HISTORY_PATTERN.test(text);
+    });
     out.push(...(normalizeWireMessages(filtered) as T[]));
     segment = [];
   };

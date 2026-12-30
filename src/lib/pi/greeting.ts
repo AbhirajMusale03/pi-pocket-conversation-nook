@@ -1,4 +1,4 @@
-import { MOMENT_PREFIX } from "./moments";
+import { MILESTONE_PREFIX, MOMENT_PREFIX } from "./moments";
 import type { Memory, Thread } from "./types";
 
 export type TimeOfDay = "morning" | "afternoon" | "evening" | "night";
@@ -394,7 +394,10 @@ export function buildGreetingCopy(args: {
 
   const moments = memories.filter((memory) => memory.name.startsWith(MOMENT_PREFIX));
   const vaultMemories = memories.filter(
-    (memory) => !memory.name.startsWith(MOMENT_PREFIX) && !memory.name.startsWith("Cherished · "),
+    (memory) =>
+      !memory.name.startsWith(MOMENT_PREFIX) &&
+      !memory.name.startsWith(MILESTONE_PREFIX) &&
+      !memory.name.startsWith("Cherished · "),
   );
   const remembered = vaultMemories.slice(0, 3).map(memoryLabel);
   const vaultLine = remembered.length

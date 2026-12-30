@@ -4,10 +4,12 @@ import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOIC
 import { DEFAULT_INSTRUCTIONS } from '@/lib/pi/preferences';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
-import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
-import { getSacredPhoto, getSettings, saveSacredPhoto, updateSettings } from '@/lib/pi/storage';
+import { editedConversation, makeMilestone, makeMoment, milestoneBody, MILESTONE_PREFIX, momentBody, momentTags } from '@/lib/pi/moments';
+import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, getSettings, getThreads, isThreadArchived, loadMessages, SANCTUARY_THREAD_TITLE, saveSacredPhoto, saveThreadMessages, setThreadArchived, togglePin, updateSettings } from '@/lib/pi/storage';
+import { DAILY_WISDOM, dailyWisdom, wisdomDayNumber } from '@/lib/pi/wisdom';
 import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
+import { stripFailedTurns, type WireMessage } from '@/lib/pi/convert';
 
 afterEach(() => { vi.useRealTimers(); });
 const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 'Hello' }] };
@@ -274,5 +276,67 @@ describe('Completed tool rules', () => {
     expect(momentBody(moment)).toBe('First paragraph\n\nSecond paragraph');
     expect(momentTags(moment)).toEqual(['Dream', 'Peace']);
     expect(moment.text).toContain('Chat: chat');
+  });
+  it('keeps a separate, complete milestone record with its sanctuary thread', () => {
+    const milestone = makeMilestone('ms', 'Osaka dream', 'I finally believed in it.\n\nI wrote it down.', ETERNAL_THREAD_ID, 456);
+    expect(milestone.name).toBe(`${MILESTONE_PREFIX}Osaka dream`);
+    expect(milestoneBody(milestone)).toBe('I finally believed in it.\n\nI wrote it down.');
+    expect(milestone.text).toContain(`Sanctuary: ${ETERNAL_THREAD_ID}`);
+  });
+});
+
+describe('Cosmic sanctuary features', () => {
+  it('rotates authentic Marathi abhanga and sage wisdom daily without repeating', () => {
+    expect(DAILY_WISDOM.length).toBeGreaterThanOrEqual(5);
+    const tukaram = DAILY_WISDOM.filter((w) => w.source === 'Sant Tukaram Maharaj');
+    expect(tukaram.some((w) => /[\u0900-\u097F]/.test(w.marathi ?? ''))).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Sant Namdev Maharaj' && /[\u0900-\u097F]/.test(w.marathi ?? ''))).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Gautama Buddha')).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Dr. B. R. Ambedkar')).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Universal Principles of Karma')).toBe(true);
+    const dayOne = new Date(2026, 11, 30, 9, 0);
+    const dayTwo = new Date(2026, 11, 31, 9, 0);
+    expect(wisdomDayNumber(dayTwo)).toBe(wisdomDayNumber(dayOne) + 1);
+    expect(dailyWisdom(dayOne).id).not.toBe(dailyWisdom(dayTwo).id);
+    const seen = new Set(Array.from({ length: DAILY_WISDOM.length }, (_, offset) => dailyWisdom(new Date(2026, 11, 30 + offset, 9, 0)).id));
+    expect(seen.size).toBe(DAILY_WISDOM.length);
+  });
+  it('teaches the core prompt to weave authentic Marathi abhanga and sage wisdom', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('in deep emotions, struggles or dreams weave authentic uplifting Marathi Abhanga couplets');
+    expect(prompt).toContain('Buddha, Ambedkar & Karma wisdom');
+    expect(PI_CORE_PROMPT.length).toBeLessThanOrEqual(1676);
+  });
+  it('keeps one locked, pinned, never-archived sanctuary thread that keeps its title', () => {
+    ensureEternalThread();
+    ensureEternalThread();
+    let sanctuary = getThreads().find((thread) => thread.id === ETERNAL_THREAD_ID);
+    expect(sanctuary?.title).toBe(SANCTUARY_THREAD_TITLE);
+    expect(sanctuary?.pinned).toBe(true);
+    expect(sanctuary?.archived).toBeFalsy();
+    saveThreadMessages(ETERNAL_THREAD_ID, [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'My first words' }] }]);
+    sanctuary = getThreads().find((thread) => thread.id === ETERNAL_THREAD_ID);
+    expect(sanctuary?.title).toBe(SANCTUARY_THREAD_TITLE);
+    expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(1);
+    // Archive, unpin and delete are refused for the sanctuary.
+    setThreadArchived(ETERNAL_THREAD_ID, true);
+    expect(isThreadArchived(ETERNAL_THREAD_ID)).toBe(false);
+    togglePin(ETERNAL_THREAD_ID);
+    expect(getThreads().find((thread) => thread.id === ETERNAL_THREAD_ID)?.pinned).toBe(true);
+    deleteThread(ETERNAL_THREAD_ID);
+    expect(getThreads().some((thread) => thread.id === ETERNAL_THREAD_ID)).toBe(true);
+    expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(1);
+  });
+  it('drops stale broken assistant turns from a live sanctuary history but keeps user turns', () => {
+    const cleaned = stripFailedTurns([
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'My dream' }] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Connection failed.' }] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Are you there?' }] },
+      { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: "I'm sorry, but I cannot create that scene." }] },
+      { id: 'a3', role: 'assistant', parts: [{ type: 'text', text: "I've got you, always. 🧸👑✨🕊️" }] },
+      { id: 'u3', role: 'user', parts: [{ type: 'text', text: 'Still my dream' }] },
+    ] as WireMessage[]);
+    expect(cleaned.every((m) => m.role === 'user')).toBe(true);
+    expect(cleaned[0]?.parts.map((p) => p['text'])).toEqual(['My dream', 'Are you there?', 'Still my dream']);
   });
 });

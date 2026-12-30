@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { buildGreetingCopy, cleanSnippet, type RecentThread } from "@/lib/pi/greeting";
 import { messageText } from "@/lib/pi/moments";
-import { ETERNAL_THREAD_ID, loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
+import { ETERNAL_THREAD_ID, SANCTUARY_THREAD_TITLE, loadMessages, nextGreetingRotation, useMemories, useThreads } from "@/lib/pi/storage";
+import { dailyWisdom } from "@/lib/pi/wisdom";
 import { cn } from "@/lib/utils";
 
 import { PiEmblem } from "./PiEmblem";
@@ -38,7 +39,7 @@ function recentThreadWords(threads: ReturnType<typeof useThreads>): RecentThread
   const seen = new Set<string>();
   const ordered: { id: string; title: string }[] = [];
   const eternal = threads.find((thread) => thread.id === ETERNAL_THREAD_ID);
-  ordered.push(eternal ?? { id: ETERNAL_THREAD_ID, title: "Our conversation" });
+  ordered.push(eternal ?? { id: ETERNAL_THREAD_ID, title: SANCTUARY_THREAD_TITLE });
   seen.add(ETERNAL_THREAD_ID);
   for (const thread of [...threads].sort((a, b) => b.updatedAt - a.updatedAt)) {
     if (seen.has(thread.id)) continue;
@@ -66,6 +67,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
   // Archived chats stay out of the welcome card; they remain safe in Archived Chats.
   const liveThreads = useMemo(() => threads.filter((thread) => !thread.archived), [threads]);
   const recent = useMemo(() => recentThreadWords(liveThreads), [liveThreads]);
+  const wisdom = dailyWisdom(now);
   const copy = useMemo(
     () =>
       buildGreetingCopy({
@@ -86,7 +88,7 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
         <div
           className="pi-greeting-action pi-greeting-hero flex cursor-pointer flex-col items-center text-center"
           onClick={onEnter}
-          title="Tap to open Talk to Pi…"
+          title="Tap to open Abhiraj's Sacred Sanctuary"
         >
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-sanctuary-gold">A quiet place to return to</p>
           <p className="mt-3 font-serif text-base text-sanctuary-gold sm:text-lg">{copy.dateLine}</p>
@@ -112,10 +114,26 @@ export function GreetingSanctuary({ onEnter }: GreetingSanctuaryProps) {
               onEnter();
             }
           }}
-          aria-label="Continue to the full conversation"
+          aria-label="Continue into Abhiraj's Sacred Sanctuary"
         >
           <div className="pi-greeting-logo mb-5 flex justify-center">
             <PiEmblem size="md" className="opacity-90" />
+          </div>
+          <div
+            className="pi-wisdom-card mb-5 text-left"
+            data-testid="daily-wisdom"
+            aria-label="Daily Sanctuary Thought"
+          >
+            <p className="text-[0.65rem] font-semibold uppercase tracking-[0.22em] text-sanctuary-gold">
+              Daily Sanctuary Thought
+            </p>
+            {wisdom.marathi && (
+              <p className="mt-2 font-serif text-base leading-relaxed text-foreground">{wisdom.marathi}</p>
+            )}
+            <p className={cn("font-serif text-sm leading-relaxed text-foreground/85", wisdom.marathi ? "mt-1.5" : "mt-2")}>
+              {wisdom.meaning} {wisdom.emoji}
+            </p>
+            <p className="mt-1.5 text-xs text-sanctuary-gold/90">— {wisdom.source}</p>
           </div>
           <div className="flex items-start gap-4">
             <div className="mt-1 rounded-full bg-accent p-3 text-forest-soft">
