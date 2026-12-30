@@ -18,6 +18,7 @@ vi.mock("@/lib/pi/storage", () => ({
   exportBackup: () => ({ threads: [], memories: [] }),
   switchWorkspace: vi.fn(),
   subscribeLocal: vi.fn(),
+  touchThreadUpdatedAt: vi.fn(),
   addMemories: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client", () => ({

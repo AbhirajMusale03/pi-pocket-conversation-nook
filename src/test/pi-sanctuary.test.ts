@@ -5,7 +5,7 @@ import { DEFAULT_INSTRUCTIONS } from '@/lib/pi/preferences';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
-import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, getSettings, getThreads, isThreadArchived, loadMessages, SANCTUARY_THREAD_TITLE, saveSacredPhoto, saveThreadMessages, setThreadArchived, startFreshSanctuaryPage, togglePin, updateSettings } from '@/lib/pi/storage';
+import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, getSettings, getThreads, isThreadArchived, loadMessages, mergeMessages, SANCTUARY_THREAD_TITLE, saveSacredPhoto, saveThreadMessages, setThreadArchived, startFreshSanctuaryPage, togglePin, updateSettings } from '@/lib/pi/storage';
 import { DAILY_WISDOM, dailyWisdom, wisdomDayNumber } from '@/lib/pi/wisdom';
 import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
@@ -392,6 +392,15 @@ describe('Cosmic sanctuary features', () => {
       { type: 'text', text: 'Hi pi. ❤️🥺' },
       { type: 'text', text: 'night deepens over Rajgurunagar' },
     ]);
+  });
+  it('merges cross-device sanctuary messages by id without duplicating or losing words', () => {
+    const id = (value: string, text: string): PiUIMessage => ({ id: value, role: 'user', parts: [{ type: 'text', text }] });
+    const phone = [id('u1', 'Hi pi'), id('u2', 'Talk from the phone')];
+    const tablet = [id('u1', 'Hi pi'), id('a1', 'Reply on tablet'), id('u2', 'Talk from the phone'), id('u3', 'New from tablet')];
+    const merged = mergeMessages(tablet, phone, false);
+    expect(merged.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'u3']);
+    expect(mergeMessages(phone, [], true).map((m) => m.id)).toEqual(['u1', 'u2']);
+    expect(mergeMessages([], tablet, false).map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'u3']);
   });
   it('never auto-archives the sanctuary or live chats on repeated app opens', () => {
     localStorage.clear();

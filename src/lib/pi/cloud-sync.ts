@@ -14,6 +14,7 @@ import {
   loadMessages,
   subscribeLocal,
   switchWorkspace,
+  touchThreadUpdatedAt,
   updateSettings,
 } from "./storage";
 import { migrateInstructions } from "./preferences";
@@ -199,11 +200,31 @@ async function pull(userId: string) {
     if (id === ETERNAL_THREAD_ID || localIds.has(id)) continue;
     await deleteCloudItem("chat_sessions", id).catch(() => {});
   }
+  // If the merged sanctuary holds messages the cloud row does not have yet, push it back so the
+  // other device receives them on its next pull.
+  const sanctuaryRow = sessions.find((value) => {
+    const row = value as { id: string; deleted: boolean };
+    return row.id === ETERNAL_THREAD_ID && !row.deleted;
+  }) as { messages?: PiUIMessage[] } | undefined;
+  if (sanctuaryRow) {
+    const cloudMessages = Array.isArray(sanctuaryRow.messages) ? sanctuaryRow.messages : [];
+    const localMessages = loadMessages(ETERNAL_THREAD_ID);
+    if (JSON.stringify(localMessages) !== JSON.stringify(cloudMessages)) {
+      threadSignatures.delete(ETERNAL_THREAD_ID);
+      touchThreadUpdatedAt(ETERNAL_THREAD_ID);
+    }
+  }
   if (preferences.data && !localStorage.getItem(`pi.preferences-dirty.${userId}`)) {
     const settings = preferences.data.settings as Record<string, unknown>;
     const { apiKey: _key, ...safe } = settings;
     const instructions = typeof safe["instructions"] === "string" ? migrateInstructions(safe["instructions"]) : "";
-    updateSettings(instructions ? { ...safe, instructions } : safe);
+    const incoming = instructions ? { ...safe, instructions } : safe;
+    const current = safeSettings();
+    const mergedSettings = { ...current, ...incoming };
+    if (JSON.stringify(mergedSettings) !== JSON.stringify(current)) {
+      updateSettings(mergedSettings as Partial<ReturnType<typeof safeSettings>>);
+    }
+    settingsSignature = JSON.stringify(safeSettings());
   }
 }
 export async function syncNow() {
@@ -273,6 +294,33 @@ export async function syncNow() {
     }
   }
 }
+let pulling = false;
+let pullQueued = false;
+/** Pulls the latest cloud copy now (on open, focus, timer and before sending) and pushes merged work. */
+export async function pullLatest() {
+  const userId = state.userId;
+  if (!userId || switching || stopped) return;
+  if (pulling || syncing) {
+    pullQueued = true;
+    return;
+  }
+  pulling = true;
+  let pulled = false;
+  try {
+    await pull(userId);
+    pulled = true;
+  } catch {
+    // A background refresh never interrupts; the next focus, send or timer retries.
+  } finally {
+    pulling = false;
+    if (pulled) publish({ lastSync: Date.now() });
+    const runAgain = pullQueued;
+    pullQueued = false;
+    if (runAgain) void pullLatest();
+    else void syncNow();
+  }
+}
+
 export async function backUpGuest() {
   if (!state.userId || !guestBackup) return;
   await importBackup(guestBackup);
@@ -329,6 +377,14 @@ export function startAccountSync() {
     clearTimeout(timer);
     timer = setTimeout(() => void syncNow(), 1200);
   });
-  window.addEventListener("online", () => void syncNow());
+  window.addEventListener("online", () => void pullLatest());
+  window.addEventListener("focus", () => void pullLatest());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void pullLatest();
+  });
+  // Light background refresh keeps two open devices in step without any manual action.
+  setInterval(() => {
+    if (document.visibilityState === "visible") void pullLatest();
+  }, 8000);
   void transition();
 }

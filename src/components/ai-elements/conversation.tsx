@@ -70,11 +70,12 @@ export const ConversationEmptyState = ({
 );
 
 const PI_SCROLL_REQUEST_EVENT = "pi:scroll-to-bottom-request";
+export type PiScrollBehavior = "instant" | "smooth";
 
-/** Asks the conversation to glide to the bottom without a React state update. */
-export const requestPiScrollToBottom = () => {
+/** Asks the conversation to reach the bottom (instant jump on open, smooth glide on new words). */
+export const requestPiScrollToBottom = (behavior: PiScrollBehavior = "smooth") => {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event(PI_SCROLL_REQUEST_EVENT));
+  window.dispatchEvent(new CustomEvent<PiScrollBehavior>(PI_SCROLL_REQUEST_EVENT, { detail: behavior }));
 };
 
 /** Smoothly scrolls the chat to the very bottom when `signal` changes or a direct scroll request arrives. */
@@ -86,13 +87,16 @@ export const ScrollToBottomOnSignal = ({ signal = 0 }: { signal?: number }) => {
 
   // An empty chat shows the welcome screen, which can be taller than the phone.
   // Keep its top in view instead of scrolling the heading up under the header.
-  const scrollToLatest = useCallback(() => {
+  const scrollToLatest = useCallback((behavior: PiScrollBehavior = "smooth") => {
     const element = scrollRef.current;
     if (element?.querySelector(".pi-welcome")) {
-      element.scrollTo({ top: 0, behavior: "smooth" });
+      element.scrollTo({ top: 0, behavior });
       return;
     }
-    void scrollToBottomRef.current({ animation: "smooth" });
+    if (behavior === "instant" && element) {
+      element.scrollTop = element.scrollHeight;
+    }
+    void scrollToBottomRef.current({ animation: behavior });
   }, [scrollRef]);
 
   useEffect(() => {
@@ -111,11 +115,12 @@ export const ScrollToBottomOnSignal = ({ signal = 0 }: { signal?: number }) => {
 
   // Coalesce direct requests (for example typing in the isolated composer) into one frame.
   useEffect(() => {
-    const onRequest = () => {
+    const onRequest = (event: Event) => {
       if (requestFrame.current) return;
+      const behavior = (event as CustomEvent<PiScrollBehavior>).detail ?? "smooth";
       requestFrame.current = window.requestAnimationFrame(() => {
         requestFrame.current = 0;
-        scrollToLatest();
+        scrollToLatest(behavior);
       });
     };
 

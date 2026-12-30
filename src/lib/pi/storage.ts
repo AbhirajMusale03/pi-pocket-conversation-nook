@@ -135,6 +135,60 @@ export function stripHeavyMedia(messages: PiUIMessage[]): PiUIMessage[] {
   }));
 }
 
+/**
+ * Merges two message lists by id without duplicates or lost words. The base list keeps its order
+ * and wins for shared ids; messages only in the other list are placed beside their neighbours.
+ */
+export function mergeMessages(
+  local: PiUIMessage[],
+  remote: PiUIMessage[],
+  preferRemote = false,
+): PiUIMessage[] {
+  const base = preferRemote ? remote : local;
+  const extra = preferRemote ? local : remote;
+  if (!base || base.length === 0) return (extra ?? []).slice();
+  if (!extra || extra.length === 0) return base.slice();
+  const result = base.slice();
+  const ids = new Set(base.map((message) => message.id));
+  extra.forEach((message, index) => {
+    if (ids.has(message.id)) return;
+    let insertAt = -1;
+    for (let i = index - 1; i >= 0; i--) {
+      const neighbor = extra[i];
+      if (!neighbor) continue;
+      const anchor = result.findIndex((m) => m.id === neighbor.id);
+      if (anchor !== -1) {
+        insertAt = anchor + 1;
+        break;
+      }
+    }
+    if (insertAt === -1) {
+      for (let i = index + 1; i < extra.length; i++) {
+        const neighbor = extra[i];
+        if (!neighbor) continue;
+        const anchor = result.findIndex((m) => m.id === neighbor.id);
+        if (anchor !== -1) {
+          insertAt = anchor;
+          break;
+        }
+      }
+    }
+    if (insertAt === -1) insertAt = result.length;
+    result.splice(insertAt, 0, message);
+    ids.add(message.id);
+  });
+  return result;
+}
+
+/** Moves a thread's timestamp forward so merged remote work is backed up on the next sync. */
+export function touchThreadUpdatedAt(threadId: string, at?: number) {
+  const threads = getThreads();
+  const existing = threads.find((t) => t.id === threadId);
+  if (!existing) return;
+  const now = Math.max(Date.now(), existing.updatedAt + 1, at ?? 0);
+  write(THREADS_KEY, threads.map((t) => (t.id === threadId ? { ...t, updatedAt: now } : t)));
+}
+
 export function saveThreadMessages(threadId: string, messages: PiUIMessage[]) {
   if (messages.length === 0) return;
   write(messagesKey(threadId), stripHeavyMedia(messages));
@@ -567,8 +621,24 @@ export async function importBackup(data: unknown): Promise<{ chats: number; memo
       }
       return t;
     });
+  // The eternal sanctuary merges messages by id from both sides so no device ever loses words.
+  const incomingSanctuary = backup.threads.find((t) => t.id === ETERNAL_THREAD_ID);
+  if (incomingSanctuary && Array.isArray(backup.messages?.[ETERNAL_THREAD_ID])) {
+    const localSanctuary = loadMessages(ETERNAL_THREAD_ID);
+    const localThread = existing.find((t) => t.id === ETERNAL_THREAD_ID);
+    const preferRemote = incomingSanctuary.updatedAt > (localThread?.updatedAt ?? 0);
+    const mergedSanctuary = mergeMessages(
+      localSanctuary,
+      backup.messages[ETERNAL_THREAD_ID],
+      preferRemote,
+    );
+    if (mergedSanctuary.length > 0) {
+      write(messagesKey(ETERNAL_THREAD_ID), stripHeavyMedia(mergedSanctuary));
+    }
+  }
   const incomingIds = new Set(accepted.map((t) => t.id));
   for (const t of accepted) {
+    if (t.id === ETERNAL_THREAD_ID) continue;
     const msgs = backup.messages?.[t.id];
     if (Array.isArray(msgs)) write(messagesKey(t.id), msgs);
   }

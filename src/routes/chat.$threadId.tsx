@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { GreetingSanctuary } from "@/components/pi/GreetingSanctuary";
 import { PiSplash } from "@/components/pi/PiSplash";
 import { getLoadedChatScreen, preloadChatScreen } from "@/lib/pi/chat-screen-loader";
+import { pullLatest } from "@/lib/pi/cloud-sync";
 import { ensureEternalThread, ETERNAL_THREAD_ID } from "@/lib/pi/storage";
 
 // The chat reads this phone's saved history, so it renders only in the browser.
@@ -41,6 +42,7 @@ function ChatPage() {
   useEffect(() => {
     // Refreshing or opening the app never creates a new sanctuary thread and never archives it.
     ensureEternalThread();
+    void pullLatest();
     let alive = true;
     void preloadChatScreen().then((component) => {
       if (alive) setChat(() => component);
@@ -53,6 +55,7 @@ function ChatPage() {
   const enterSanctuary = () => {
     // The welcome card always opens the permanent Abhiraj's Sacred Sanctuary thread.
     ensureEternalThread();
+    void pullLatest();
     if (threadId !== ETERNAL_THREAD_ID) {
       void navigate({ to: "/chat/$threadId", params: { threadId: ETERNAL_THREAD_ID }, replace: true });
     }
