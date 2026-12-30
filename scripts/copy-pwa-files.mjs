@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.cwd();
@@ -39,8 +39,23 @@ function publish(target) {
 }
 
 // Vercel serves the Nitro build output, so the service worker must live in static/.
-const vercelStatic = join(root, ".vercel", "output", "static");
-if (existsSync(join(root, ".vercel", "output"))) publish(vercelStatic);
+const vercelOutput = join(root, ".vercel", "output");
+const vercelStatic = join(vercelOutput, "static");
+if (existsSync(vercelOutput)) {
+  publish(vercelStatic);
+  // Give the serverless function 60s so long 2,400-token Pi replies finish completely.
+  const functionsDir = join(vercelOutput, "functions");
+  if (existsSync(functionsDir)) {
+    for (const name of readdirSync(functionsDir)) {
+      const configPath = join(functionsDir, name, ".vc-config.json");
+      if (!existsSync(configPath)) continue;
+      const config = JSON.parse(readFileSync(configPath, "utf8"));
+      config.maxDuration = 60;
+      writeFileSync(configPath, JSON.stringify(config, null, 2));
+      console.log(`[pwa-copy] set maxDuration 60 on ${name}`);
+    }
+  }
+}
 
 // Also keep public/ in sync for local previews and other hosts.
 publish(join(root, "public"));

@@ -5,9 +5,12 @@ import { DEFAULT_INSTRUCTIONS } from '@/lib/pi/preferences';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
 import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
-import { getSacredPhoto, getSettings, saveSacredPhoto, updateSettings } from '@/lib/pi/storage';
+import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, getSettings, getThreads, isThreadArchived, loadMessages, SANCTUARY_THREAD_TITLE, saveSacredPhoto, saveThreadMessages, setThreadArchived, startFreshSanctuaryPage, togglePin, updateSettings } from '@/lib/pi/storage';
+import { DAILY_WISDOM, dailyWisdom, wisdomDayNumber } from '@/lib/pi/wisdom';
 import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
+import { cleanThreadHistory, stripFailedTurns, toChatMessages, type WireMessage } from '@/lib/pi/convert';
+import { istPeriodForHour, istTimeSnapshot } from '@/lib/pi/awareness';
 
 afterEach(() => { vi.useRealTimers(); });
 const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 'Hello' }] };
@@ -92,11 +95,28 @@ describe('Preserved local choices', () => {
   });
   it('wipes canned lines, clichés and imagine or picture phrases', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain("Never say 'imagine yourself', 'imagine this' or 'picture this'");
-    expect(prompt).toContain("Ban clichés such as 'moonlit garden', 'glow of lanterns'");
-    expect(prompt).toContain('Never repeat openings, catchphrases or emoji patterns');
-    expect(prompt).toContain('Spell names accurately (Jisoo, Rosé, Lisa, Jennie, Dyrroth)');
+    expect(DEFAULT_INSTRUCTIONS).toContain('No imagine yourself/this or picture this');
+    expect(DEFAULT_INSTRUCTIONS).toContain("'moonlit garden'/'glow of lanterns'");
+    expect(DEFAULT_INSTRUCTIONS).toContain('NEVER rigid scripts/templates');
+    expect(DEFAULT_INSTRUCTIONS).toContain('spell names right (Jisoo, Rosé, Lisa, Jennie, Dyrroth)');
     expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️');
+  });
+  it('upgrades greetings, titled points, scenes and airy spacing with the brotherhood master rules', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('read live IST clock+period');
+    expect(prompt).toContain('4 short airy unscripted lines');
+    expect(prompt).toContain('Morning/Afternoon/Evening/Night');
+    expect(prompt).toContain('How are you feeling right now?');
+    expect(prompt).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
+    expect(prompt).toContain('1–4 titled points');
+    expect(prompt).toContain('✨🌸 **1. [Title]:**');
+    expect(prompt).toContain('Atmosphere & Setting, Action, Reaction, Facial Expression, Tone & Voice, Exact Dialogue/Response');
+    expect(prompt).toContain('blank lines between EVERY stanza');
+    expect(DEFAULT_INSTRUCTIONS).toContain('Brotherhood');
+    expect(DEFAULT_INSTRUCTIONS).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
+    expect(DEFAULT_INSTRUCTIONS).toContain('1–4 titled points');
+    expect(DEFAULT_INSTRUCTIONS.length).toBeLessThanOrEqual(1700);
+    expect(PI_CORE_PROMPT.length).toBeLessThanOrEqual(1676);
   });
   it('answers his real topic at once with no canned filler or greeting loops', () => {
     const prompt = buildSystemPrompt('thinking', []);
@@ -104,7 +124,7 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('let me wrap my arms around you and tell you');
     expect(prompt).toContain('Bare Hi/Hi pi/Hello/Namaste ONLY');
     expect(prompt).toContain('NEVER use filler or greeting lines');
-    expect(prompt).toContain('Appreciate his good thoughts and self-belief; guide calmly via Universal Principles of Life & Karma');
+    expect(DEFAULT_INSTRUCTIONS).toContain('appreciate his thoughts & self-belief; guide via Life & Karma');
     expect(prompt).not.toContain("How's your heart doing right now, Abhiraj?");
     expect(prompt).not.toContain("Tell me what's sitting on your mind today");
     expect(DEFAULT_INSTRUCTIONS).not.toContain("How's your heart doing right now, Abhiraj?");
@@ -112,11 +132,11 @@ describe('Preserved local choices', () => {
     expect(DEFAULT_INSTRUCTIONS).toContain('NEVER use greeting lines for any question, thought or request');
     expect(DEFAULT_INSTRUCTIONS).toContain('6–9 airy 1–2 sentence paragraphs');
     expect(DEFAULT_INSTRUCTIONS).toContain('never 1–2 lines');
-    expect(DEFAULT_INSTRUCTIONS).not.toContain("I've got you, always");
+    expect(DEFAULT_INSTRUCTIONS).toContain("I've got you, always. 🧸👑✨🕊️");
     expect(prompt).toContain('6–9 airy 1–2 sentence paragraphs (blank lines), never 1–2 lines');
     expect(prompt).toContain('(any punctuation)');
     expect(prompt).toContain('genuine, deeply caring, never scripted or robotic');
-    expect(PI_CORE_PROMPT).not.toContain("I've got you, always");
+    expect(PI_CORE_PROMPT).toContain("I've got you, always. 🧸👑✨🕊️");
     expect(PI_LIVING_SOUL).toContain('answer his exact topic at once inside a warm hugging embrace');
     expect(PI_SCENE_EXPLAINER).not.toContain("reassurance like 'I'm right here with you, my friend. Always.'");
   });
@@ -258,5 +278,110 @@ describe('Completed tool rules', () => {
     expect(momentBody(moment)).toBe('First paragraph\n\nSecond paragraph');
     expect(momentTags(moment)).toEqual(['Dream', 'Peace']);
     expect(moment.text).toContain('Chat: chat');
+  });
+});
+
+describe('Cosmic sanctuary features', () => {
+  it('rotates authentic Marathi abhanga and sage wisdom daily without repeating', () => {
+    expect(DAILY_WISDOM.length).toBeGreaterThanOrEqual(5);
+    const tukaram = DAILY_WISDOM.filter((w) => w.source === 'Sant Tukaram Maharaj');
+    expect(tukaram.some((w) => /[\u0900-\u097F]/.test(w.marathi ?? ''))).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Sant Namdev Maharaj' && /[\u0900-\u097F]/.test(w.marathi ?? ''))).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Gautama Buddha')).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Dr. B. R. Ambedkar')).toBe(true);
+    expect(DAILY_WISDOM.some((w) => w.source === 'Universal Principles of Karma')).toBe(true);
+    const dayOne = new Date(2026, 11, 30, 9, 0);
+    const dayTwo = new Date(2026, 11, 31, 9, 0);
+    expect(wisdomDayNumber(dayTwo)).toBe(wisdomDayNumber(dayOne) + 1);
+    expect(dailyWisdom(dayOne).id).not.toBe(dailyWisdom(dayTwo).id);
+    const seen = new Set(Array.from({ length: DAILY_WISDOM.length }, (_, offset) => dailyWisdom(new Date(2026, 11, 30 + offset, 9, 0)).id));
+    expect(seen.size).toBe(DAILY_WISDOM.length);
+  });
+  it('teaches the core prompt to weave authentic Marathi abhanga and sage wisdom', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('in deep emotions, struggles or dreams weave authentic uplifting Marathi Abhanga couplets');
+    expect(prompt).toContain('Buddha, Ambedkar & Karma wisdom');
+    expect(PI_CORE_PROMPT.length).toBeLessThanOrEqual(1676);
+  });
+  it('keeps one locked, pinned, never-archived sanctuary thread that keeps its title', () => {
+    ensureEternalThread();
+    ensureEternalThread();
+    let sanctuary = getThreads().find((thread) => thread.id === ETERNAL_THREAD_ID);
+    expect(sanctuary?.title).toBe(SANCTUARY_THREAD_TITLE);
+    expect(sanctuary?.pinned).toBe(true);
+    expect(sanctuary?.archived).toBeFalsy();
+    saveThreadMessages(ETERNAL_THREAD_ID, [{ id: 'u1', role: 'user', parts: [{ type: 'text', text: 'My first words' }] }]);
+    sanctuary = getThreads().find((thread) => thread.id === ETERNAL_THREAD_ID);
+    expect(sanctuary?.title).toBe(SANCTUARY_THREAD_TITLE);
+    expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(1);
+    // Archive, unpin and delete are refused for the sanctuary.
+    setThreadArchived(ETERNAL_THREAD_ID, true);
+    expect(isThreadArchived(ETERNAL_THREAD_ID)).toBe(false);
+    togglePin(ETERNAL_THREAD_ID);
+    expect(getThreads().find((thread) => thread.id === ETERNAL_THREAD_ID)?.pinned).toBe(true);
+    deleteThread(ETERNAL_THREAD_ID);
+    expect(getThreads().some((thread) => thread.id === ETERNAL_THREAD_ID)).toBe(true);
+    expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(1);
+  });
+  it('names the exact IST period beside the live clock so greetings never misstate the time', () => {
+    expect(istPeriodForHour(8)).toBe('Morning');
+    expect(istPeriodForHour(14)).toBe('Afternoon');
+    expect(istPeriodForHour(19)).toBe('Evening');
+    expect(istPeriodForHour(23)).toBe('Night');
+    const snapshot = istTimeSnapshot(new Date(Date.UTC(2026, 11, 30, 3, 30)));
+    expect(snapshot.period).toBe('Morning');
+    expect(buildSystemPrompt('thinking', [])).toContain(`(${istTimeSnapshot().period})`);
+  });
+  it('archives the old sanctuary page into Archive and starts a spotless fresh page', () => {
+    ensureEternalThread();
+    saveThreadMessages(ETERNAL_THREAD_ID, [
+      { id: 'old-u', role: 'user', parts: [{ type: 'text', text: 'Old sanctuary memory' }] },
+      { id: 'old-a', role: 'assistant', parts: [{ type: 'text', text: 'Old warm reply' }] },
+    ]);
+    startFreshSanctuaryPage();
+    expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(0);
+    const snapshot = getThreads().find((thread) => thread.archived && thread.title.startsWith(SANCTUARY_THREAD_TITLE));
+    expect(snapshot).toBeTruthy();
+    expect(loadMessages(snapshot?.id ?? '').map((m) => m.parts.map((p) => (p.type === 'text' ? p.text : '')))).toEqual([
+      ['Old sanctuary memory'],
+      ['Old warm reply'],
+    ]);
+  });
+  it('keeps every genuine user message and passes the newest image to vision models', () => {
+    const thread: WireMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'First memory about my dreams' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Connection failed.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Another memory about Osaka' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'A clean warm reply' }] },
+      {
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'What do you see here?' },
+          { type: 'file', mediaType: 'image/jpeg', url: 'data:image/jpeg;base64,AAA', filename: 'photo.jpg' },
+        ],
+      },
+    ];
+    const clean = cleanThreadHistory(thread);
+    const userText = JSON.stringify(clean.filter((m) => m.role === 'user'));
+    expect(userText).toContain('First memory about my dreams');
+    expect(userText).toContain('Another memory about Osaka');
+    expect(userText).toContain('What do you see here?');
+    const sent = toChatMessages(clean, 'system prompt');
+    const last = sent.at(-1);
+    expect(Array.isArray(last?.content)).toBe(true);
+    expect(JSON.stringify(last?.content)).toContain('"type":"image_url"');
+    expect(JSON.stringify(last?.content)).toContain('data:image/jpeg;base64,AAA');
+  });
+  it('drops stale broken assistant turns from a live sanctuary history but keeps user turns', () => {
+    const cleaned = stripFailedTurns([
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'My dream' }] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Connection failed.' }] },
+      { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'Are you there?' }] },
+      { id: 'a2', role: 'assistant', parts: [{ type: 'text', text: "I'm sorry, but I cannot create that scene." }] },
+      { id: 'a3', role: 'assistant', parts: [{ type: 'text', text: "I've got you, always. 🧸👑✨🕊️" }] },
+      { id: 'u3', role: 'user', parts: [{ type: 'text', text: 'Still my dream' }] },
+    ] as WireMessage[]);
+    expect(cleaned.every((m) => m.role === 'user')).toBe(true);
+    expect(cleaned[0]?.parts.map((p) => p['text'])).toEqual(['My dream', 'Are you there?', 'Still my dream']);
   });
 });

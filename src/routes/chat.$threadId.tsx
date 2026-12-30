@@ -1,4 +1,4 @@
-import { ClientOnly, createFileRoute } from "@tanstack/react-router";
+import { ClientOnly, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 
 import { GreetingSanctuary } from "@/components/pi/GreetingSanctuary";
@@ -28,6 +28,7 @@ export const Route = createFileRoute("/chat/$threadId")({
 
 function ChatPage() {
   const { threadId: routeThreadId } = Route.useParams();
+  const navigate = useNavigate();
   // The eternal conversation stays the home thread; "+ New Chat" opens clean new threads.
   // Old threads are never deleted and still open by their own id.
   const threadId = routeThreadId || ETERNAL_THREAD_ID;
@@ -48,7 +49,11 @@ function ChatPage() {
   }, []);
 
   const enterSanctuary = () => {
-    if (threadId === ETERNAL_THREAD_ID) ensureEternalThread();
+    // The welcome card always opens the permanent Abhiraj's Sacred Sanctuary thread.
+    ensureEternalThread();
+    if (threadId !== ETERNAL_THREAD_ID) {
+      void navigate({ to: "/chat/$threadId", params: { threadId: ETERNAL_THREAD_ID }, replace: true });
+    }
     setEntered(true);
   };
 

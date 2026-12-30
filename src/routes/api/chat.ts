@@ -17,7 +17,6 @@ import {
 import {
   cleanThreadHistory,
   latestUserText,
-  recentCleanHistory,
   THREAD_TIMELINE_HEADER,
   threadTimeline,
   toChatMessages,
@@ -39,6 +38,9 @@ import {
   type SearchOutcome,
   type SearchResult,
 } from "@/lib/pi/search";
+
+/** Vercel serverless route limit (seconds) so long 2,400-token replies finish completely. */
+export const maxDuration = 60;
 
 const bodySchema = z.object({
   id: z.string().max(100).optional(),
@@ -101,42 +103,36 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
   return { query: query || "your location", results, brief };
 }
 
-/** Whole request payload cap (chars) so HTTP 413 Payload Too Large never happens. */
-const MAX_CHAT_PAYLOAD_CHARS = 3_700;
-const MAX_SYSTEM_PROMPT_CHARS = 3_200;
+/** Safe outer cap so a huge thread still never hits HTTP 413. */
+const MAX_CHAT_PAYLOAD_CHARS = 240_000;
+const MAX_SYSTEM_PROMPT_CHARS = 16_000;
 
 /**
- * Keeps the outgoing model request tiny: base system prompt <= 1,800 chars (plus the compact
- * #1-to-now thread timeline), non-text media replaced with a short note, and all messages
- * trimmed until the JSON payload is < 3.8 KB.
+ * Keeps complete conversation memory: every clean message and multimodal image part travels
+ * to the model as-is. The system prompt keeps its 3,200-token output cap elsewhere; here only
+ * the character budget is guarded. If a thread is enormous, only the very oldest turns are
+ * dropped, so the newest exchange and its images always reach the vision models.
  */
 function compactChatPayload(messages: ChatMessage[]): ChatMessage[] {
-  const out: ChatMessage[] = messages.map((message) => {
-    if (typeof message.content === "string") return { ...message, content: message.content };
-    const text = message.content
-      .map((part) => (part.type === "text" ? part.text : "[shared media omitted to keep the request small]"))
-      .join("\n");
-    return { ...message, content: text };
+  const system: ChatMessage[] = [];
+  let conversation: ChatMessage[] = [];
+  for (const message of messages) {
+    if (message.role === "system") {
+      const content = typeof message.content === "string" ? message.content.slice(0, MAX_SYSTEM_PROMPT_CHARS) : message.content;
+      system.push({ ...message, content });
+    } else {
+      conversation.push(message);
+    }
+  }
+  const payloadSize = () => JSON.stringify([...system, ...conversation]).length;
+  while (conversation.length > 2 && payloadSize() > MAX_CHAT_PAYLOAD_CHARS) {
+    conversation = conversation.slice(1);
+  }
+  return sanitizeConversation([...system, ...conversation]).filter((message) => {
+    if (message.role === "system") return true;
+    if (typeof message.content === "string") return message.content.trim().length > 0;
+    return message.content.length > 0;
   });
-  for (const message of out) {
-    if (message.role === "system" && typeof message.content === "string") {
-      message.content = message.content.slice(0, MAX_SYSTEM_PROMPT_CHARS);
-    }
-  }
-  for (let guard = 0; guard < 500 && JSON.stringify(out).length > MAX_CHAT_PAYLOAD_CHARS; guard += 1) {
-    let longest = -1;
-    for (let i = 0; i < out.length; i += 1) {
-      const message = out[i];
-      if (!message || message.role === "system" || typeof message.content !== "string") continue;
-      if (longest === -1 || message.content.length > ((out[longest]?.content as string) ?? "").length) longest = i;
-    }
-    if (longest === -1) break;
-    const target = out[longest];
-    if (!target || typeof target.content !== "string" || target.content.length === 0) break;
-    const text = target.content;
-    target.content = text.length > 80 ? text.slice(0, text.length - 80) : "";
-  }
-  return sanitizeConversation(out.filter((message) => message.role === "system" || (typeof message.content === "string" && message.content.trim().length > 0)));
 }
 
 /** Short, exact reason why every provider failed, shown in the Connection failed note. */
@@ -211,9 +207,9 @@ async function handleChatPost(request: Request): Promise<Response> {
         // topic from message #1 to now, plus the newest 10 sanitized messages verbatim.
         const timelineRows = threadTimeline(cleanThreadHistory(parsed.messages));
         const timeline = timelineRows ? `${THREAD_TIMELINE_HEADER}\n${timelineRows}` : "";
-        // Keep up to the last 10 sanitized messages and drop old assistant turns that loop
-        // banned cliché phrases, so Pi recalls this thread without imitating stale replies.
-        const messages = recentCleanHistory(parsed.messages, 10);
+        // Full clean conversation memory: every genuine message from the start stays, while
+        // only broken/error/stale assistant turns are filtered out.
+        const messages = cleanThreadHistory(parsed.messages);
         while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
         if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);

@@ -45,12 +45,14 @@ import {
   addMemories,
   getMemories,
   getSettings,
+  isSanctuaryThread,
   isThreadArchived,
   loadDraft,
   loadMessages,
   saveDraft,
   saveThreadMessages,
   setThreadArchived,
+  startFreshSanctuaryPage,
   upgradeStoredInstructions,
   useSettings,
   useThreads,
@@ -443,15 +445,15 @@ function cleanPiMessages(messages: PiUIMessage[]): PiUIMessage[] {
   return stripFailedTurns(messages as unknown as WireMessage[]) as unknown as PiUIMessage[];
 }
 
-/** Sends the whole thread compactly (full history so Pi can build its #1-to-now timeline), merges consecutive same-role turns, and caps each message. */
+/** Sends the full clean thread (every genuine message) and keeps the newest image as multimodal content for vision. */
 function compactWireMessages(messages: WireMessage[], limit: number): WireMessage[] {
   const recent = stripFailedTurns(messages).filter((message) => !isStaleRefusalTurn(message)).slice(-limit);
   const merged: WireMessage[] = [];
   recent.forEach((message, index) => {
     const fromEnd = recent.length - 1 - index;
     const isLatest = fromEnd === 0;
-    // The newest 10 messages keep detail; older ones stay tiny for the server's timeline.
-    const cap = isLatest ? 1200 : fromEnd < 10 ? 180 : message.role === "user" ? 120 : 60;
+    // Keep his full words and clean assistant context; only very old assistant turns are trimmed.
+    const cap = isLatest ? Number.POSITIVE_INFINITY : message.role === "user" ? Number.POSITIVE_INFINITY : 2400;
     const parts = message.parts.map((part) => {
       if (part.type === "text" && typeof part["text"] === "string") {
         // Strip lone surrogates and never slice an emoji pair in half, so the
@@ -460,8 +462,10 @@ function compactWireMessages(messages: WireMessage[], limit: number): WireMessag
         const text = safe.length > cap ? `${sliceSafe(safe, cap)}…` : safe;
         return { ...part, text };
       }
-      // Media data is large; keep the request tiny so HTTP 413 never happens.
-      return { type: "text", text: "[shared media omitted to keep the request small]" };
+      // Keep files on the newest message (photos reach vision models); older media becomes a short note.
+      if (part.type === "data-attachment") return part;
+      if (isLatest && part.type === "file") return part;
+      return { type: "text", text: "[shared a photo or file earlier]" };
     });
     const clean = { ...message, parts } as WireMessage;
     const prev = merged[merged.length - 1];
@@ -1095,16 +1099,17 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const activeThread = threads.find((thread) => thread.id === threadId);
   const isArchived = Boolean(activeThread?.archived);
+  const isSanctuary = isSanctuaryThread(threadId);
   const canArchiveCurrent = Boolean(activeThread) || messages.length > 0;
   const toggleCurrentArchive = useCallback(() => {
-    if (busy || !canArchiveCurrent) return;
+    if (busy || !canArchiveCurrent || isSanctuary) return;
     try {
       setThreadArchived(threadId, !isArchived);
       toast.success(isArchived ? "Chat restored to your chats 🤍" : "Chat archived safely — find it in Archived Chats 🤍");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't archive this chat.");
     }
-  }, [busy, canArchiveCurrent, isArchived, threadId]);
+  }, [busy, canArchiveCurrent, isArchived, isSanctuary, threadId]);
 
   const startNewThread = useCallback(() => {
     if (busy) return;
@@ -1122,6 +1127,16 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     const last = current[current.length - 1];
     if (last && isFreshPageDivider(last)) return;
     if (status === "error") clearError();
+    // Inside Abhiraj's Sacred Sanctuary, Fresh Page safely archives the old snapshot into
+    // Archive and opens a brand-new, spotless sanctuary page.
+    if (isSanctuaryThread(threadId)) {
+      startFreshSanctuaryPage();
+      dirty.current = false;
+      releaseAutoScroll();
+      setMessages([]);
+      toast.success("Golden page safely archived. A fresh sanctuary page is ready. 🪷");
+      return;
+    }
     const divider: PiUIMessage = {
       id: `${FRESH_PAGE_ID_PREFIX}${nanoid(10)}`,
       role: "system",
@@ -1168,10 +1183,10 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         <button
           type="button"
           onClick={toggleCurrentArchive}
-          disabled={busy || !canArchiveCurrent}
+          disabled={busy || !canArchiveCurrent || isSanctuary}
           aria-label={isArchived ? "Unarchive this chat" : "Archive this chat"}
           aria-pressed={isArchived}
-          title={isArchived ? "Bring this chat back from Archived Chats — nothing is ever deleted" : "Archive this chat — saved forever, never deleted"}
+          title={isSanctuary ? "Abhiraj's Sacred Sanctuary is permanent — it can never be archived" : isArchived ? "Bring this chat back from Archived Chats — nothing is ever deleted" : "Archive this chat — saved forever, never deleted"}
           className={cn(
             "flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors active:bg-[rgba(255,215,0,0.3)] disabled:opacity-50",
             isArchived

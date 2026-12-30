@@ -396,6 +396,7 @@
 /* Solid soft-glass card without borders or divider lines, so no line artifact can appear on mobile. */
 .pi-greeting-card { position: relative; overflow: hidden; border: 0; border-radius: 1.5rem; background: linear-gradient(180deg, rgba(7, 11, 24, 0.72) 0%, rgba(5, 9, 22, 0.8) 100%); box-shadow: var(--shadow-card-value), 0 0 46px -18px color-mix(in oklab, var(--sanctuary-gold) 45%, transparent); padding: 1.6rem; }
 .pi-greeting-logo { filter: drop-shadow(0 0 14px rgba(255, 214, 128, 0.35)); }
+.pi-wisdom-card { position: relative; overflow: hidden; border: 1px solid rgba(255, 215, 0, 0.32); border-radius: 1.15rem; background: linear-gradient(135deg, rgba(255, 215, 0, 0.16) 0%, rgba(255, 215, 0, 0.05) 55%, rgba(255, 236, 170, 0.08) 100%); box-shadow: 0 0 32px -16px rgba(255, 215, 0, 0.55), inset 0 1px 0 rgba(255, 240, 200, 0.18); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: 0.95rem 1.05rem; }
 .pi-greeting-card > * { position: relative; }
 
 @utility pi-voice {
