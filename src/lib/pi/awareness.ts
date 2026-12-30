@@ -40,8 +40,12 @@ export type PlaceInfo = {
   longitude: number;
 };
 
+export type IstPeriod = "Morning" | "Afternoon" | "Evening" | "Night";
+
 export type TimeSnapshot = {
   time: string;
+  /** Explicit IST period beside the live clock: Morning, Afternoon, Evening or Night. */
+  period: IstPeriod;
   weekday: string;
   day: string;
   month: string;
@@ -49,6 +53,14 @@ export type TimeSnapshot = {
   date: string;
   timeZone: string;
 };
+
+/** Names the IST period from the 24-hour IST hour, so greetings never misstate the time. */
+export function istPeriodForHour(hour24: number): IstPeriod {
+  if (hour24 >= 5 && hour24 < 12) return "Morning";
+  if (hour24 >= 12 && hour24 < 17) return "Afternoon";
+  if (hour24 >= 17 && hour24 < 21) return "Evening";
+  return "Night";
+}
 
 /** Exact live IST clock and calendar pieces for a moment in time. */
 export function istTimeSnapshot(now: Date = new Date()): TimeSnapshot {
@@ -64,11 +76,19 @@ export function istTimeSnapshot(now: Date = new Date()): TimeSnapshot {
     year: "numeric",
   }).formatToParts(now);
   const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  const hour24 = Number(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: IST_TIME_ZONE,
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(now),
+  );
   const day = pick("day");
   const month = pick("month");
   const year = pick("year");
   return {
     time: `${pick("hour")}:${pick("minute")}:${pick("second")} ${pick("dayPeriod")}`,
+    period: istPeriodForHour(Number.isFinite(hour24) ? hour24 : 0),
     weekday: pick("weekday"),
     day,
     month,
@@ -84,6 +104,7 @@ export function buildLiveTimeContext(now: Date = new Date()): string {
   return [
     "[LIVE REAL-TIME CLOCK & CALENDAR — exact, authoritative, refreshed for this message]",
     `Exact current local time in India: ${t.time} IST (Asia/Kolkata, UTC+05:30).`,
+    `Exact IST period right now: ${t.period}.`,
     `Exact day of the week: ${t.weekday}.`,
     `Exact date: ${t.date} (day ${Number(t.day)}, month ${t.month}, year ${t.year}).`,
     `Exact current month: ${t.month}. Exact current year: ${t.year}.`,

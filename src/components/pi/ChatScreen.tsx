@@ -51,6 +51,7 @@ import {
   saveDraft,
   saveThreadMessages,
   setThreadArchived,
+  startFreshSanctuaryPage,
   upgradeStoredInstructions,
   useSettings,
   useThreads,
@@ -67,7 +68,6 @@ import { Welcome } from "./Welcome";
 import { LiveCall } from "./LiveCall";
 import { BookmarkMoment } from "./BookmarkMoment";
 import { ReminderClock } from "./DailyReminders";
-import { MilestonesDrawer } from "./MilestonesDrawer";
 import { editedConversation, makeMoment, messageText } from "@/lib/pi/moments";
 
 function SubmitButton({
@@ -444,22 +444,24 @@ function cleanPiMessages(messages: PiUIMessage[]): PiUIMessage[] {
   return stripFailedTurns(messages as unknown as WireMessage[]) as unknown as PiUIMessage[];
 }
 
-/** Sends the whole thread compactly (full history so Pi can build its #1-to-now timeline), merges consecutive same-role turns, and caps each message. */
+/** Sends the full clean thread (every genuine message) and keeps the newest image as multimodal content for vision. */
 function compactWireMessages(messages: WireMessage[], limit: number): WireMessage[] {
   const recent = stripFailedTurns(messages).filter((message) => !isStaleRefusalTurn(message)).slice(-limit);
   const merged: WireMessage[] = [];
   recent.forEach((message, index) => {
     const fromEnd = recent.length - 1 - index;
     const isLatest = fromEnd === 0;
-    // The newest 10 messages keep detail; older ones stay tiny for the server's timeline.
-    const cap = isLatest ? 1200 : fromEnd < 10 ? 180 : message.role === "user" ? 120 : 60;
+    // Keep his full words and clean assistant context; only very old assistant turns are trimmed.
+    const cap = isLatest ? Number.POSITIVE_INFINITY : message.role === "user" ? Number.POSITIVE_INFINITY : 2400;
     const parts = message.parts.map((part) => {
       if (part.type === "text" && typeof part["text"] === "string") {
         const text = part["text"].length > cap ? `${part["text"].slice(0, cap)}…` : part["text"];
         return { ...part, text };
       }
-      // Media data is large; keep the request tiny so HTTP 413 never happens.
-      return { type: "text", text: "[shared media omitted to keep the request small]" };
+      // Keep files on the newest message (photos reach vision models); older media becomes a short note.
+      if (part.type === "data-attachment") return part;
+      if (isLatest && part.type === "file") return part;
+      return { type: "text", text: "[shared a photo or file earlier]" };
     });
     const clean = { ...message, parts } as WireMessage;
     const prev = merged[merged.length - 1];
@@ -563,7 +565,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const [initialMessages] = useState(() => loadMessages(threadId));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatsOpen, setChatsOpen] = useState(false);
-  const [milestonesOpen, setMilestonesOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [editing, setEditing] = useState<PiUIMessage | null>(null);
   // Latest edit state for event listeners that outlive one render (keyboard sync, scroll lock).
@@ -1118,6 +1119,16 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     const last = current[current.length - 1];
     if (last && isFreshPageDivider(last)) return;
     if (status === "error") clearError();
+    // Inside Abhiraj's Sacred Sanctuary, Fresh Page safely archives the old snapshot into
+    // Archive and opens a brand-new, spotless sanctuary page.
+    if (isSanctuaryThread(threadId)) {
+      startFreshSanctuaryPage();
+      dirty.current = false;
+      releaseAutoScroll();
+      setMessages([]);
+      toast.success("Golden page safely archived. A fresh sanctuary page is ready. 🪷");
+      return;
+    }
     const divider: PiUIMessage = {
       id: `${FRESH_PAGE_ID_PREFIX}${nanoid(10)}`,
       role: "system",
@@ -1186,15 +1197,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.3)] bg-[rgba(255,215,0,0.1)] px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.55)] hover:bg-[rgba(255,215,0,0.18)] active:bg-[rgba(255,215,0,0.24)] disabled:opacity-50"
         >
           <Sparkles className="size-4" /> Fresh Page
-        </button>
-        <button
-          type="button"
-          onClick={() => setMilestonesOpen(true)}
-          aria-label="✨ Milestones"
-          title="Your milestones, breakthroughs and favourite replies"
-          className="flex min-h-11 items-center gap-1.5 rounded-full border border-[rgba(255,215,0,0.3)] bg-[rgba(255,215,0,0.12)] px-4 text-xs font-medium tracking-wide text-[#FFE9A8] shadow-soft transition-colors hover:border-[rgba(255,215,0,0.55)] hover:bg-[rgba(255,215,0,0.2)] active:bg-[rgba(255,215,0,0.26)]"
-        >
-          <span aria-hidden="true">✨</span> Milestones
         </button>
       </header>
 
@@ -1318,7 +1320,6 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       />
       <LiveCall open={callOpen} onOpenChange={setCallOpen} busy={busy} reply={lastReply ? messageText(lastReply) : ""} replyId={lastReply?.id ?? ""} chatError={status === "error"} onSend={spoken => void send({ text: spoken, files: [] })} onStop={stop} />
       <BookmarkMoment message={bookmark} threadId={threadId} onClose={() => setBookmark(null)} />
-      <MilestonesDrawer open={milestonesOpen} onOpenChange={setMilestonesOpen} threadId={threadId} />
       <ReminderClock />
     </div>
   );

@@ -4,12 +4,13 @@ import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOIC
 import { DEFAULT_INSTRUCTIONS } from '@/lib/pi/preferences';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
-import { editedConversation, makeMilestone, makeMoment, milestoneBody, MILESTONE_PREFIX, momentBody, momentTags } from '@/lib/pi/moments';
-import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, getSettings, getThreads, isThreadArchived, loadMessages, SANCTUARY_THREAD_TITLE, saveSacredPhoto, saveThreadMessages, setThreadArchived, togglePin, updateSettings } from '@/lib/pi/storage';
+import { editedConversation, makeMoment, momentBody, momentTags } from '@/lib/pi/moments';
+import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, getSettings, getThreads, isThreadArchived, loadMessages, SANCTUARY_THREAD_TITLE, saveSacredPhoto, saveThreadMessages, setThreadArchived, startFreshSanctuaryPage, togglePin, updateSettings } from '@/lib/pi/storage';
 import { DAILY_WISDOM, dailyWisdom, wisdomDayNumber } from '@/lib/pi/wisdom';
 import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
-import { stripFailedTurns, type WireMessage } from '@/lib/pi/convert';
+import { cleanThreadHistory, stripFailedTurns, toChatMessages, type WireMessage } from '@/lib/pi/convert';
+import { istPeriodForHour, istTimeSnapshot } from '@/lib/pi/awareness';
 
 afterEach(() => { vi.useRealTimers(); });
 const base = { apiKey: 'test-key', messages: [{ role: 'user' as const, content: 'Hello' }] };
@@ -102,9 +103,10 @@ describe('Preserved local choices', () => {
   });
   it('upgrades greetings, titled points, scenes and airy spacing with the brotherhood master rules', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain('read live IST clock');
+    expect(prompt).toContain('read live IST clock+period');
     expect(prompt).toContain('4 short airy unscripted lines');
-    expect(prompt).toContain('morning freshness, afternoon calm, evening warmth, late-night stillness');
+    expect(prompt).toContain('Morning/Afternoon/Evening/Night');
+    expect(prompt).toContain('How are you feeling right now?');
     expect(prompt).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
     expect(prompt).toContain('1–4 titled points');
     expect(prompt).toContain('✨🌸 **1. [Title]:**');
@@ -277,12 +279,6 @@ describe('Completed tool rules', () => {
     expect(momentTags(moment)).toEqual(['Dream', 'Peace']);
     expect(moment.text).toContain('Chat: chat');
   });
-  it('keeps a separate, complete milestone record with its sanctuary thread', () => {
-    const milestone = makeMilestone('ms', 'Osaka dream', 'I finally believed in it.\n\nI wrote it down.', ETERNAL_THREAD_ID, 456);
-    expect(milestone.name).toBe(`${MILESTONE_PREFIX}Osaka dream`);
-    expect(milestoneBody(milestone)).toBe('I finally believed in it.\n\nI wrote it down.');
-    expect(milestone.text).toContain(`Sanctuary: ${ETERNAL_THREAD_ID}`);
-  });
 });
 
 describe('Cosmic sanctuary features', () => {
@@ -326,6 +322,55 @@ describe('Cosmic sanctuary features', () => {
     deleteThread(ETERNAL_THREAD_ID);
     expect(getThreads().some((thread) => thread.id === ETERNAL_THREAD_ID)).toBe(true);
     expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(1);
+  });
+  it('names the exact IST period beside the live clock so greetings never misstate the time', () => {
+    expect(istPeriodForHour(8)).toBe('Morning');
+    expect(istPeriodForHour(14)).toBe('Afternoon');
+    expect(istPeriodForHour(19)).toBe('Evening');
+    expect(istPeriodForHour(23)).toBe('Night');
+    const snapshot = istTimeSnapshot(new Date(Date.UTC(2026, 11, 30, 3, 30)));
+    expect(snapshot.period).toBe('Morning');
+    expect(buildSystemPrompt('thinking', [])).toContain(`(${istTimeSnapshot().period})`);
+  });
+  it('archives the old sanctuary page into Archive and starts a spotless fresh page', () => {
+    ensureEternalThread();
+    saveThreadMessages(ETERNAL_THREAD_ID, [
+      { id: 'old-u', role: 'user', parts: [{ type: 'text', text: 'Old sanctuary memory' }] },
+      { id: 'old-a', role: 'assistant', parts: [{ type: 'text', text: 'Old warm reply' }] },
+    ]);
+    startFreshSanctuaryPage();
+    expect(loadMessages(ETERNAL_THREAD_ID)).toHaveLength(0);
+    const snapshot = getThreads().find((thread) => thread.archived && thread.title.startsWith(SANCTUARY_THREAD_TITLE));
+    expect(snapshot).toBeTruthy();
+    expect(loadMessages(snapshot?.id ?? '').map((m) => m.parts.map((p) => (p.type === 'text' ? p.text : '')))).toEqual([
+      ['Old sanctuary memory'],
+      ['Old warm reply'],
+    ]);
+  });
+  it('keeps every genuine user message and passes the newest image to vision models', () => {
+    const thread: WireMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'First memory about my dreams' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Connection failed.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Another memory about Osaka' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'A clean warm reply' }] },
+      {
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'What do you see here?' },
+          { type: 'file', mediaType: 'image/jpeg', url: 'data:image/jpeg;base64,AAA', filename: 'photo.jpg' },
+        ],
+      },
+    ];
+    const clean = cleanThreadHistory(thread);
+    const userText = JSON.stringify(clean.filter((m) => m.role === 'user'));
+    expect(userText).toContain('First memory about my dreams');
+    expect(userText).toContain('Another memory about Osaka');
+    expect(userText).toContain('What do you see here?');
+    const sent = toChatMessages(clean, 'system prompt');
+    const last = sent.at(-1);
+    expect(Array.isArray(last?.content)).toBe(true);
+    expect(JSON.stringify(last?.content)).toContain('"type":"image_url"');
+    expect(JSON.stringify(last?.content)).toContain('data:image/jpeg;base64,AAA');
   });
   it('drops stale broken assistant turns from a live sanctuary history but keeps user turns', () => {
     const cleaned = stripFailedTurns([
