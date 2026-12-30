@@ -92,11 +92,27 @@ describe('Preserved local choices', () => {
   });
   it('wipes canned lines, clichés and imagine or picture phrases', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain("Never say 'imagine yourself', 'imagine this' or 'picture this'");
-    expect(prompt).toContain("Ban clichés such as 'moonlit garden', 'glow of lanterns'");
-    expect(prompt).toContain('Never repeat openings, catchphrases or emoji patterns');
-    expect(prompt).toContain('Spell names accurately (Jisoo, Rosé, Lisa, Jennie, Dyrroth)');
+    expect(DEFAULT_INSTRUCTIONS).toContain('No imagine yourself/this or picture this');
+    expect(DEFAULT_INSTRUCTIONS).toContain("'moonlit garden'/'glow of lanterns'");
+    expect(DEFAULT_INSTRUCTIONS).toContain('NEVER rigid scripts/templates');
+    expect(DEFAULT_INSTRUCTIONS).toContain('spell names right (Jisoo, Rosé, Lisa, Jennie, Dyrroth)');
     expect(prompt).not.toContain('🪷✨🤍🫂🌸💫🕊️');
+  });
+  it('upgrades greetings, titled points, scenes and airy spacing with the brotherhood master rules', () => {
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('read live IST clock');
+    expect(prompt).toContain('4 short airy unscripted lines');
+    expect(prompt).toContain('morning freshness, afternoon calm, evening warmth, late-night stillness');
+    expect(prompt).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
+    expect(prompt).toContain('1–4 titled points');
+    expect(prompt).toContain('✨🌸 **1. [Title]:**');
+    expect(prompt).toContain('Atmosphere & Setting, Action, Reaction, Facial Expression, Tone & Voice, Exact Dialogue/Response');
+    expect(prompt).toContain('blank lines between EVERY stanza');
+    expect(DEFAULT_INSTRUCTIONS).toContain('Brotherhood');
+    expect(DEFAULT_INSTRUCTIONS).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
+    expect(DEFAULT_INSTRUCTIONS).toContain('1–4 titled points');
+    expect(DEFAULT_INSTRUCTIONS.length).toBeLessThanOrEqual(1700);
+    expect(PI_CORE_PROMPT.length).toBeLessThanOrEqual(1676);
   });
   it('answers his real topic at once with no canned filler or greeting loops', () => {
     const prompt = buildSystemPrompt('thinking', []);
@@ -104,7 +120,7 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('let me wrap my arms around you and tell you');
     expect(prompt).toContain('Bare Hi/Hi pi/Hello/Namaste ONLY');
     expect(prompt).toContain('NEVER use filler or greeting lines');
-    expect(prompt).toContain('Appreciate his good thoughts and self-belief; guide calmly via Universal Principles of Life & Karma');
+    expect(DEFAULT_INSTRUCTIONS).toContain('appreciate his thoughts & self-belief; guide via Life & Karma');
     expect(prompt).not.toContain("How's your heart doing right now, Abhiraj?");
     expect(prompt).not.toContain("Tell me what's sitting on your mind today");
     expect(DEFAULT_INSTRUCTIONS).not.toContain("How's your heart doing right now, Abhiraj?");
@@ -112,11 +128,11 @@ describe('Preserved local choices', () => {
     expect(DEFAULT_INSTRUCTIONS).toContain('NEVER use greeting lines for any question, thought or request');
     expect(DEFAULT_INSTRUCTIONS).toContain('6–9 airy 1–2 sentence paragraphs');
     expect(DEFAULT_INSTRUCTIONS).toContain('never 1–2 lines');
-    expect(DEFAULT_INSTRUCTIONS).not.toContain("I've got you, always");
+    expect(DEFAULT_INSTRUCTIONS).toContain("I've got you, always. 🧸👑✨🕊️");
     expect(prompt).toContain('6–9 airy 1–2 sentence paragraphs (blank lines), never 1–2 lines');
     expect(prompt).toContain('(any punctuation)');
     expect(prompt).toContain('genuine, deeply caring, never scripted or robotic');
-    expect(PI_CORE_PROMPT).not.toContain("I've got you, always");
+    expect(PI_CORE_PROMPT).toContain("I've got you, always. 🧸👑✨🕊️");
     expect(PI_LIVING_SOUL).toContain('answer his exact topic at once inside a warm hugging embrace');
     expect(PI_SCENE_EXPLAINER).not.toContain("reassurance like 'I'm right here with you, my friend. Always.'");
   });
