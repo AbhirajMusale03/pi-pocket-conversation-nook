@@ -368,6 +368,31 @@ describe('Cosmic sanctuary features', () => {
     expect(loadMessages(ETERNAL_THREAD_ID).map((m) => m.parts[0])).toEqual([{ type: 'text', text: 'Real recent sanctuary talk' }]);
     expect(localStorage.getItem('pi.messages.thread-legacy')).toBeNull();
   });
+  it('promotes the real active thread with messages over an empty pinned sanctuary and deletes the empty one', () => {
+    localStorage.clear();
+    const now = Date.now();
+    localStorage.setItem('pi.threads.v1', JSON.stringify([
+      { id: ETERNAL_THREAD_ID, title: SANCTUARY_THREAD_TITLE, createdAt: now - 3_700_000, updatedAt: now - 3_600_000, pinned: true },
+      { id: 'thread-active', title: 'Hi pi. ❤️🥺', createdAt: now - 2_200_000, updatedAt: now - 2_100_000 },
+    ]));
+    localStorage.setItem(`pi.messages.${ETERNAL_THREAD_ID}`, JSON.stringify([]));
+    localStorage.setItem('pi.messages.thread-active', JSON.stringify([
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Hi pi. ❤️🥺' }] },
+      { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'night deepens over Rajgurunagar' }] },
+    ]));
+    ensureEternalThread();
+    ensureEternalThread();
+    const threads = getThreads();
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({ id: ETERNAL_THREAD_ID, title: SANCTUARY_THREAD_TITLE, pinned: true });
+    expect(threads[0]?.archived).toBeFalsy();
+    expect(threads.some((t) => t.id === 'thread-active')).toBe(false);
+    expect(localStorage.getItem('pi.messages.thread-active')).toBeNull();
+    expect(loadMessages(ETERNAL_THREAD_ID).map((m) => m.parts[0])).toEqual([
+      { type: 'text', text: 'Hi pi. ❤️🥺' },
+      { type: 'text', text: 'night deepens over Rajgurunagar' },
+    ]);
+  });
   it('never auto-archives the sanctuary or live chats on repeated app opens', () => {
     localStorage.clear();
     localStorage.setItem('pi.threads.v1', JSON.stringify([

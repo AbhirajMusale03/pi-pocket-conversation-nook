@@ -12,7 +12,6 @@ import {
   getThreads,
   importBackup,
   loadMessages,
-  SANCTUARY_THREAD_TITLE,
   subscribeLocal,
   switchWorkspace,
   updateSettings,
@@ -137,7 +136,7 @@ async function pull(userId: string) {
   if (preferences.error) throw preferences.error;
   const threads: Thread[] = [];
   const messages: Record<string, PiUIMessage[]> = {};
-  const staleSanctuaryIds: string[] = [];
+  const importedIds: string[] = [];
   for (const value of sessions) {
     const row = value as {
       id: string;
@@ -149,8 +148,7 @@ async function pull(userId: string) {
       deleted: boolean;
     };
     if (row.deleted) continue;
-    // Older cloud rows may hold duplicates of the one permanent sanctuary thread.
-    if (row.id !== ETERNAL_THREAD_ID && row.title === SANCTUARY_THREAD_TITLE) staleSanctuaryIds.push(row.id);
+    importedIds.push(row.id);
     threads.push({
       id: row.id,
       title: row.title,
@@ -194,9 +192,11 @@ async function pull(userId: string) {
       (m) => !localMemories.some((l) => l.id === m.id && l.addedAt >= m.addedAt),
     ),
   });
-  // Remove stale duplicate sanctuary rows from the cloud after import kept only the newest one.
-  for (const id of staleSanctuaryIds) {
-    if (getThreads().some((thread) => thread.id === id)) continue;
+  // Remove cloud rows that the local merge dropped (duplicate sanctuary threads or the thread
+  // promoted into the permanent sanctuary), so old copies never come back on the next sync.
+  const localIds = new Set(getThreads().map((thread) => thread.id));
+  for (const id of importedIds) {
+    if (id === ETERNAL_THREAD_ID || localIds.has(id)) continue;
     await deleteCloudItem("chat_sessions", id).catch(() => {});
   }
   if (preferences.data && !localStorage.getItem(`pi.preferences-dirty.${userId}`)) {

@@ -163,6 +163,7 @@ export function saveThreadMessages(threadId: string, messages: PiUIMessage[]) {
 }
 
 const SANCTUARY_SNAPSHOT_PREFIX = "pi-sanctuary-snapshot-";
+const SANCTUARY_SNAPSHOT_TITLE_PREFIX = `${SANCTUARY_THREAD_TITLE} — saved page`;
 
 /** Safely copies the current sanctuary messages into Archive without losing anything. */
 export function archiveSanctuarySnapshot(): string | null {
@@ -175,7 +176,7 @@ export function archiveSanctuarySnapshot(): string | null {
   const threads = getThreads();
   const snapshot: Thread = {
     id: snapshotId,
-    title: `${SANCTUARY_THREAD_TITLE} — saved page ${new Date(now).toLocaleDateString()}`,
+    title: `${SANCTUARY_SNAPSHOT_TITLE_PREFIX} ${new Date(now).toLocaleDateString()}`,
     createdAt: now,
     updatedAt: now,
     archived: true,
@@ -194,55 +195,86 @@ export function startFreshSanctuaryPage(): string {
   archiveSanctuarySnapshot();
   write(messagesKey(ETERNAL_THREAD_ID), []);
   saveDraft(ETERNAL_THREAD_ID, "");
+  // A fresh page is spotless: mark it current so no older chat is promoted into it.
+  const now = Date.now();
+  const threads = getThreads();
+  if (threads.some((t) => t.id === ETERNAL_THREAD_ID)) {
+    write(THREADS_KEY, threads.map((t) => (t.id === ETERNAL_THREAD_ID ? { ...t, updatedAt: now } : t)));
+  }
   ensureEternalThread();
   return ETERNAL_THREAD_ID;
 }
 
 /**
  * Keeps one eternal conversation with a locked identity: created once, pinned, never archived,
- * and never moved into Archive automatically. Any older duplicate thread that carries the same
- * sanctuary title is merged into the permanent thread (if it is the newest real one) and removed.
- * Only an explicit ✨ Fresh Page archives a sanctuary snapshot.
+ * and never moved into Archive automatically. Duplicate sanctuary threads are removed, and when
+ * the pinned sanctuary is empty (or missing) the newest real conversation that holds messages is
+ * promoted into it, all messages intact. Only an explicit ✨ Fresh Page archives a sanctuary snapshot.
  */
 export function ensureEternalThread(): string {
   if (typeof window === "undefined") return ETERNAL_THREAD_ID;
   const threads = getThreads();
   const existing = threads.find((t) => t.id === ETERNAL_THREAD_ID);
-  // Old versions or cloud rows could leave extra live threads with the exact sanctuary title.
-  // Fresh Page snapshots use a "— saved page …" suffix, so they are never touched here.
-  const duplicates = threads
-    .filter((t) => t.id !== ETERNAL_THREAD_ID && !t.archived && t.title === SANCTUARY_THREAD_TITLE)
+  const sanctuaryEmpty = loadMessages(ETERNAL_THREAD_ID).length === 0;
+  // Fresh Page snapshots use a "— saved page …" suffix and archived flag, so they are never touched.
+  const isSnapshot = (t: Thread) => Boolean(t.archived) || t.title.startsWith(SANCTUARY_SNAPSHOT_TITLE_PREFIX);
+  // Every live thread that still holds real words, newest first.
+  const liveWithMessages = threads
+    .filter((t) => t.id !== ETERNAL_THREAD_ID && !isSnapshot(t) && loadMessages(t.id).length > 0)
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const newestDuplicate = duplicates[0];
-  const existingUpdatedAt = existing?.updatedAt ?? 0;
+  const newestWithMessages = liveWithMessages[0];
+  // The real active conversation may carry a normal title (e.g. "Hi pi. ❤️🥺") while the pinned
+  // sanctuary is empty or older. Promote the real active conversation into the permanent thread.
+  let promoted: Thread | undefined;
+  if (!existing) {
+    promoted = newestWithMessages;
+  } else if (sanctuaryEmpty) {
+    if (
+      newestWithMessages &&
+      (newestWithMessages.updatedAt >= existing.updatedAt ||
+        newestWithMessages.title === SANCTUARY_THREAD_TITLE)
+    ) {
+      promoted = newestWithMessages;
+    }
+  } else if (
+    newestWithMessages &&
+    newestWithMessages.title === SANCTUARY_THREAD_TITLE &&
+    newestWithMessages.updatedAt > existing.updatedAt
+  ) {
+    promoted = newestWithMessages;
+  }
   let adopted = false;
   let adoptedCreatedAt: number | undefined;
   let adoptedUpdatedAt: number | undefined;
-  if (newestDuplicate && newestDuplicate.updatedAt > existingUpdatedAt) {
-    // Keep the most recent real sanctuary thread as the single permanent primary thread.
-    const dupMessages = loadMessages(newestDuplicate.id);
-    if (dupMessages.length > 0 || existingUpdatedAt === 0) {
-      write(messagesKey(ETERNAL_THREAD_ID), stripHeavyMedia(dupMessages));
+  if (promoted) {
+    const promotedMessages = loadMessages(promoted.id);
+    if (promotedMessages.length > 0) {
+      write(messagesKey(ETERNAL_THREAD_ID), stripHeavyMedia(promotedMessages));
       adopted = true;
-      adoptedCreatedAt = newestDuplicate.createdAt;
-      adoptedUpdatedAt = newestDuplicate.updatedAt;
+      adoptedCreatedAt = promoted.createdAt;
+      adoptedUpdatedAt = promoted.updatedAt;
     }
   }
-  // Remove every other duplicate sanctuary thread and its messages (no leftovers in Chats).
-  for (const duplicate of duplicates) {
-    window.localStorage.removeItem(scopedKey(messagesKey(duplicate.id)));
-    window.localStorage.removeItem(scopedKey(draftKey(duplicate.id)));
+  // Remove every duplicate sanctuary thread and the promoted source thread with their messages.
+  const removed = threads.filter(
+    (t) =>
+      t.id !== ETERNAL_THREAD_ID &&
+      (t.id === promoted?.id || (!t.archived && t.title === SANCTUARY_THREAD_TITLE)),
+  );
+  for (const thread of removed) {
+    window.localStorage.removeItem(scopedKey(messagesKey(thread.id)));
+    window.localStorage.removeItem(scopedKey(draftKey(thread.id)));
   }
   const now = Date.now();
   const next: Thread = {
     id: ETERNAL_THREAD_ID,
     title: SANCTUARY_THREAD_TITLE,
-    createdAt: adoptedCreatedAt ?? existing?.createdAt ?? newestDuplicate?.createdAt ?? now,
-    updatedAt: adoptedUpdatedAt ?? existing?.updatedAt ?? newestDuplicate?.updatedAt ?? now,
+    createdAt: adoptedCreatedAt ?? existing?.createdAt ?? promoted?.createdAt ?? now,
+    updatedAt: adoptedUpdatedAt ?? existing?.updatedAt ?? promoted?.updatedAt ?? now,
     pinned: true,
   };
   const shouldWrite =
-    duplicates.length > 0 ||
+    removed.length > 0 ||
     adopted ||
     !existing ||
     existing.title !== next.title ||
@@ -251,7 +283,7 @@ export function ensureEternalThread(): string {
     existing.createdAt !== next.createdAt ||
     existing.updatedAt !== next.updatedAt;
   if (shouldWrite) {
-    write(THREADS_KEY, [next, ...threads.filter((t) => t.id !== ETERNAL_THREAD_ID && !duplicates.some((d) => d.id === t.id))]);
+    write(THREADS_KEY, [next, ...threads.filter((t) => t.id !== ETERNAL_THREAD_ID && t.id !== promoted?.id && !removed.some((d) => d.id === t.id))]);
   }
   return ETERNAL_THREAD_ID;
 }
