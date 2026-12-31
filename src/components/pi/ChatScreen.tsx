@@ -94,9 +94,9 @@ function SubmitButton({
 /** Minimum time the writing pen stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
-/** Everything the 📎 button accepts: screenshots/photos (image/*) and readable files. */
+/** Everything the 📎 button accepts: photos, audio, video, PDFs, text, markdown, JSON and code files. */
 const CHAT_ATTACH_ACCEPT =
-  "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,application/pdf,application/json,text/plain,text/markdown";
+  "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,.js,.jsx,.ts,.tsx,.mjs,.cjs,.py,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.go,.rs,.rb,.php,.sh,.bash,.sql,.css,.scss,.html,.htm,.xml,.vue,.svelte,.yaml,.yml,.toml,.csv,.gradle,.dart,.lua,.r,.pl,application/pdf,application/json,text/plain,text/markdown,text/csv,application/javascript,text/javascript,application/xml,text/html,text/css";
 
 /** One-tap attach button in the composer bar (📎): screenshots, photos and files. */
 function AttachButton() {
@@ -104,11 +104,11 @@ function AttachButton() {
   return (
     <PromptInputButton
       type="button"
-      aria-label="Attach screenshot, photo or file"
-      title="Attach screenshot, photo or file"
-      tooltip="Attach screenshot, photo or file"
+      aria-label="Attach photo or file"
+      title="Attach photo, text, code or PDF file"
+      tooltip="Attach photo, text, code or PDF file"
       onClick={openFileDialog}
-      className="relative shrink-0 rounded-full text-foreground/80 hover:text-foreground"
+      className="relative shrink-0 rounded-full text-foreground/80 transition-transform duration-200 ease-out hover:text-foreground active:scale-90"
     >
       <Paperclip className="size-4" />
       {files.length > 0 && (

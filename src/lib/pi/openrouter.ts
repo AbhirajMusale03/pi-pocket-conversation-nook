@@ -694,7 +694,9 @@ async function runOpenRouterPasses(opts: StreamOptions): Promise<{ model: string
   const available = opts.availableModels ? new Set(opts.availableModels) : null;
   const filtered = available ? ordered.filter((m) => available.has(m)) : ordered;
   const preferred =
-    opts.preferredModel && new Set<string>([...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS]).has(opts.preferredModel)
+    opts.preferredModel &&
+    new Set<string>([...FREE_MODELS, ...OPTIONAL_MODELS, ...BACKUP_MODELS]).has(opts.preferredModel) &&
+    needs.every((modality) => canHandle(opts.preferredModel as string, modality))
       ? opts.preferredModel
       : "";
   const models = [...new Set([...(preferred ? [preferred] : []), ...filtered])];

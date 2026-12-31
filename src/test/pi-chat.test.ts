@@ -672,6 +672,52 @@ describe("Pi prompt and history", () => {
     expect(trimmed[0]?.parts[0]?.type).toBe("text");
     expect(trimmed[2]?.parts[0]?.type).toBe("file");
   });
+
+  it("passes attached file previews and the newest photo to the model together", () => {
+    const sent = toChatMessages(
+      [
+        {
+          role: "user",
+          parts: [
+            {
+              type: "data-attachment",
+              data: { name: "notes.md", kind: "markdown", text: "# Study plan\nChapter 4", size: 20 },
+            },
+            { type: "file", mediaType: "image/jpeg", url: "data:image/jpeg;base64,AAA", filename: "photo.jpg" },
+            { type: "text", text: "Read both please" },
+          ],
+        },
+      ],
+      "Be kind.",
+    );
+    const last = sent.at(-1);
+    expect(Array.isArray(last?.content)).toBe(true);
+    const json = JSON.stringify(last?.content);
+    expect(json).toContain("notes.md");
+    expect(json).toContain("Chapter 4");
+    expect(json).toContain('"type":"image_url"');
+  });
+
+  it("uses a vision model first when a photo is attached, even if a text-only model is preferred", async () => {
+    const { impl, calls } = mockFetch({ "google/gemma-4-31b-it:free": () => sse(["I see it 🌸"]) });
+    await streamWithFallback({
+      ...base,
+      preferredModel: "z-ai/glm-5.3:free",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "What is this?" },
+            { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAA" } },
+          ],
+        },
+      ],
+      fetchImpl: impl,
+    });
+    expect(calls[0]).not.toBe("z-ai/glm-5.3:free");
+    expect(canHandle(calls[0] ?? "", "image")).toBe(true);
+    expect(calls).toContain("google/gemma-4-31b-it:free");
+  });
 });
 
 describe("Pi media links", () => {

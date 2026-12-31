@@ -10,7 +10,30 @@ export const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 /** Pi listens to the first five minutes of any audio. */
 export const MAX_AUDIO_SECONDS = 300;
 /** Only this much of a file is kept inside the chat bubble; the WHOLE file goes to memory. */
-const PREVIEW_CHARS = 4_000;
+const PREVIEW_CHARS = 12_000;
+
+/** Source-code and markup files Pi can read as plain text. */
+const CODE_EXT =
+  /\.(js|jsx|ts|tsx|mjs|cjs|py|java|kt|kts|swift|c|h|cpp|hpp|cs|go|rs|rb|php|sh|bash|zsh|sql|css|scss|less|html|htm|xml|svg|vue|svelte|yaml|yml|toml|ini|conf|csv|tsv|gradle|dart|lua|r|pl)$/;
+const CODE_MIME = /(javascript|ecmascript|typescript|x-python|x-java|x-c\+\+|x-c|x-sh|x-httpd-php|sql|yaml|toml|csv|xml)/i;
+
+/** True for readable code, markup, style, data and config files. */
+export function isCodeFile(name: string, mediaType: string): boolean {
+  return CODE_EXT.test(name.toLowerCase()) || CODE_MIME.test(mediaType);
+}
+
+/** Short badge label shown on a file preview box. */
+export function fileBadge(name: string, mediaType: string): string {
+  const lower = name.toLowerCase();
+  if (mediaType.startsWith("image/")) return "Photo";
+  if (mediaType.startsWith("audio/")) return "Audio";
+  if (mediaType.startsWith("video/")) return "Video";
+  if (mediaType === "application/pdf" || lower.endsWith(".pdf")) return "PDF";
+  if (mediaType === "application/json" || lower.endsWith(".json")) return "JSON";
+  if (mediaType === "text/markdown" || lower.endsWith(".md") || lower.endsWith(".markdown")) return "Markdown";
+  if (isCodeFile(name, mediaType)) return "Code";
+  return "Text";
+}
 
 export type ProcessedParts = {
   images: FileUIPart[];
@@ -32,6 +55,8 @@ export function kindOf(name: string, mediaType: string): AttachmentKind | "image
   if (mediaType === "application/json" || lower.endsWith(".json")) return "json";
   if (mediaType === "text/markdown" || lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
   if (mediaType.startsWith("text/") || lower.endsWith(".txt")) return "text";
+  // Code, markup, style, config and CSV files travel as readable plain text.
+  if (isCodeFile(name, mediaType)) return "text";
   return null;
 }
 
@@ -147,7 +172,7 @@ export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts>
     const kind = kindOf(name, file.mediaType ?? "");
     try {
       if (!kind) {
-        result.errors.push(`${name}: Pi can take photos, audio, videos, PDFs, JSON, TXT and Markdown files.`);
+        result.errors.push(`${name}: Pi can take photos, audio, videos, PDFs, JSON, TXT, Markdown and code files.`);
         continue;
       }
       if (kind === "image") {

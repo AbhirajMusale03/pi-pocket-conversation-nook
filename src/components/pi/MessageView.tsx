@@ -3,6 +3,7 @@ import {
   Bookmark,
   Pencil,
   Copy,
+  FileCode2,
   FileJson,
   FileText,
   Film,
@@ -23,12 +24,58 @@ import {
 import { canSpeak, speak } from "@/lib/pi/speech";
 import { cn } from "@/lib/utils";
 import { cleanReplyText, stripRawHtml } from "@/lib/pi/search";
-import type { PiUIMessage } from "@/lib/pi/types";
+import { fileBadge } from "@/lib/pi/attachments";
+import type { AttachmentData, PiUIMessage } from "@/lib/pi/types";
 
 import { PiReflectionPill } from "./PiReflectionPill";
 
 function textOf(message: PiUIMessage) {
   return message.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+}
+
+/** Clean styled preview box for an attached document, markdown or code file. */
+function AttachmentPreviewBox({ data }: { data: AttachmentData }) {
+  const badge = fileBadge(data.name, data.sourceType ?? "");
+  const isJson = badge === "JSON";
+  const isCode = badge === "Code";
+  const meta = [
+    `${data.characters?.length ? `${data.characters.length} names · ` : ""}${data.text.length.toLocaleString()} characters readable`,
+    data.pages ? `${data.pages} pages` : "",
+    data.preview ? "excerpt shown" : "complete text",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="overflow-hidden rounded-2xl border border-sanctuary-gold/20 bg-surface/80 shadow-sm">
+      <div className="flex items-center gap-2 border-b border-sanctuary-gold/15 px-3 py-2">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+          {isCode ? (
+            <FileCode2 className="size-4" />
+          ) : isJson ? (
+            <FileJson className="size-4" />
+          ) : (
+            <FileText className="size-4" />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs font-medium text-foreground">{data.name}</p>
+          <p className="text-[0.6rem] uppercase tracking-[0.12em] text-muted-foreground">
+            {badge} preview
+          </p>
+        </div>
+      </div>
+      {data.text.trim() && (
+        <pre className="pi-scroll-surface max-h-56 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[0.72rem] leading-5 text-foreground/80 [overflow-wrap:anywhere]">
+          {data.text.trim()}
+        </pre>
+      )}
+      {meta && (
+        <div className="border-t border-sanctuary-gold/10 px-3 py-1.5 text-[0.62rem] text-muted-foreground">
+          {meta} · saved safely in Memory Vault
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** Clear inline editor shown right on the message, with no browser popup. */
@@ -284,19 +331,7 @@ export const MessageView = memo(function MessageView({
             );
           })}
           {docs.map((d, i) =>
-            d.type === "data-attachment" ? (
-              <div
-                key={i}
-                className="flex items-center gap-2 rounded-xl bg-primary-foreground/10 px-3 py-2 text-xs"
-              >
-                {d.data.kind === "json" ? (
-                  <FileJson className="size-4 shrink-0" />
-                ) : (
-                  <FileText className="size-4 shrink-0" />
-                )}
-                <span className="truncate">{d.data.name}</span>
-              </div>
-            ) : null,
+            d.type === "data-attachment" ? <AttachmentPreviewBox key={i} data={d.data} /> : null,
           )}
       </>
     );
