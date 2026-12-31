@@ -550,7 +550,12 @@ export const PromptInput = ({
   }, [files]);
 
   const openFileDialogLocal = useCallback(() => {
-    inputRef.current?.click();
+    const input = inputRef.current;
+    if (!input) return;
+    // Clear any previous pick so choosing the same file again still fires change.
+    input.value = "";
+    // Called straight from the tap gesture, so mobile browsers open the picker at once.
+    input.click();
   }, []);
 
   const matchesAccept = useCallback(
@@ -906,13 +911,15 @@ export const PromptInput = ({
   // Render with or without local provider
   const inner = (
     <>
+      {/* Visually hidden (not display:none) so Android/iOS web views can open the picker. */}
       <input
         accept={accept}
         aria-label="Upload files"
-        className="hidden"
+        className="sr-only"
         multiple={multiple}
         onChange={handleChange}
         ref={inputRef}
+        tabIndex={-1}
         title="Upload files"
         type="file"
       />

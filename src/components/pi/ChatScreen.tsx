@@ -102,17 +102,30 @@ const TYPING_MIN_MS = 4000;
 const CHAT_ATTACH_ACCEPT =
   "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,.js,.jsx,.ts,.tsx,.mjs,.cjs,.py,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.go,.rs,.rb,.php,.sh,.bash,.sql,.css,.scss,.html,.htm,.xml,.vue,.svelte,.yaml,.yml,.toml,.csv,.gradle,.dart,.lua,.r,.pl,application/pdf,application/json,text/plain,text/markdown,text/csv,application/javascript,text/javascript,application/xml,text/html,text/css";
 
-/** One-tap attach button in the composer bar (📎): screenshots, photos and files. */
+/** One-tap attach button in the composer bar (📎): photos and files. */
 function AttachButton() {
-  const { files, openFileDialog } = usePromptInputAttachments();
+  const { files, openFileDialog, fileInputRef } = usePromptInputAttachments();
+  // Trigger the file input directly from the tap gesture. No tooltip wrapper, no
+  // preventDefault on touch, so mobile and Android web views open the picker at once.
+  const openPicker = useCallback(() => {
+    const input = fileInputRef.current;
+    if (!input) {
+      openFileDialog();
+      return;
+    }
+    input.value = "";
+    input.click();
+  }, [fileInputRef, openFileDialog]);
   return (
     <PromptInputButton
       type="button"
       aria-label="Attach photo or file"
       title="Attach photo, text, code or PDF file"
-      tooltip="Attach photo, text, code or PDF file"
-      onClick={openFileDialog}
-      className="relative shrink-0 rounded-full text-foreground/80 transition-transform duration-200 ease-out hover:text-foreground active:scale-90"
+      onClick={(event) => {
+        event.stopPropagation();
+        openPicker();
+      }}
+      className="relative shrink-0 cursor-pointer touch-manipulation select-none rounded-full text-foreground/80 transition-transform duration-200 ease-out hover:text-foreground active:scale-90"
     >
       <Paperclip className="size-4" />
       {files.length > 0 && (
