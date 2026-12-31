@@ -59,6 +59,22 @@ let again = false;
 let threadSignatures = new Map<string, number>();
 let memorySignatures = new Map<string, number>();
 let settingsSignature = "";
+const instructionStampKey = (userId: string | null) => `pi.instructions-saved.${userId ?? "local"}`;
+function localInstructionStamp(userId: string | null): number {
+  try {
+    const value = Number(localStorage.getItem(instructionStampKey(userId)));
+    return Number.isFinite(value) ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+function setLocalInstructionStamp(userId: string | null, at: number) {
+  try {
+    localStorage.setItem(instructionStampKey(userId), String(at));
+  } catch {
+    /* the timestamp is best-effort and never blocks saving */
+  }
+}
 let preferencesWrite: Promise<void> = Promise.resolve();
 let guestBackup: ReturnType<typeof exportBackup> | null = null;
 const asJson = (value: unknown) => value as Json;
@@ -75,10 +91,14 @@ function persistPreferences(userId: string) {
       }
       const settings = safeSettings();
       const signature = JSON.stringify(settings);
-      if (signature === settingsSignature) return;
+      if (signature === settingsSignature) {
+        localStorage.removeItem(`pi.preferences-dirty.${userId}`);
+        return;
+      }
+      const savedAt = Math.max(Date.now(), localInstructionStamp(userId));
       const { error } = await supabase
         .from("pi_preferences")
-        .upsert({ user_id: userId, settings: asJson(settings), updated_at: Date.now() });
+        .upsert({ user_id: userId, settings: asJson(settings), updated_at: savedAt });
       if (error) throw error;
       if (state.userId === userId && currentWorkspace() === userId) {
         settingsSignature = signature;
@@ -95,6 +115,8 @@ export async function saveCustomInstructions(instructions: string): Promise<"loc
   if (switching || !state.ready)
     throw new Error("Your account is still loading. Please try saving in a moment.");
   updateSettings({ instructions });
+  // Remember the exact save time so a stale cloud copy can never overwrite this edit.
+  setLocalInstructionStamp(state.userId, Date.now());
   const userId = state.userId;
   if (!userId) return "local";
   try {
@@ -214,17 +236,34 @@ async function pull(userId: string) {
       touchThreadUpdatedAt(ETERNAL_THREAD_ID);
     }
   }
-  if (preferences.data && !localStorage.getItem(`pi.preferences-dirty.${userId}`)) {
+  if (preferences.data) {
     const settings = preferences.data.settings as Record<string, unknown>;
     const { apiKey: _key, ...safe } = settings;
-    const instructions = typeof safe["instructions"] === "string" ? migrateInstructions(safe["instructions"]) : "";
-    const incoming = instructions ? { ...safe, instructions } : safe;
+    const cloudStamp = Math.max(
+      Number(preferences.data.updated_at) || 0,
+      typeof safe["instructionsSavedAt"] === "number" ? (safe["instructionsSavedAt"] as number) : 0,
+    );
+    const localStamp = localInstructionStamp(userId);
+    const cloudText = typeof safe["instructions"] === "string" ? safe["instructions"] : "";
+    const cloudInstructions = cloudText.trim() ? migrateInstructions(cloudText) : "";
     const current = safeSettings();
-    const mergedSettings = { ...current, ...incoming };
+    const localText = String(current.instructions ?? "").trim();
+    // Latest explicit save wins across devices. Equal times keep this device's saved words.
+    const cloudIsNewer = Boolean(cloudInstructions) && (cloudStamp > localStamp || (!localText && cloudStamp > 0));
+    const { instructions: _incoming, ...incomingRest } = safe;
+    const mergedSettings: Record<string, unknown> = { ...current, ...incomingRest };
+    mergedSettings["instructions"] = cloudIsNewer ? cloudInstructions : current.instructions;
+    if (cloudIsNewer) setLocalInstructionStamp(userId, cloudStamp);
     if (JSON.stringify(mergedSettings) !== JSON.stringify(current)) {
       updateSettings(mergedSettings as Partial<ReturnType<typeof safeSettings>>);
     }
-    settingsSignature = JSON.stringify(safeSettings());
+    if (cloudIsNewer || !cloudInstructions) {
+      settingsSignature = JSON.stringify(safeSettings());
+      localStorage.removeItem(`pi.preferences-dirty.${userId}`);
+    } else {
+      // Local instructions are newer than the cloud copy: keep them and push them back.
+      settingsSignature = "";
+    }
   }
 }
 export async function syncNow() {
@@ -373,7 +412,9 @@ export function startAccountSync() {
   });
   subscribeLocal(() => {
     if (!state.userId || switching) return;
-    localStorage.setItem(`pi.preferences-dirty.${state.userId}`, "1");
+    if (JSON.stringify(safeSettings()) !== settingsSignature) {
+      localStorage.setItem(`pi.preferences-dirty.${state.userId}`, "1");
+    }
     clearTimeout(timer);
     timer = setTimeout(() => void syncNow(), 1200);
   });
