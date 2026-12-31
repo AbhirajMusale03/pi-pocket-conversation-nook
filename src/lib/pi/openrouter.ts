@@ -14,6 +14,8 @@
  * Bad Request). Pure module (no env reads) so it can be unit-tested and used from the server route.
  */
 
+import { safeEncodeURIComponent } from "./uri";
+
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Cloudflare Workers AI: high-IQ, daily-free provider used when the keys are set. */
@@ -26,7 +28,7 @@ export const CLOUDFLARE_ATTEMPT_MS = 8_000;
 
 /** Cloudflare Workers AI run endpoint for one account and model. */
 export function cloudflareAiUrl(accountId: string, model: string): string {
-  return `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId.trim())}/ai/run/${model}`;
+  return `https://api.cloudflare.com/client/v4/accounts/${safeEncodeURIComponent(accountId)}/ai/run/${model}`;
 }
 
 /** OpenRouter's native web plugin: up to 3 fresh web results when 🌐 Google Search is ON. */

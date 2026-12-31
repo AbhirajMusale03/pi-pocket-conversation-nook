@@ -1,4 +1,5 @@
 import { isCannedOneLineReply, type ChatMessage, type ContentPart } from "./openrouter";
+import { sanitizeFileUrl, sanitizeMediaUrl, stripLoneSurrogates } from "./uri";
 
 /** Loose shape of a UI message as received over the wire. */
 export type WireMessage = {
@@ -72,7 +73,7 @@ const RAW_HTML_PATTERN = /^[\uFEFF\s]*(?:<!doctype\s+html\b|<html[\s>])/i;
 
 function wireText(message: WireMessage): string {
   return message.parts
-    .map((part) => (part.type === "text" && typeof part["text"] === "string" ? part["text"] : ""))
+    .map((part) => (part.type === "text" && typeof part["text"] === "string" ? stripLoneSurrogates(part["text"]) : ""))
     .join("\n")
     .trim();
 }
@@ -207,10 +208,34 @@ function usablePart(part: unknown): part is Record<string, unknown> & { type: st
   const p = part as Record<string, unknown>;
   if (typeof p["type"] !== "string") return false;
   if (p["type"] === "text") return typeof p["text"] === "string" && p["text"].trim().length > 0;
-  if (p["type"] === "file") return typeof p["url"] === "string" && p["url"].length > 0;
+  // File parts must carry a valid data:/http(s) URL. Expired blob: and malformed
+  // data: URLs are stripped here so they can never reach a model or throw URIError.
+  if (p["type"] === "file") return sanitizeFileUrl(p["url"]) !== null;
   if (p["type"] === "data-attachment") return !!p["data"] && typeof p["data"] === "object";
   if (p["type"].startsWith("data-")) return true;
   return false;
+}
+
+/** Cleans one usable part: strips lone surrogates from text and invalid media URLs. */
+function sanitizeWirePart(
+  part: Record<string, unknown> & { type: string },
+): (Record<string, unknown> & { type: string }) | null {
+  if (part.type === "text") {
+    const text = stripLoneSurrogates(part["text"]);
+    return text.trim() ? { ...part, text } : null;
+  }
+  if (part.type === "file") {
+    const url = sanitizeFileUrl(part["url"]);
+    return url ? { ...part, url } : null;
+  }
+  if (part.type === "data-attachment") {
+    const data = part["data"];
+    if (!data || typeof data !== "object") return null;
+    const record = data as Record<string, unknown>;
+    const text = stripLoneSurrogates(record["text"]);
+    return { ...part, data: { ...record, ...(text ? { text } : {}) } };
+  }
+  return part;
 }
 
 /**
@@ -226,7 +251,12 @@ export function normalizeWireMessages(messages: readonly unknown[]): WireMessage
     const role = raw["role"];
     if (role !== "user" && role !== "assistant") continue;
     const rawParts = Array.isArray(raw["parts"]) ? raw["parts"] : [];
-    const parts = rawParts.filter(usablePart);
+    const parts: WireMessage["parts"] = [];
+    for (const candidate of rawParts) {
+      if (!usablePart(candidate)) continue;
+      const cleanPart = sanitizeWirePart(candidate);
+      if (cleanPart) parts.push(cleanPart);
+    }
     if (parts.length === 0) continue;
     const id = typeof raw["id"] === "string" && raw["id"] ? raw["id"] : undefined;
     const clean = { ...(id ? { id } : {}), role, parts } as WireMessage;
@@ -311,18 +341,21 @@ export function toChatMessages(
     for (const p of m.parts) {
       const kind = mediaKind(p);
       if (p.type === "text" && typeof p["text"] === "string" && p["text"].trim()) {
-        parts.push({ type: "text", text: p["text"] });
+        parts.push({ type: "text", text: stripLoneSurrogates(p["text"]) });
       } else if (p.type === "data-attachment" && p["data"] && typeof p["data"] === "object") {
         const data = p["data"] as { name?: string; text?: string; size?: number; characters?: string[] };
-        const body = String(data.text ?? "").slice(0, ATTACHMENT_INLINE_CHARS);
+        const body = stripLoneSurrogates(String(data.text ?? "")).slice(0, ATTACHMENT_INLINE_CHARS);
         const who = data.characters?.length ? ` People and places inside it: ${data.characters.slice(0, 20).join(", ")}.` : "";
         const ack = isLatestUser
           ? `\n[The app has extracted and saved this file's readable text and indexed every section on this device.${who} Read the text above closely and warmly respond to what it truly says. The complete file is safely stored in his Memory Vault; never invent details that are not in your context.]`
           : "";
         parts.push({ type: "text", text: `[Abhiraj attached the file "${data.name ?? "file"}"]\n${body}${ack}` });
       } else if (kind) {
-        const url = typeof p["url"] === "string" ? p["url"] : "";
-        const name = typeof p["filename"] === "string" ? p["filename"] : kind;
+        const rawUrl = typeof p["url"] === "string" ? p["url"] : "";
+        // Only a valid data:/http(s) URL of the right media kind may travel. Expired
+        // blob: URLs and malformed data: URLs fall back to a gentle text note.
+        const url = sanitizeMediaUrl(rawUrl, kind, { requireData: kind === "audio" }) ?? "";
+        const name = typeof p["filename"] === "string" ? stripLoneSurrogates(p["filename"]) : kind;
         if (!isLatestUser || !url) {
           parts.push({ type: "text", text: EARLIER[kind] });
         } else if (kind === "image") {
@@ -361,7 +394,11 @@ export function toChatMessages(
 
 /** Adds Abhiraj's private visual style screenshots to the newest request only. */
 export function withStyleReferences(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
-  if (imageUrls.length === 0) return messages;
+  const safeUrls = imageUrls
+    .map((url) => sanitizeMediaUrl(url, "image"))
+    .filter((url): url is string => url !== null)
+    .slice(0, 2);
+  if (safeUrls.length === 0) return messages;
   const index = messages.findLastIndex((message) => message.role === "user");
   if (index < 0) return messages;
   const message = messages[index];
@@ -370,14 +407,18 @@ export function withStyleReferences(messages: ChatMessage[], imageUrls: string[]
   const parts: ContentPart[] = [
     ...current,
     { type: "text", text: "Use these attached private screenshots only as visual references for spacing, formatting rhythm and emotional cadence. Do not copy their words unless asked." },
-    ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
+    ...safeUrls.map((url) => ({ type: "image_url" as const, image_url: { url } })),
   ];
   return messages.map((item, itemIndex) => itemIndex === index ? { ...item, content: parts } : item);
 }
 
 /** Adds the screenshots/photos saved in Memory Vault that fit this message to the newest request. */
 export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
-  if (imageUrls.length === 0) return messages;
+  const safeUrls = imageUrls
+    .map((url) => sanitizeMediaUrl(url, "image"))
+    .filter((url): url is string => url !== null)
+    .slice(0, 2);
+  if (safeUrls.length === 0) return messages;
   const index = messages.findLastIndex((message) => message.role === "user");
   if (index < 0) return messages;
   const message = messages[index];
@@ -386,7 +427,7 @@ export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): 
   const parts: ContentPart[] = [
     ...current,
     { type: "text", text: "Abhiraj saved these screenshots or photos in his Memory Vault, and they fit this message. Look at them closely and talk warmly about what you truly see." },
-    ...imageUrls.slice(0, 2).map((url) => ({ type: "image_url" as const, image_url: { url } })),
+    ...safeUrls.map((url) => ({ type: "image_url" as const, image_url: { url } })),
   ];
   return messages.map((item, itemIndex) => (itemIndex === index ? { ...item, content: parts } : item));
 }
@@ -396,6 +437,6 @@ export function latestUserText(messages: WireMessage[]): string {
   const last = messages.at(-1);
   if (!last || last.role !== "user") return "";
   return last.parts
-    .map((p) => (p.type === "text" && typeof p["text"] === "string" ? p["text"] : ""))
+    .map((p) => (p.type === "text" && typeof p["text"] === "string" ? stripLoneSurrogates(p["text"]) : ""))
     .join(" ");
 }

@@ -76,7 +76,15 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
     ? /^https:\/\/([a-z0-9-]+\.)*(lovable\.dev|gptengineer\.app)$|^http:\/\/localhost:3000$/
     : /^https:\/\/([a-z0-9-]+\.)*(lovable\.dev|gptengineer\.app)$/;
   const ancestorOrigins = location.ancestorOrigins as DOMStringList | undefined;
-  const ancestor = ancestorOrigins?.[0] ?? (document.referrer ? new URL(document.referrer).origin : '');
+  const referrerOrigin = (() => {
+    if (!document.referrer) return '';
+    try {
+      return new URL(document.referrer).origin;
+    } catch {
+      return '';
+    }
+  })();
+  const ancestor = ancestorOrigins?.[0] ?? referrerOrigin;
   const editorOrigins = ancestor && EDITOR.test(ancestor)
     ? [ancestor]
     : (dev ? ['https://lovable.dev', 'http://localhost:3000'] : ['https://lovable.dev']);

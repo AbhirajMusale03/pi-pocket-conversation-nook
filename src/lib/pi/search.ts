@@ -15,6 +15,7 @@
  */
 
 import { istTimeSnapshot, wantsLiveTime } from "./awareness";
+import { safeEncodeURIComponent } from "./uri";
 
 export type SearchResult = { title: string; url: string; snippet: string; source: string };
 export type SearchOutcome = { query: string; results: SearchResult[]; brief?: string };
@@ -549,22 +550,22 @@ async function getJson(fetchImpl: typeof fetch, url: string, init: RequestInit =
 
 /** One-tap link so Abhiraj can see live Google results for the query himself. */
 export function googleSearchUrl(query: string): string {
-  return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`;
+  return `https://www.google.com/search?q=${safeEncodeURIComponent(query)}`;
 }
 
 /** Google Search URL used for live research (English interface, India region). */
 export function googleResearchUrl(query: string): string {
-  return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}&hl=en&gl=in`;
+  return `https://www.google.com/search?q=${safeEncodeURIComponent(query)}&hl=en&gl=in`;
 }
 
 /** Google News RSS URL used for live research (India English edition). */
 export function googleNewsSearchUrl(query: string): string {
-  return `https://news.google.com/rss/search?q=${encodeURIComponent(query.trim())}&hl=en-IN&gl=IN&ceid=IN:en`;
+  return `https://news.google.com/rss/search?q=${safeEncodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`;
 }
 
 /** Clean Bing search link used as a zero-key fallback when Google blocks the reader. */
 export function bingSearchUrl(query: string): string {
-  return `https://www.bing.com/search?q=${encodeURIComponent(query.trim())}`;
+  return `https://www.bing.com/search?q=${safeEncodeURIComponent(query)}`;
 }
 
 /** Jina's zero-key clean Markdown reader for any public URL (Google Search or a shared webpage). */
@@ -761,7 +762,7 @@ async function wikipedia(query: string, fetchImpl: typeof fetch): Promise<Search
       if (!title) return null;
       const summary = (await getJson(
         fetchImpl,
-        `${WIKI_SUMMARY}${encodeURIComponent(title.replace(/ /g, "_"))}?redirect=true`,
+        `${WIKI_SUMMARY}${safeEncodeURIComponent(title.replace(/ /g, "_"))}?redirect=true`,
         { headers: { "User-Agent": UA, "Api-User-Agent": UA } },
       ).catch(() => null)) as
         | { extract?: string; description?: string; content_urls?: { desktop?: { page?: string } } }
@@ -772,7 +773,7 @@ async function wikipedia(query: string, fetchImpl: typeof fetch): Promise<Search
         title,
         url:
           summary?.content_urls?.desktop?.page ??
-          `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
+          `https://en.wikipedia.org/wiki/${safeEncodeURIComponent(title.replace(/ /g, "_"))}`,
         snippet: extract.slice(0, 700),
         source: "Wikipedia",
       };
@@ -896,7 +897,7 @@ async function fandom(query: string, fetchImpl: typeof fetch): Promise<SearchRes
           if (!facts) return null;
           return {
             title: `${title} | Fandom`,
-            url: `https://${host}/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`,
+            url: `https://${host}/wiki/${safeEncodeURIComponent(title.replace(/ /g, "_"))}`,
             snippet: facts.slice(0, 900),
             source: host,
           };

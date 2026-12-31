@@ -35,6 +35,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { pullLatest } from "@/lib/pi/cloud-sync";
+import { sliceSafe, stripLoneSurrogates } from "@/lib/pi/uri";
 import type { LiveLocation } from "@/lib/pi/awareness";
 import { requestLiveLocation } from "@/lib/pi/location-client";
 import { memoryContext } from "@/lib/pi/memory-client";
@@ -48,10 +50,12 @@ import {
   isThreadArchived,
   loadDraft,
   loadMessages,
+  mergeMessages,
   saveDraft,
   saveThreadMessages,
   setThreadArchived,
   startFreshSanctuaryPage,
+  subscribeLocal,
   upgradeStoredInstructions,
   useSettings,
   useThreads,
@@ -455,7 +459,10 @@ function compactWireMessages(messages: WireMessage[], limit: number): WireMessag
     const cap = isLatest ? Number.POSITIVE_INFINITY : message.role === "user" ? Number.POSITIVE_INFINITY : 2400;
     const parts = message.parts.map((part) => {
       if (part.type === "text" && typeof part["text"] === "string") {
-        const text = part["text"].length > cap ? `${part["text"].slice(0, cap)}…` : part["text"];
+        // Strip lone surrogates and never slice an emoji pair in half, so the
+        // request body can never contain broken URI text.
+        const safe = stripLoneSurrogates(part["text"]);
+        const text = safe.length > cap ? `${sliceSafe(safe, cap)}…` : safe;
         return { ...part, text };
       }
       // Keep files on the newest message (photos reach vision models); older media becomes a short note.
@@ -521,7 +528,11 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
         // treated as transient, so the retry loop runs quietly in the background.
         // The server's short reason, when present, is shown in the error subtitle.
         if (!text) {
-          const serverError = typeof json["error"] === "string" ? json["error"].trim() : "";
+          const rawError = typeof json["error"] === "string" ? json["error"].trim() : "";
+          // Never surface a raw URI/encoding error to Abhiraj.
+          const serverError = /uri\s*malformed|urierror|decodeuri|encodeuri/i.test(rawError)
+            ? "Connection failed. Something in this message could not be read — please try again."
+            : rawError;
           lastError = new Error(serverError || "Connection failed.");
           if (externalSignal?.aborted) throw lastError;
           continue;
@@ -584,6 +595,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const autoScrollLockedRef = useRef(false);
   const openingFrameRef = useRef<number | null>(null);
   const startedReplyIdRef = useRef<string | null>(null);
+  // True only after a message was sent, edited or regenerated on this device.
+  const localTurnRef = useRef(false);
   const releaseAutoScroll = useCallback(() => {
     if (openingFrameRef.current !== null) {
       window.cancelAnimationFrame(openingFrameRef.current);
@@ -728,6 +741,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const handleRegenerate = useCallback(() => {
     dirty.current = true;
+    localTurnRef.current = true;
     releaseAutoScroll();
     void (async () => {
       // Stop any stale stream first and clear old error flags so the fresh reply starts clean.
@@ -749,7 +763,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
   const send = useCallback(
     async ({ text: raw, files }: PromptInputMessage): Promise<boolean> => {
-      const message = raw.trim();
+      const message = stripLoneSurrogates(raw.trim());
       if (!message && files.length === 0) return false;
       const hasFiles = files.length > 0;
       // Only touch state when files really need preparing, so tapping Send is instant.
@@ -782,9 +796,12 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
         if (!message && images.length === 0 && media.length === 0 && documents.length === 0) return false;
         // Writing in an archived chat resumes it, so live chats stay out of Archived Chats.
         if (isThreadArchived(threadId)) setThreadArchived(threadId, false);
+        localTurnRef.current = true;
         dirty.current = true;
         releaseAutoScroll();
         requestPiScrollToBottom();
+        // Pull the latest cloud words right before sending.
+        void pullLatest();
         holdReplyForSacredPause();
         // Old threads may hold failed/empty error turns from earlier errors; strip them
         // first and clear the stale error so a new message always moves the chat forward.
@@ -921,6 +938,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
     !holdReply && freshReplyId !== null && lastMessageRawText.length > 0 && lastReplyText.length > 0;
   useEffect(() => {
     if (!freshReplyVisible || !freshReplyId) return;
+    // Only a reply to something sent on this device glides; history and remote words jump normally.
+    if (!localTurnRef.current) return;
+    localTurnRef.current = false;
     if (startedReplyIdRef.current === freshReplyId) return;
     startedReplyIdRef.current = freshReplyId;
     // Our eased glide owns the scroll position from here on; stick-to-bottom holds still.
@@ -1022,6 +1042,40 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
+  const lastStoredRef = useRef<PiUIMessage[]>(initialMessages);
+  const applyStoredMessages = useCallback(() => {
+    if (statusRef.current === "submitted" || statusRef.current === "streaming") return;
+    const stored = loadMessages(threadId);
+    if (stored === lastStoredRef.current) return;
+    lastStoredRef.current = stored;
+    const merged = mergeMessages(messagesRef.current, stored, true);
+    if (JSON.stringify(merged) === JSON.stringify(messagesRef.current)) return;
+    setMessages(merged);
+    releaseAutoScroll();
+    requestPiScrollToBottom("smooth");
+  }, [threadId, setMessages, releaseAutoScroll]);
+
+  // Remote messages merged into storage appear at once, and opening the chat pulls the latest.
+  useEffect(() => {
+    const unsubscribe = subscribeLocal(applyStoredMessages);
+    void pullLatest();
+    return unsubscribe;
+  }, [applyStoredMessages]);
+
+  useEffect(() => {
+    if (status === "ready" || status === "error") applyStoredMessages();
+  }, [status, applyStoredMessages]);
+
+  // Opening the chat jumps instantly to the very bottom so the newest message is right there.
+  useEffect(() => {
+    if (messagesRef.current.length === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      autoScrollLockedRef.current = false;
+      requestPiScrollToBottom("instant");
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
   const resetStuckReply = useCallback(async () => {
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
@@ -1072,6 +1126,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
       releaseAutoScroll();
       if (target.role === "user") {
         clearError();
+        localTurnRef.current = true;
         holdReplyForSacredPause();
         requestPiScrollToBottom();
         try {
@@ -1212,7 +1267,7 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
 
       <Conversation
         className="min-h-0 flex-1"
-        initial={messages.length === 0 ? false : "smooth"}
+        initial={messages.length === 0 ? false : "instant"}
         targetScrollTop={holdStreamScroll}
       >
         <ScrollToBottomOnSignal />

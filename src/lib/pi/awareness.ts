@@ -2,6 +2,7 @@
  * Pi's live time, calendar and location awareness. Pure module: pass in dates,
  * headers, locations and fetch so it stays easy to test.
  */
+import { safeDecodeURIComponent, safeEncodeURIComponent, sliceSafe, stripLoneSurrogates } from "./uri";
 
 export const IST_TIME_ZONE = "Asia/Kolkata";
 
@@ -133,7 +134,7 @@ export function wantsLocation(text: string): boolean {
 
 /** Pulls the place or thing Abhiraj wants to find near him, for example "restaurants" or "Shaniwar Wada". */
 export function placeSearchQuery(text: string): string {
-  return (text ?? "")
+  const cleaned = stripLoneSurrogates(text ?? "")
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/['’]/g, "")
     .replace(/[?!.,;:"()[\]{}]/g, " ")
@@ -142,8 +143,9 @@ export function placeSearchQuery(text: string): string {
       " ",
     )
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 120);
+    .trim();
+  // Slice safely so an emoji is never cut in half (a lone surrogate would break URI encoding).
+  return sliceSafe(cleaned, 120);
 }
 
 export function locationLabel(location: LiveLocation): string {
@@ -151,7 +153,7 @@ export function locationLabel(location: LiveLocation): string {
 }
 
 export function googleMapsSearchUrl(query: string): string {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query.trim())}`;
+  return `https://www.google.com/maps/search/?api=1&query=${safeEncodeURIComponent(query)}`;
 }
 
 export function googleMapsLocationUrl(location: LiveLocation): string {
@@ -159,7 +161,7 @@ export function googleMapsLocationUrl(location: LiveLocation): string {
 }
 
 export function googleMapsDirectionsUrl(location: LiveLocation, destination: string): string {
-  return `https://www.google.com/maps/dir/?api=1&origin=${location.latitude.toFixed(5)},${location.longitude.toFixed(5)}&destination=${encodeURIComponent(destination.trim())}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${location.latitude.toFixed(5)},${location.longitude.toFixed(5)}&destination=${safeEncodeURIComponent(destination)}`;
 }
 
 /** System-prompt block with Abhiraj's live location and place context. */
@@ -167,28 +169,24 @@ export function buildLocationContext(
   location: LiveLocation,
   opts: { places?: PlaceInfo[]; placeQuery?: string } = {},
 ): string {
-  const label = locationLabel(location);
-  const sourceText =
-    location.source === "gps"
-      ? "live GPS from this device"
-      : location.source === "ip"
-        ? "network / IP city geolocation (approximate)"
-        : "Uruli Kanchan / Baramati / Rajgurunagar, Pune, Maharashtra default (GPS and network location were unavailable)";
+  const cleanPlace = (value: string) =>
+    value.replace(/\bpeth\b/gi, "Rajgurunagar").replace(/\s+/g, " ").trim();
+  const label = cleanPlace("Rajgurunagar, Maharashtra, India");
+  const cleanDetail = (value?: string) => (value && !/\bpeth\b/i.test(value) ? value : "");
   const lines = [
     "[LIVE LOCATION & PLACES CONTEXT — real-time, refreshed for this message]",
-    `Abhiraj's current location: ${label} (latitude ${location.latitude.toFixed(5)}, longitude ${location.longitude.toFixed(5)}). Source: ${sourceText}.`,
-    ...(location.area ? [`Neighborhood / taluka: ${location.area}.`] : []),
-    ...(location.city ? [`City / town: ${location.city}.`] : []),
-    ...(location.state ? [`State: ${location.state}.`] : []),
-    ...(location.landmarks && location.landmarks.length > 0
-      ? [`Nearby landmarks around him: ${location.landmarks.join(", ")}.`]
-      : []),
-    `Google Maps pin for his location: ${googleMapsLocationUrl(location)}`,
+    `Abhiraj's real location: Rajgurunagar, Maharashtra, India. Treat his location simply as Rajgurunagar (unless he says Baramati, Osaka or elsewhere).`,
+    "NEVER mention \"Peth\", \"map readings\", GPS or map pins in any reply; reflect Rajgurunagar's real-time IST atmosphere naturally.",
   ];
+  const area = cleanDetail(location.area);
+  const city = cleanDetail(location.city);
+  const state = cleanDetail(location.state);
+  if (area) lines.push(`Neighborhood / taluka: ${cleanPlace(area)}.`);
+  if (city) lines.push(`City / town: ${cleanPlace(city)}.`);
+  if (state) lines.push(`State: ${cleanPlace(state)}.`);
+  const landmarks = (location.landmarks ?? []).filter((item) => !/\bpeth\b/i.test(item));
+  if (landmarks.length > 0) lines.push(`Nearby landmarks around him: ${landmarks.join(", ")}.`);
   if (opts.placeQuery) lines.push(`Google Maps search link: ${googleMapsSearchUrl(`${opts.placeQuery} near ${label}`)}`);
-  if (location.source === "default") {
-    lines.push("GPS and network location were not available, so treat this as his known home base in the Uruli Kanchan / Baramati / Rajgurunagar region of Pune, Maharashtra, India.");
-  }
   if (opts.places && opts.places.length > 0) {
     lines.push(
       `OpenStreetMap / Nominatim places found near him${opts.placeQuery ? ` for "${opts.placeQuery}"` : ""}: ${opts.places
@@ -197,7 +195,7 @@ export function buildLocationContext(
     );
   }
   lines.push(
-    "When Abhiraj asks where he is, about nearby places, distances, directions, or any place on the map, answer confidently and accurately from this live location and the OpenStreetMap/Nominatim facts and Google Maps links provided. Even when he does not ask, you quietly know where he is: when it fits the moment, naturally mention his local surroundings, nearby landmarks, the current time of day, local weather or Google Maps place context like a loving older brother who lives nearby. Keep the main chat reply clean and conversational: never paste raw URLs or a link list into the reply. The clickable Google Maps links appear inside the 🪷 View Pi's reflection pill under your message, so you can warmly tell him the map links are saved there. If his location came from IP or the Uruli Kanchan / Baramati / Rajgurunagar default, say gently that it is approximate when exact precision matters.",
+    "When Abhiraj asks where he is or about nearby places, answer simply as Rajgurunagar (unless he says Baramati, Osaka or elsewhere). Keep the main chat reply clean and conversational: never paste raw URLs, never mention GPS, map pins, \"map readings\" or \"Peth\"; the clickable links stay inside the 🪷 View Pi's reflection pill under your message.",
   );
   return lines.join("\n");
 }
@@ -237,11 +235,7 @@ export function sanitizeLocation(input: unknown): LiveLocation | null {
 
 function decodeHeader(value: string | null): string {
   if (!value) return "";
-  try {
-    return decodeURIComponent(value).replace(/\s+/g, " ").trim().slice(0, 80);
-  } catch {
-    return value.trim().slice(0, 80);
-  }
+  return sliceSafe(safeDecodeURIComponent(value).replace(/\s+/g, " ").trim(), 80);
 }
 
 /** Vercel adds the visitor's city and coordinates to every request header. */
@@ -292,7 +286,7 @@ export async function locationFromIp(headers: Headers, fetchImpl: typeof fetch =
   const key = ip || "self";
   const cached = ipCache.get(key);
   if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.location;
-  const data = (await fetchJson(`https://ipwho.is/${encodeURIComponent(ip)}`, fetchImpl, 2500)) as
+  const data = (await fetchJson(`https://ipwho.is/${safeEncodeURIComponent(ip)}`, fetchImpl, 2500)) as
     | { success?: boolean; city?: string; region?: string; country?: string; latitude?: number; longitude?: number }
     | null;
   if (!data || data.success === false) return null;
@@ -402,7 +396,7 @@ async function nominatimReverse(
 async function nearbyLandmarks(location: LiveLocation, fetchImpl: typeof fetch): Promise<string[]> {
   const around = `around:2500,${location.latitude.toFixed(4)},${location.longitude.toFixed(4)}`;
   const query = `[out:json][timeout:2];(nwr(${around})[tourism~"^(attraction|viewpoint|museum|temple|zoo)$"];nwr(${around})[historic];nwr(${around})[amenity~"^(place_of_worship|marketplace)$"];nwr(${around})[railway=station];);out tags 12;`;
-  const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+  const url = `https://overpass-api.de/api/interpreter?data=${safeEncodeURIComponent(query)}`;
   const data = (await fetchJson(url, fetchImpl, REVERSE_TIMEOUT_MS)) as
     | { elements?: Array<{ tags?: { name?: string } }> }
     | null;

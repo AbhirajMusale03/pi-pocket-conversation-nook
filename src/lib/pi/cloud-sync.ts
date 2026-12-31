@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { safeEncodeURIComponent } from "./uri";
 import type { Json } from "@/integrations/supabase/types";
 import {
   addMemories,
   currentWorkspace,
+  ETERNAL_THREAD_ID,
   exportBackup,
   getMemories,
   getSettings,
@@ -12,6 +14,7 @@ import {
   loadMessages,
   subscribeLocal,
   switchWorkspace,
+  touchThreadUpdatedAt,
   updateSettings,
 } from "./storage";
 import { migrateInstructions } from "./preferences";
@@ -56,6 +59,22 @@ let again = false;
 let threadSignatures = new Map<string, number>();
 let memorySignatures = new Map<string, number>();
 let settingsSignature = "";
+const instructionStampKey = (userId: string | null) => `pi.instructions-saved.${userId ?? "local"}`;
+function localInstructionStamp(userId: string | null): number {
+  try {
+    const value = Number(localStorage.getItem(instructionStampKey(userId)));
+    return Number.isFinite(value) ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+function setLocalInstructionStamp(userId: string | null, at: number) {
+  try {
+    localStorage.setItem(instructionStampKey(userId), String(at));
+  } catch {
+    /* the timestamp is best-effort and never blocks saving */
+  }
+}
 let preferencesWrite: Promise<void> = Promise.resolve();
 let guestBackup: ReturnType<typeof exportBackup> | null = null;
 const asJson = (value: unknown) => value as Json;
@@ -72,10 +91,14 @@ function persistPreferences(userId: string) {
       }
       const settings = safeSettings();
       const signature = JSON.stringify(settings);
-      if (signature === settingsSignature) return;
+      if (signature === settingsSignature) {
+        localStorage.removeItem(`pi.preferences-dirty.${userId}`);
+        return;
+      }
+      const savedAt = Math.max(Date.now(), localInstructionStamp(userId));
       const { error } = await supabase
         .from("pi_preferences")
-        .upsert({ user_id: userId, settings: asJson(settings), updated_at: Date.now() });
+        .upsert({ user_id: userId, settings: asJson(settings), updated_at: savedAt });
       if (error) throw error;
       if (state.userId === userId && currentWorkspace() === userId) {
         settingsSignature = signature;
@@ -92,6 +115,8 @@ export async function saveCustomInstructions(instructions: string): Promise<"loc
   if (switching || !state.ready)
     throw new Error("Your account is still loading. Please try saving in a moment.");
   updateSettings({ instructions });
+  // Remember the exact save time so a stale cloud copy can never overwrite this edit.
+  setLocalInstructionStamp(state.userId, Date.now());
   const userId = state.userId;
   if (!userId) return "local";
   try {
@@ -134,6 +159,7 @@ async function pull(userId: string) {
   if (preferences.error) throw preferences.error;
   const threads: Thread[] = [];
   const messages: Record<string, PiUIMessage[]> = {};
+  const importedIds: string[] = [];
   for (const value of sessions) {
     const row = value as {
       id: string;
@@ -145,6 +171,7 @@ async function pull(userId: string) {
       deleted: boolean;
     };
     if (row.deleted) continue;
+    importedIds.push(row.id);
     threads.push({
       id: row.id,
       title: row.title,
@@ -188,11 +215,55 @@ async function pull(userId: string) {
       (m) => !localMemories.some((l) => l.id === m.id && l.addedAt >= m.addedAt),
     ),
   });
-  if (preferences.data && !localStorage.getItem(`pi.preferences-dirty.${userId}`)) {
+  // Remove cloud rows that the local merge dropped (duplicate sanctuary threads or the thread
+  // promoted into the permanent sanctuary), so old copies never come back on the next sync.
+  const localIds = new Set(getThreads().map((thread) => thread.id));
+  for (const id of importedIds) {
+    if (id === ETERNAL_THREAD_ID || localIds.has(id)) continue;
+    await deleteCloudItem("chat_sessions", id).catch(() => {});
+  }
+  // If the merged sanctuary holds messages the cloud row does not have yet, push it back so the
+  // other device receives them on its next pull.
+  const sanctuaryRow = sessions.find((value) => {
+    const row = value as { id: string; deleted: boolean };
+    return row.id === ETERNAL_THREAD_ID && !row.deleted;
+  }) as { messages?: PiUIMessage[] } | undefined;
+  if (sanctuaryRow) {
+    const cloudMessages = Array.isArray(sanctuaryRow.messages) ? sanctuaryRow.messages : [];
+    const localMessages = loadMessages(ETERNAL_THREAD_ID);
+    if (JSON.stringify(localMessages) !== JSON.stringify(cloudMessages)) {
+      threadSignatures.delete(ETERNAL_THREAD_ID);
+      touchThreadUpdatedAt(ETERNAL_THREAD_ID);
+    }
+  }
+  if (preferences.data) {
     const settings = preferences.data.settings as Record<string, unknown>;
     const { apiKey: _key, ...safe } = settings;
-    const instructions = typeof safe["instructions"] === "string" ? migrateInstructions(safe["instructions"]) : "";
-    updateSettings(instructions ? { ...safe, instructions } : safe);
+    const cloudStamp = Math.max(
+      Number(preferences.data.updated_at) || 0,
+      typeof safe["instructionsSavedAt"] === "number" ? (safe["instructionsSavedAt"] as number) : 0,
+    );
+    const localStamp = localInstructionStamp(userId);
+    const cloudText = typeof safe["instructions"] === "string" ? safe["instructions"] : "";
+    const cloudInstructions = cloudText.trim() ? migrateInstructions(cloudText) : "";
+    const current = safeSettings();
+    const localText = String(current.instructions ?? "").trim();
+    // Latest explicit save wins across devices. Equal times keep this device's saved words.
+    const cloudIsNewer = Boolean(cloudInstructions) && (cloudStamp > localStamp || (!localText && cloudStamp > 0));
+    const { instructions: _incoming, ...incomingRest } = safe;
+    const mergedSettings: Record<string, unknown> = { ...current, ...incomingRest };
+    mergedSettings["instructions"] = cloudIsNewer ? cloudInstructions : current.instructions;
+    if (cloudIsNewer) setLocalInstructionStamp(userId, cloudStamp);
+    if (JSON.stringify(mergedSettings) !== JSON.stringify(current)) {
+      updateSettings(mergedSettings as Partial<ReturnType<typeof safeSettings>>);
+    }
+    if (cloudIsNewer || !cloudInstructions) {
+      settingsSignature = JSON.stringify(safeSettings());
+      localStorage.removeItem(`pi.preferences-dirty.${userId}`);
+    } else {
+      // Local instructions are newer than the cloud copy: keep them and push them back.
+      settingsSignature = "";
+    }
   }
 }
 export async function syncNow() {
@@ -225,7 +296,7 @@ export async function syncNow() {
       let sourcePath: string | undefined;
       if (memory.sourceUrl) {
         const blob = await fetch(memory.sourceUrl).then((r) => r.blob());
-        sourcePath = `${userId}/${memory.id}/${encodeURIComponent(memory.name)}`;
+        sourcePath = `${userId}/${memory.id}/${safeEncodeURIComponent(memory.name)}`;
         const { error } = await supabase.storage
           .from("pi-memory-files")
           .upload(sourcePath, blob, { upsert: true, contentType: memory.sourceType || blob.type });
@@ -262,6 +333,33 @@ export async function syncNow() {
     }
   }
 }
+let pulling = false;
+let pullQueued = false;
+/** Pulls the latest cloud copy now (on open, focus, timer and before sending) and pushes merged work. */
+export async function pullLatest() {
+  const userId = state.userId;
+  if (!userId || switching || stopped) return;
+  if (pulling || syncing) {
+    pullQueued = true;
+    return;
+  }
+  pulling = true;
+  let pulled = false;
+  try {
+    await pull(userId);
+    pulled = true;
+  } catch {
+    // A background refresh never interrupts; the next focus, send or timer retries.
+  } finally {
+    pulling = false;
+    if (pulled) publish({ lastSync: Date.now() });
+    const runAgain = pullQueued;
+    pullQueued = false;
+    if (runAgain) void pullLatest();
+    else void syncNow();
+  }
+}
+
 export async function backUpGuest() {
   if (!state.userId || !guestBackup) return;
   await importBackup(guestBackup);
@@ -314,10 +412,20 @@ export function startAccountSync() {
   });
   subscribeLocal(() => {
     if (!state.userId || switching) return;
-    localStorage.setItem(`pi.preferences-dirty.${state.userId}`, "1");
+    if (JSON.stringify(safeSettings()) !== settingsSignature) {
+      localStorage.setItem(`pi.preferences-dirty.${state.userId}`, "1");
+    }
     clearTimeout(timer);
     timer = setTimeout(() => void syncNow(), 1200);
   });
-  window.addEventListener("online", () => void syncNow());
+  window.addEventListener("online", () => void pullLatest());
+  window.addEventListener("focus", () => void pullLatest());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void pullLatest();
+  });
+  // Light background refresh keeps two open devices in step without any manual action.
+  setInterval(() => {
+    if (document.visibilityState === "visible") void pullLatest();
+  }, 8000);
   void transition();
 }
