@@ -1,5 +1,5 @@
 import { Paperclip } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import {
   PromptInputButton,
@@ -13,18 +13,21 @@ export const CHAT_ATTACH_ACCEPT =
 
 /**
  * One-tap attach button in the composer bar (📎): photos and files.
- * It opens the app-wide GlobalFilePicker, which clicks a mounted real file input
- * directly inside the tap gesture so the native Android APK picker opens.
+ * It opens the app-wide GlobalFilePicker through an explicit touch-to-DOM bridge:
+ * on touch, the mounted real file input is moved under the finger and opened inside the
+ * touch gesture, so the Android WebView native picker opens without swallowed events.
  */
 export function AttachButton() {
   const { files, add } = usePromptInputAttachments();
-  const { pickFiles } = useGlobalFilePicker();
+  const { pickFiles, pickFilesFromTouch } = useGlobalFilePicker();
+  const touchOpenRef = useRef(false);
 
-  const openPicker = useCallback(() => {
-    void pickFiles({ accept: CHAT_ATTACH_ACCEPT, multiple: true }).then((picked) => {
+  const addPicked = useCallback(
+    (picked: File[]) => {
       if (picked.length > 0) add(picked);
-    });
-  }, [add, pickFiles]);
+    },
+    [add],
+  );
 
   return (
     <span className="relative inline-flex shrink-0 items-center justify-center">
@@ -34,10 +37,22 @@ export function AttachButton() {
         title="Attach photo, text, code or PDF file"
         onClick={(event) => {
           event.stopPropagation();
-          openPicker();
+          // A browser click right after our touchend bridge is the same gesture.
+          if (touchOpenRef.current) return;
+          void pickFiles({ accept: CHAT_ATTACH_ACCEPT, multiple: true, trigger: event.currentTarget }).then(addPicked);
         }}
         onPointerDown={(event) => event.stopPropagation()}
         onTouchStart={(event) => event.stopPropagation()}
+        onTouchEnd={(event) => {
+          event.stopPropagation();
+          touchOpenRef.current = true;
+          window.setTimeout(() => {
+            touchOpenRef.current = false;
+          }, 600);
+          // Touch bridge: open the real mounted file input right inside the touch gesture.
+          const trigger = event.currentTarget as HTMLElement;
+          void pickFilesFromTouch(trigger, { accept: CHAT_ATTACH_ACCEPT, multiple: true }).then(addPicked);
+        }}
         className="relative size-10 cursor-pointer touch-manipulation select-none rounded-full text-foreground/80 transition-transform duration-200 ease-out hover:text-foreground active:scale-90"
       >
         <Paperclip className="size-4" />

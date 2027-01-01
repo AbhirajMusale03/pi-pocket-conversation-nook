@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { documentsToMemories, processFiles } from "@/lib/pi/attachments";
+import { readSharedFile } from "@/lib/pi/file-reader";
 import { useAccount } from "@/lib/pi/cloud-sync";
 import { downloadBackup } from "@/lib/pi/download";
 import { downloadMemoriesPdf } from "@/lib/pi/export-pdf";
@@ -65,15 +66,6 @@ function Section({ title, icon, children }: { title: string; icon: React.ReactNo
   );
 }
 
-async function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
 export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChats, onLiveCall }: Props) {
   const settings = useSettings();
   const memories = useMemories();
@@ -96,12 +88,15 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
     setSavingFiles(true);
     try {
       const parts = await Promise.all(
-        files.map(async (file) => ({
-          type: "file" as const,
-          filename: file.name,
-          mediaType: file.type,
-          url: await fileToDataUrl(file),
-        })),
+        files.map(async (file) => {
+          const payload = await readSharedFile(file, { prefer: "dataUrl" });
+          return {
+            type: "file" as const,
+            filename: payload.name,
+            mediaType: payload.mediaType,
+            url: payload.dataUrl ?? "",
+          };
+        }),
       );
       const { documents, errors, images } = await processFiles(parts);
       errors.forEach((error) => toast.error(error));

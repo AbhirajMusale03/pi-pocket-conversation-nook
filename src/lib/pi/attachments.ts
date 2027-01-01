@@ -1,6 +1,7 @@
 /** Turns picked files into message parts: photos are shrunk, documents become readable text. */
 import type { FileUIPart } from "ai";
 
+import { dataUrlToBytesSync } from "./file-reader";
 import { indexDocument } from "./memory-client";
 import type { AttachmentData, AttachmentKind, Memory } from "./types";
 
@@ -61,6 +62,14 @@ export function kindOf(name: string, mediaType: string): AttachmentKind | "image
 }
 
 async function dataUrlToBytes(url: string): Promise<Uint8Array> {
+  // Decode data URLs directly first: some Android WebViews block fetch() on data: URLs.
+  if (url.startsWith("data:")) {
+    try {
+      return dataUrlToBytesSync(url);
+    } catch {
+      // Fall through to fetch for unusual payloads.
+    }
+  }
   const res = await fetch(url);
   return new Uint8Array(await res.arrayBuffer());
 }

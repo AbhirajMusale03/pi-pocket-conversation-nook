@@ -42,8 +42,31 @@ describe("Native Android file attach button", () => {
     expect(input.accept).toBe(CHAT_ATTACH_ACCEPT);
     expect(input.accept).toContain("image/*");
     expect(input.accept).toContain("application/pdf");
+    expect(input.accept).toContain("video/*");
     expect(input.multiple).toBe(true);
     clickSpy.mockRestore();
+  });
+
+  it("opens the picker from the touch-to-DOM bridge on touchend", () => {
+    const { button, input } = renderAttach();
+    const clickSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.touchEnd(button);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(clickSpy.mock.instances[0]).toBe(input);
+    expect(input.accept).toBe(CHAT_ATTACH_ACCEPT);
+    clickSpy.mockRestore();
+  });
+
+  it("does not open twice when a synthetic click follows the touch bridge", async () => {
+    const { button, input } = renderAttach();
+    const clickSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.touchEnd(button);
+    fireEvent.click(button);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    clickSpy.mockRestore();
+    const file = new File(["hello"], "note.txt", { type: "text/plain" });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByText("1")).toBeInTheDocument();
   });
 
   it("adds picked files and clears the input value so the same file can be picked again", async () => {
@@ -57,4 +80,14 @@ describe("Native Android file attach button", () => {
     expect(input.value).toBe("");
   });
 
+  it("resolves a cancelled picker cleanly so the next pick still works", () => {
+    const { button, input } = renderAttach();
+    const clickSpy = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(button);
+    input.dispatchEvent(new Event("cancel"));
+    clickSpy.mockClear();
+    fireEvent.click(button);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    clickSpy.mockRestore();
+  });
 });
