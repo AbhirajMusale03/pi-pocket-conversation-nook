@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Archive, History, Paperclip, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
+import { Archive, History, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -13,7 +13,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ChangeEvent,
   type CSSProperties,
 } from "react";
 import { toast } from "sonner";
@@ -27,13 +26,13 @@ import {
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
-  PromptInputButton,
   PromptInputSubmit,
   PromptInputTextarea,
   usePromptInputAttachments,
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
+import { AttachButton, CHAT_ATTACH_ACCEPT } from "@/components/pi/AttachButton";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { pullLatest } from "@/lib/pi/cloud-sync";
@@ -102,72 +101,6 @@ const TYPING_MIN_MS = 4000;
 /** Memory vault payload: best 3 passages, up to 5,000 characters each, so Pi really remembers. */
 const MEMORY_PAYLOAD_COUNT = 3;
 const MEMORY_PAYLOAD_CHARS = 5_000;
-
-/** Everything the 📎 button accepts: photos, audio, video, PDFs, text, markdown, JSON and code files. */
-const CHAT_ATTACH_ACCEPT =
-  "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,.js,.jsx,.ts,.tsx,.mjs,.cjs,.py,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.go,.rs,.rb,.php,.sh,.bash,.sql,.css,.scss,.html,.htm,.xml,.vue,.svelte,.yaml,.yml,.toml,.csv,.gradle,.dart,.lua,.r,.pl,application/pdf,application/json,text/plain,text/markdown,text/csv,application/javascript,text/javascript,application/xml,text/html,text/css";
-
-/** One-tap attach button in the composer bar (📎): photos and files. */
-function AttachButton() {
-  const { files, add, openFileDialog, fileInputRef } = usePromptInputAttachments();
-  // Own hidden file input with an explicit useRef, so the APK WebView opens the
-  // system photos/document picker straight from the tap gesture.
-  const nativeInputRef = useRef<HTMLInputElement | null>(null);
-
-  const openPicker = useCallback(() => {
-    const input = nativeInputRef.current ?? fileInputRef.current;
-    if (!input) {
-      openFileDialog();
-      return;
-    }
-    // Clear any previous pick so choosing the same file again still fires change.
-    input.value = "";
-    input.click();
-  }, [fileInputRef, openFileDialog]);
-
-  const handlePicked = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const picked = event.currentTarget.files;
-      if (picked && picked.length > 0) add(picked);
-      event.currentTarget.value = "";
-    },
-    [add],
-  );
-
-  return (
-    <Fragment>
-      <PromptInputButton
-        type="button"
-        aria-label="Attach photo or file"
-        title="Attach photo, text, code or PDF file"
-        onClick={(event) => {
-          event.stopPropagation();
-          openPicker();
-        }}
-        className="relative shrink-0 cursor-pointer touch-manipulation select-none rounded-full text-foreground/80 transition-transform duration-200 ease-out hover:text-foreground active:scale-90"
-      >
-        <Paperclip className="size-4" />
-        {files.length > 0 && (
-          <span className="pointer-events-none absolute -right-0.5 -top-0.5 grid size-3.5 place-items-center rounded-full bg-sanctuary-gold text-[0.55rem] font-bold text-[#1B1503]">
-            {files.length}
-          </span>
-        )}
-      </PromptInputButton>
-      {/* Visually hidden, not display:none, so Android WebView can open the picker. */}
-      <input
-        ref={nativeInputRef}
-        type="file"
-        accept={CHAT_ATTACH_ACCEPT}
-        multiple
-        onChange={handlePicked}
-        className="sr-only"
-        tabIndex={-1}
-        aria-hidden="true"
-        data-pi-native-file-input=""
-      />
-    </Fragment>
-  );
-}
 
 /** True when a reply begins with an HTML document marker instead of real words. */
 function isRawHtmlReply(text: string): boolean {
