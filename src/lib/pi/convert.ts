@@ -459,6 +459,11 @@ export function isBareGreeting(text: string): boolean {
   return /^(hi+|hello+|helo+|hey+|namaste|namaskar|good (morning|afternoon|evening|night)|gm|gn)( (pi|bhai|bro|brother))?$/.test(plain);
 }
 
+/** True when the message actually asks about a saved photo, screenshot, artwork or memory. */
+export function wantsMemoryImages(text: string): boolean {
+  return /\b(photo|photos|screenshot|screenshots|image|images|picture|pictures|pic|pics|memory|memories|vault|saved|remember|art|artwork|drawing|wallpaper|see here|look at|what do you see)\b/i.test(text ?? "");
+}
+
 /** Adds the screenshots/photos saved in Memory Vault that fit this message to the newest request. */
 export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
   const safeUrls = imageUrls
@@ -470,7 +475,7 @@ export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): 
   const lastText = typeof lastUser?.content === "string"
     ? lastUser.content
     : (lastUser?.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join(" ");
-  if (isBareGreeting(lastText)) return messages;
+  if (isBareGreeting(lastText) || !wantsMemoryImages(lastText)) return messages;
   const index = messages.findLastIndex((message) => message.role === "user");
   if (index < 0) return messages;
   const message = messages[index];

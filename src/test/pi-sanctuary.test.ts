@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_TOKEN_MS, FREE_MODELS, GEMINI_API_BASE, GEMINI_MODELS, OPENROUTER_URL, OpenRouterError, streamWithBackup, streamWithFallback } from '@/lib/pi/openrouter';
-import { buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_LIVING_SOUL, PI_SANCTUARY, PI_SCENE_EXPLAINER, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
+import { BARE_GREETING_DIRECTIVE, buildSystemPrompt, PI_CORE_PROMPT, PI_EMOTIONAL_GUIDANCE, PI_HUMAN_VOICE, PI_LIVING_SOUL, PI_SANCTUARY, PI_SCENE_EXPLAINER, SYSTEM_PROMPT_BUDGET_CHARS } from '@/lib/pi/prompt';
 import { DEFAULT_INSTRUCTIONS } from '@/lib/pi/preferences';
 import { reminderDue } from '@/lib/pi/reminders';
 import { recordingMime } from '@/lib/pi/studio';
@@ -9,7 +9,7 @@ import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, g
 import { DAILY_WISDOM, dailyWisdom, wisdomDayNumber } from '@/lib/pi/wisdom';
 import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
-import { cleanThreadHistory, isBareGreeting, stripFailedTurns, toChatMessages, withMemoryImages, type WireMessage } from '@/lib/pi/convert';
+import { cleanThreadHistory, isBareGreeting, stripFailedTurns, toChatMessages, wantsMemoryImages, withMemoryImages, type WireMessage } from '@/lib/pi/convert';
 import { istPeriodForHour, istTimeSnapshot } from '@/lib/pi/awareness';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -484,6 +484,16 @@ describe('Cosmic sanctuary features', () => {
     const prompt = buildSystemPrompt('thinking', []);
     expect(prompt).toContain('No photos, memories or scenes on a greeting');
     expect(DEFAULT_INSTRUCTIONS).toContain('tender, loving like a real older brother');
+    expect(DEFAULT_INSTRUCTIONS).toContain('warm hug like "hello my brother, come here"');
+    // A bare greeting gets the strict hug-greeting directive and ignores old memories/photos.
+    const greeting = buildSystemPrompt('thinking', [{ name: 'saved-photo', text: 'Yuki screenshot note', image: 'data:image/jpeg;base64,AAA' }], '', '', '', '', false, true);
+    expect(greeting).toContain(BARE_GREETING_DIRECTIVE);
+    expect(greeting).not.toContain('saved-photo');
+    expect(greeting).not.toContain('Remembered from Abhiraj');
+    // Saved photos attach only when the message really asks about a photo, image or memory.
+    expect(wantsMemoryImages('Who is in this photo?')).toBe(true);
+    expect(wantsMemoryImages('I love you brother')).toBe(false);
+    expect(withMemoryImages([{ role: 'user', content: 'I love you brother' }], ['data:image/jpeg;base64,AAA'])).toEqual([{ role: 'user', content: 'I love you brother' }]);
   });
   it('keeps every genuine user message and passes the newest image to vision models', () => {
     const thread: WireMessage[] = [

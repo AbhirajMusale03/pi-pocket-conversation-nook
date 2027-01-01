@@ -16,6 +16,7 @@ import {
 } from "@/lib/pi/awareness";
 import {
   cleanThreadHistory,
+  isBareGreeting,
   latestUserText,
   recentCleanHistory,
   THREAD_TIMELINE_HEADER,
@@ -249,14 +250,18 @@ async function handleChatPost(request: Request): Promise<Response> {
 
         // Complete start-to-now thread memory: one compact chronological timeline of every user
         // topic from message #1 to now, plus the newest 10 sanitized messages verbatim.
-        const timelineRows = threadTimeline(cleanThreadHistory(parsed.messages));
-        const timeline = timelineRows ? `${THREAD_TIMELINE_HEADER}\n${timelineRows}` : "";
         // Full clean conversation memory: every genuine message from the start stays, while
         // only broken/error/stale assistant turns are filtered out.
         const messages = cleanThreadHistory(parsed.messages);
         while (messages.length > 0 && messages[messages.length - 1]?.role !== "user") messages.pop();
         if (messages.length === 0) return invalidRequest();
         const userText = latestUserText(messages);
+        // A bare hi is answered as a fresh, simple hug greeting. On that turn the server ignores
+        // saved memories, screenshots, old thread topics and old scripted replies, so no photo
+        // narration, locational script or copied opener can leak into a greeting.
+        const bareGreeting = isBareGreeting(userText);
+        const timelineRows = bareGreeting ? "" : threadTimeline(cleanThreadHistory(parsed.messages));
+        const timeline = timelineRows ? `${THREAD_TIMELINE_HEADER}\n${timelineRows}` : "";
         // Recent conversation text lets research strip filler and resolve pronouns (her, he,
         // them, it…) to the exact person or topic Abhiraj is really discussing.
         const recentTexts: string[] = [];
@@ -275,6 +280,7 @@ async function handleChatPost(request: Request): Promise<Response> {
         // personality automatically; other chats still search only when asked explicitly.
         const personQuery = wantsPersonStudy(userText);
         const doSearch =
+          !bareGreeting &&
           userText.trim().length > 0 &&
           (timeQuery || locationQuery || ((wantsSearch(userText) || personQuery) && researchQuery.length > 0));
         const firecrawlKey = process.env["FIRECRAWL_API_KEY"];
@@ -322,19 +328,24 @@ async function handleChatPost(request: Request): Promise<Response> {
         const engineering = wantsEngineeringBrain(userText, attachedNames);
         // Merge any consecutive same-role turns with a newline so roles always alternate
         // and double-sends or retries never trigger a 400 Bad Request.
+        const sharedMemories = bareGreeting ? [] : parsed.memories;
+        const sharedStyleImages = bareGreeting ? [] : parsed.styleImages;
+        const sharedMemoryImages = bareGreeting ? [] : parsed.memoryImages;
+        const sharedResearch = bareGreeting ? "" : research;
+        // On a bare greeting only the hello itself travels, so old replies and topics cannot set a script.
+        const historyForModel = bareGreeting ? messages.slice(-1) : recentCleanHistory(parsed.messages);
         const chatMessages = compactChatPayload(sanitizeConversation(
           withMemoryImages(
             withStyleReferences(
               toChatMessages(
-                // Only the newest clean turns travel verbatim so Pi never copies its own old replies.
-                recentCleanHistory(parsed.messages),
+                historyForModel,
                 // Always use the deepest, most thoughtful voice, silently in the background.
-                buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext, timeline, engineering),
+                buildSystemPrompt("thinking", sharedMemories, instructions, sharedResearch, locationContext, timeline, engineering, bareGreeting),
                 links,
               ),
-              parsed.styleImages,
+              sharedStyleImages,
             ),
-            parsed.memoryImages,
+            sharedMemoryImages,
           ),
         ));
         const origin = request.headers.get("origin") ?? undefined;
