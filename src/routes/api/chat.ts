@@ -316,13 +316,13 @@ async function handleChatPost(request: Request): Promise<Response> {
           const aborted =
             request.signal.aborted ||
             (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
-          if (!aborted) console.error("[pi] chat error", error);
+          if (!aborted) console.error("[pi] chat error", shortFailureReason(error, skips));
           return jsonReply({
             reply: "",
             text: "",
             content: "",
             message: "",
-            error: aborted ? "Connection stopped." : `Connection failed. ${shortFailureReason(error, skips)}`,
+            error: aborted ? "Connection stopped." : "Connection failed. Tap Try again — Pi is right here with you. 🤍",
             skipped: skips,
           });
         }
@@ -339,13 +339,13 @@ export const Route = createFileRoute("/api/chat")({
           const aborted =
             request.signal.aborted ||
             (error instanceof Error && (error.name === "AbortError" || /request stopped|aborted/i.test(error.message)));
-          if (!aborted) console.error("[pi] chat fatal error", error);
+          if (!aborted) console.error("[pi] chat fatal error", shortFailureReason(error, []));
           return jsonReply({
             reply: "",
             text: "",
             content: "",
             message: "",
-            error: aborted ? "Connection stopped." : `Connection failed. ${shortFailureReason(error, [])}`,
+            error: aborted ? "Connection stopped." : "Connection failed. Tap Try again — Pi is right here with you. 🤍",
             skipped: [],
           });
         }

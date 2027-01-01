@@ -48,6 +48,20 @@ export function isCannedOneLineReply(text: string): boolean {
   return trimmed.length > 0 && !trimmed.includes("\n") && CANNED_ONE_LINE_PATTERN.test(trimmed);
 }
 
+/** Robotic AI disclaimers or technical-failure lines that must never be shown as Pi's reply. */
+const ROBOTIC_REPLY_START =
+  /^\s*(?:(?:hey|hello|hi)\b[^.!?\n]{0,40}[,.!]?\s*)?(?:i(?:'m| am) sorry,?\s*)?(?:but\s+)?(?:as an?\s+(?:ai|artificial intelligence|language model)\b|i(?:'m| am)\s+(?:just\s+|only\s+)?an?\s+(?:ai|artificial intelligence|language model)\b|i(?:'m| am)\s+(?:having|experiencing|facing)\s+(?:a\s+|some\s+)?(?:technical|connection|server|network)\s+(?:issue|issues|problem|problems|difficulty|difficulties|trouble)\b|i(?:'m| am)\s+(?:currently\s+)?(?:unable|not able)\s+to\s+(?:respond|reply|connect|assist|help)\b|i\s+(?:cannot|can't)\s+(?:respond|reply|connect|assist|help)\b|technical\s+(?:issue|issues|problem|problems|difficulty|difficulties)\b|something\s+(?:broke|went wrong)\b|connection\s+(?:failed|stopped|interrupted)\b|the\s+(?:ai|model|service|server|connection)\s+(?:is|seems to be)\s+(?:down|broken|unavailable)\b)/i;
+const ROBOTIC_REPLY_ANYWHERE =
+  /\b(?:technical (?:issue|issues|problem|problems|difficulty|difficulties) (?:is|are|has been|have been) (?:going on|occurring|happening)|something (?:broke|went wrong) on my end|the (?:ai|model|service|server|connection) is (?:down|broken|unavailable)|please try again later)\b/i;
+
+/** True for a short robotic technical-error or AI-disclaimer reply. */
+export function isUnusableReply(text: string): boolean {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return false;
+  if (ROBOTIC_REPLY_START.test(trimmed)) return true;
+  return trimmed.length <= 600 && ROBOTIC_REPLY_ANYWHERE.test(trimmed);
+}
+
 /** Rich human spontaneity for every live model. */
 export const TEMPERATURE = 0.85;
 /** Anti-repetition penalties so old cliché loops never come back. */
@@ -946,8 +960,8 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
           },
         });
         if (attempt.ok && text.trim()) {
-          if (!isCannedOneLineReply(text)) return { model, text, search: opts.search as boolean };
-          throw new OpenRouterError("Gemini returned only a canned one-line reply.", 204);
+          if (!isCannedOneLineReply(text) && !isUnusableReply(text)) return { model, text, search: opts.search as boolean };
+          throw new OpenRouterError("Gemini returned an unusable reply.", 204);
         }
         throw new OpenRouterError("Gemini returned an empty reply.", attempt.ok ? 204 : attempt.status);
       } catch (error) {
@@ -979,13 +993,13 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
           },
           search: !!opts.search,
         });
-        if (text.trim() && !isCannedOneLineReply(text)) {
+        if (text.trim() && !isCannedOneLineReply(text) && !isUnusableReply(text)) {
           return { model: result.model, text, search: result.search ?? (opts.search as boolean) };
         }
-        if (isCannedOneLineReply(text)) {
+        if (isCannedOneLineReply(text) || isUnusableReply(text)) {
           excluded.add(result.model);
           opts.onSkip?.({ provider: "OpenRouter", model: result.model, status: 204 });
-          remember(new OpenRouterError("OpenRouter returned only a canned one-line reply.", 204), "OpenRouter returned only a canned one-line reply.");
+          remember(new OpenRouterError("OpenRouter returned an unusable reply.", 204), "OpenRouter returned an unusable reply.");
           continue;
         }
         throw new OpenRouterError("OpenRouter returned an empty reply.", 204);
@@ -1008,8 +1022,8 @@ export async function completeWithBackup(opts: StreamOptions): Promise<{ model: 
           deadline: Date.now() + CLOUDFLARE_ATTEMPT_MS,
           firstTokenMs: CLOUDFLARE_ATTEMPT_MS,
         });
-        if (isCannedOneLineReply(r.text)) {
-          throw new OpenRouterError("Cloudflare returned only a canned one-line reply.", 204);
+        if (isCannedOneLineReply(r.text) || isUnusableReply(r.text)) {
+          throw new OpenRouterError("Cloudflare returned an unusable reply.", 204);
         }
         return { model: r.model, text: r.text, search: opts.search as boolean };
       } catch (error) {

@@ -4,7 +4,7 @@ import { cleanThreadHistory, FRESH_PAGE_LABEL, freshPageStart, isFreshPageDivide
 import { googleMapsSearchUrl, locationFromHeaders, placeSearchQuery } from "@/lib/pi/awareness";
 import { hasLoneSurrogate, safeDecodeURIComponent, sanitizeMediaUrl, sliceSafe, stripLoneSurrogates } from "@/lib/pi/uri";
 import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
-import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_LEVEL, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingLevelFor, toGeminiBody } from "@/lib/pi/openrouter";
+import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_LEVEL, geminiUrl, isGeminiKey, isUnusableReply, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingLevelFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
 import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
@@ -599,6 +599,45 @@ describe("Pi model fallback", () => {
     expect(clean.map((m) => m.role)).toEqual(["user"]);
     expect(JSON.stringify(clean)).not.toMatch(/I've got you, always|sitting beside you like always/i);
     expect(JSON.stringify(clean)).toContain("fresh question");
+  });
+
+  it("rejects technical-error and AI-disclaimer replies and falls through to the next model", async () => {
+    const calls: string[] = [];
+    const impl = (async (_url: unknown, init?: RequestInit) => {
+      const model = JSON.parse(String(init?.body)).model as string;
+      calls.push(model);
+      if (model === FREE_MODELS[0]) {
+        return sse(["I'm sorry, I'm having a technical issue right now. Please try again later."]);
+      }
+      if (model === FREE_MODELS[1]) {
+        return sse(["As an AI language model, I can't help with that request."]);
+      }
+      return sse(["Hey love, my brother. 💕🫂☺️", "\n\n", "Full warm answer."]);
+    }) as typeof fetch;
+    const result = await completeWithBackup({ ...base, fetchImpl: impl, totalTimeoutMs: 5_000 });
+    expect(isUnusableReply("I'm experiencing a technical issue.")).toBe(true);
+    expect(isUnusableReply("As an AI, I cannot feel emotions.")).toBe(true);
+    expect(isUnusableReply("Something broke on my end. Please try again later.")).toBe(true);
+    expect(isUnusableReply("Hey love, my brother. 💕🫂☺️ Full warm answer about AI and history.")).toBe(false);
+    expect(calls).toEqual([FREE_MODELS[0], FREE_MODELS[1], FREE_MODELS[2]]);
+    expect(result.model).toBe(FREE_MODELS[2]);
+    expect(result.text).toContain("Full warm answer.");
+  });
+
+  it("drops old technical-error and AI-disclaimer assistant turns from history", () => {
+    const thread = [
+      { role: "user", parts: [{ type: "text", text: "my question" }] },
+      { role: "assistant", parts: [{ type: "text", text: "I'm sorry, I'm having a technical issue right now. Please try again later." }] },
+      { role: "user", parts: [{ type: "text", text: "another question" }] },
+      { role: "assistant", parts: [{ type: "text", text: "As an AI language model, I can't help with that request." }] },
+      { role: "user", parts: [{ type: "text", text: "fresh topic" }] },
+    ];
+    const cleaned = stripFailedTurns(thread as WireMessage[]);
+    expect(cleaned.every((m) => m.role === "user")).toBe(true);
+    expect(JSON.stringify(cleaned)).not.toMatch(/technical issue|as an ai/i);
+    expect(JSON.stringify(cleaned)).toContain("fresh topic");
+    const clean = cleanThreadHistory(thread);
+    expect(JSON.stringify(clean)).not.toMatch(/technical issue|as an ai/i);
   });
 
   it("rejects a canned one-line reply and falls through to the next model", async () => {

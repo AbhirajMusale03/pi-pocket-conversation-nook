@@ -1,4 +1,4 @@
-import { isCannedOneLineReply, type ChatMessage, type ContentPart } from "./openrouter";
+import { isCannedOneLineReply, isUnusableReply, type ChatMessage, type ContentPart } from "./openrouter";
 import { sanitizeFileUrl, sanitizeMediaUrl, stripLoneSurrogates } from "./uri";
 
 /** Loose shape of a UI message as received over the wire. */
@@ -64,7 +64,7 @@ export const REPETITIVE_HISTORY_PATTERN =
 
 /** Short error notices that must never be sent back to a model as an assistant turn. */
 export const FAILED_REPLY_PATTERN =
-  /^\s*(?:connection (?:failed|stopped)\.?|pi couldn'?t reply just now\.?|http \d{3})\s*$/i;
+  /^\s*(?:connection (?:failed|stopped|interrupted)\b[\s\S]{0,160}|pi couldn'?t reply just now\.?|http \d{3})\s*$/i;
 
 /** Old assistant refusal templates that must never travel back to the model as examples. */
 export const STALE_REFUSAL_PATTERN =
@@ -88,7 +88,7 @@ export function isFailedWireTurn(message: WireMessage): boolean {
   const text = wireText(message);
   if (!text) return !message.parts.some((part) => part.type !== "text");
   if (message.role !== "assistant") return false;
-  return FAILED_REPLY_PATTERN.test(text) || RAW_HTML_PATTERN.test(text);
+  return FAILED_REPLY_PATTERN.test(text) || RAW_HTML_PATTERN.test(text) || isUnusableReply(text);
 }
 
 /**

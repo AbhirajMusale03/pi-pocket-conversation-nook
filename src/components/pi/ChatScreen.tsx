@@ -524,18 +524,15 @@ async function piSinglePacketFetch(input: RequestInfo | URL, init?: RequestInit)
           (typeof json["content"] === "string" && json["content"]) ||
           (typeof json["message"] === "string" && json["message"]) ||
           "";
-        // A 200 packet with no reply text (e.g. every live provider was busy) is
-        // treated as transient, so the retry loop runs quietly in the background.
-        // The server's short reason, when present, is shown in the error subtitle.
+        // A 200 packet with no reply text means the server already tried every provider
+        // for this message. Show its calm message once instead of repeating the whole chain.
         if (!text) {
           const rawError = typeof json["error"] === "string" ? json["error"].trim() : "";
           // Never surface a raw URI/encoding error to Abhiraj.
           const serverError = /uri\s*malformed|urierror|decodeuri|encodeuri/i.test(rawError)
             ? "Connection failed. Something in this message could not be read — please try again."
             : rawError;
-          lastError = new Error(serverError || "Connection failed.");
-          if (externalSignal?.aborted) throw lastError;
-          continue;
+          throw new Error(serverError || "Connection failed. Tap Try again — Pi is right here with you. 🤍");
         }
         const id =
           typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
