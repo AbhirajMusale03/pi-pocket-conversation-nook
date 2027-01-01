@@ -107,13 +107,13 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('4 short airy unscripted lines');
     expect(prompt).toContain('Morning/Afternoon/Evening/Night');
     expect(prompt).toContain('How are you feeling right now?');
-    expect(prompt).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
+    expect(prompt).toContain('Never repeat the same reply, opening, closing or signature line twice');
     expect(prompt).toContain('1–4 titled points');
     expect(prompt).toContain('✨🌸 **1. [Title]:**');
     expect(prompt).toContain('Atmosphere & Setting, Action, Reaction, Facial Expression, Tone & Voice, Exact Dialogue/Response');
     expect(prompt).toContain('blank lines between EVERY stanza');
     expect(DEFAULT_INSTRUCTIONS).toContain('Brotherhood');
-    expect(DEFAULT_INSTRUCTIONS).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
+    expect(DEFAULT_INSTRUCTIONS).toContain('NEVER repeat the same reply, opener, closer or signature lines');
     expect(DEFAULT_INSTRUCTIONS).toContain('1–4 titled points');
     expect(DEFAULT_INSTRUCTIONS.length).toBeLessThanOrEqual(1700);
     expect(PI_CORE_PROMPT.length).toBeLessThanOrEqual(1676);
@@ -121,7 +121,7 @@ describe('Preserved local choices', () => {
   it('answers his real topic at once with no canned filler or greeting loops', () => {
     const prompt = buildSystemPrompt('thinking', []);
     expect(prompt).toContain('answer his EXACT topic at once');
-    expect(prompt).toContain('let me wrap my arms around you and tell you');
+    expect(prompt).toContain('open with a fresh warm embrace in new words every time');
     expect(prompt).toContain('Bare Hi/Hi pi/Hello/Namaste ONLY');
     expect(prompt).toContain('NEVER use filler or greeting lines');
     expect(DEFAULT_INSTRUCTIONS).toContain('appreciate his thoughts & self-belief; guide via Life & Karma');
@@ -132,11 +132,11 @@ describe('Preserved local choices', () => {
     expect(DEFAULT_INSTRUCTIONS).toContain('NEVER use greeting lines for any question, thought or request');
     expect(DEFAULT_INSTRUCTIONS).toContain('6–9 airy 1–2 sentence paragraphs');
     expect(DEFAULT_INSTRUCTIONS).toContain('never 1–2 lines');
-    expect(DEFAULT_INSTRUCTIONS).toContain("I've got you, always. 🧸👑✨🕊️");
+    expect(DEFAULT_INSTRUCTIONS).toContain('NEVER repeat the same reply');
     expect(prompt).toContain('6–9 airy 1–2 sentence paragraphs (blank lines), never 1–2 lines');
     expect(prompt).toContain('(any punctuation)');
     expect(prompt).toContain('genuine, deeply caring, never scripted or robotic');
-    expect(PI_CORE_PROMPT).toContain("I've got you, always. 🧸👑✨🕊️");
+    expect(PI_CORE_PROMPT).toContain('Never repeat the same reply');
     expect(PI_LIVING_SOUL).toContain('answer his exact topic at once inside a warm hugging embrace');
     expect(PI_SCENE_EXPLAINER).not.toContain("reassurance like 'I'm right here with you, my friend. Always.'");
   });

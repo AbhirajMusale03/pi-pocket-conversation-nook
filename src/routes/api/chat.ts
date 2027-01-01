@@ -17,6 +17,7 @@ import {
 import {
   cleanThreadHistory,
   latestUserText,
+  recentCleanHistory,
   THREAD_TIMELINE_HEADER,
   threadTimeline,
   toChatMessages,
@@ -324,7 +325,8 @@ async function handleChatPost(request: Request): Promise<Response> {
           withMemoryImages(
             withStyleReferences(
               toChatMessages(
-                messages,
+                // Only the newest clean turns travel verbatim so Pi never copies its own old replies.
+                recentCleanHistory(parsed.messages),
                 // Always use the deepest, most thoughtful voice, silently in the background.
                 buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext, timeline, engineering),
                 links,
