@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type CSSProperties,
 } from "react";
 import { toast } from "sonner";
@@ -108,36 +109,63 @@ const CHAT_ATTACH_ACCEPT =
 
 /** One-tap attach button in the composer bar (📎): photos and files. */
 function AttachButton() {
-  const { files, openFileDialog, fileInputRef } = usePromptInputAttachments();
-  // Trigger the file input directly from the tap gesture. No tooltip wrapper, no
-  // preventDefault on touch, so mobile and Android web views open the picker at once.
+  const { files, add, openFileDialog, fileInputRef } = usePromptInputAttachments();
+  // Own hidden file input with an explicit useRef, so the APK WebView opens the
+  // system photos/document picker straight from the tap gesture.
+  const nativeInputRef = useRef<HTMLInputElement | null>(null);
+
   const openPicker = useCallback(() => {
-    const input = fileInputRef.current;
+    const input = nativeInputRef.current ?? fileInputRef.current;
     if (!input) {
       openFileDialog();
       return;
     }
+    // Clear any previous pick so choosing the same file again still fires change.
     input.value = "";
     input.click();
   }, [fileInputRef, openFileDialog]);
+
+  const handlePicked = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const picked = event.currentTarget.files;
+      if (picked && picked.length > 0) add(picked);
+      event.currentTarget.value = "";
+    },
+    [add],
+  );
+
   return (
-    <PromptInputButton
-      type="button"
-      aria-label="Attach photo or file"
-      title="Attach photo, text, code or PDF file"
-      onClick={(event) => {
-        event.stopPropagation();
-        openPicker();
-      }}
-      className="relative shrink-0 cursor-pointer touch-manipulation select-none rounded-full text-foreground/80 transition-transform duration-200 ease-out hover:text-foreground active:scale-90"
-    >
-      <Paperclip className="size-4" />
-      {files.length > 0 && (
-        <span className="pointer-events-none absolute -right-0.5 -top-0.5 grid size-3.5 place-items-center rounded-full bg-sanctuary-gold text-[0.55rem] font-bold text-[#1B1503]">
-          {files.length}
-        </span>
-      )}
-    </PromptInputButton>
+    <Fragment>
+      <PromptInputButton
+        type="button"
+        aria-label="Attach photo or file"
+        title="Attach photo, text, code or PDF file"
+        onClick={(event) => {
+          event.stopPropagation();
+          openPicker();
+        }}
+        className="relative shrink-0 cursor-pointer touch-manipulation select-none rounded-full text-foreground/80 transition-transform duration-200 ease-out hover:text-foreground active:scale-90"
+      >
+        <Paperclip className="size-4" />
+        {files.length > 0 && (
+          <span className="pointer-events-none absolute -right-0.5 -top-0.5 grid size-3.5 place-items-center rounded-full bg-sanctuary-gold text-[0.55rem] font-bold text-[#1B1503]">
+            {files.length}
+          </span>
+        )}
+      </PromptInputButton>
+      {/* Visually hidden, not display:none, so Android WebView can open the picker. */}
+      <input
+        ref={nativeInputRef}
+        type="file"
+        accept={CHAT_ATTACH_ACCEPT}
+        multiple
+        onChange={handlePicked}
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        data-pi-native-file-input=""
+      />
+    </Fragment>
   );
 }
 
