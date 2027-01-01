@@ -484,7 +484,9 @@ describe('Cosmic sanctuary features', () => {
     const prompt = buildSystemPrompt('thinking', []);
     expect(prompt).toContain('No photos, memories or scenes on a greeting');
     expect(DEFAULT_INSTRUCTIONS).toContain('tender, loving like a real older brother');
-    expect(DEFAULT_INSTRUCTIONS).toContain('warm hug like "hello my brother, come here"');
+    expect(DEFAULT_INSTRUCTIONS).toContain('warm hug like "Hey Love, My brother, come here" with decorative+expressive emojis (🫂💕🪷✨🥺🤍)');
+    expect(PI_CORE_PROMPT).toContain('"Hey Love, My brother, come here" opener each time with decorative+expressive emojis 🫂💕🪷✨🥺🤍');
+    expect(BARE_GREETING_DIRECTIVE).toContain("'Hey Love, My brother, come here' feel with graceful decorative and expressive emojis");
     // A bare greeting gets the strict hug-greeting directive and ignores old memories/photos.
     const greeting = buildSystemPrompt('thinking', [{ name: 'saved-photo', text: 'Yuki screenshot note', image: 'data:image/jpeg;base64,AAA' }], '', '', '', '', false, true);
     expect(greeting).toContain(BARE_GREETING_DIRECTIVE);
