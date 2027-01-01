@@ -176,8 +176,17 @@ export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts>
         continue;
       }
       if (kind === "image") {
-        const url = await shrinkImage(file.url);
-        result.images.push({ type: "file", mediaType: "image/jpeg", filename: name, url });
+        let url: string;
+        try {
+          url = await shrinkImage(file.url);
+        } catch {
+          // Some browsers cannot decode certain photos (for example HEIC). Send the
+          // original when it is already a valid server URL so vision still gets a chance.
+          if (!/^(?:data:image\/|https?:\/\/)/i.test(file.url)) throw new Error("image decode failed");
+          url = file.url;
+        }
+        const mediaType = url.startsWith("data:image/jpeg") ? "image/jpeg" : file.mediaType || "image/jpeg";
+        result.images.push({ type: "file", mediaType, filename: name, url });
         continue;
       }
       if (kind === "audio") {

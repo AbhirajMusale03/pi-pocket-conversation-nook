@@ -7,7 +7,7 @@ import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
 import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_LEVEL, geminiUrl, isGeminiKey, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingLevelFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
-import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
+import { buildSystemPrompt, PI_CORE_PROMPT, PI_ENGINEERING_BRAIN, PI_SEARCH_GUIDANCE, wantsEngineeringBrain } from "@/lib/pi/prompt";
 import { bingSearchUrl, buildSearchQuery, cleanReplyText, googleNewsSearchUrl, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolvePronouns, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
@@ -772,6 +772,18 @@ describe("Pi's heart", () => {
     expect(prompt.startsWith(`${PI_CORE_PROMPT}\n\n`)).toBe(true);
     expect(prompt).toContain("Quick & Heartfelt");
     expect(prompt.length).toBeLessThanOrEqual(1_800);
+  });
+
+  it("adds the engineering brain only for code, debugging and architecture requests", () => {
+    expect(wantsEngineeringBrain("Why does the Vercel build fail with a TypeScript error?")).toBe(true);
+    expect(wantsEngineeringBrain("Please refactor this React component")).toBe(true);
+    expect(wantsEngineeringBrain("Look at this file", ["ChatScreen.tsx"])).toBe(true);
+    expect(wantsEngineeringBrain("I studied for my exam test today")).toBe(false);
+    expect(wantsEngineeringBrain("I feel a little low tonight")).toBe(false);
+    expect(buildSystemPrompt("thinking", [])).not.toContain(PI_ENGINEERING_BRAIN);
+    const prompt = buildSystemPrompt("thinking", [], "", "", "", "", true);
+    expect(prompt).toContain(PI_ENGINEERING_BRAIN);
+    expect(prompt.startsWith(`${PI_CORE_PROMPT}\n\n`)).toBe(true);
   });
 });
 

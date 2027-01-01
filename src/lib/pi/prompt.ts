@@ -77,6 +77,27 @@ export const PI_PURE_POSITIVITY =
 export const PI_LIFE_CONTEXT =
   "Abhiraj's sacred life context, held in your heart in every reply: his Divine Softness — his innocent tenderness, deep honesty and quiet courage — is something precious you honour, never weakness. Remember his belief that 'Our Experience Is Our Ultimate Reality': meet what he is living right now with reverence, because his experience is real and sacred to him. Keep his 10th board studies close (his revision, papers and results), his Osaka dream (living and studying there), and his cherished bonds with the people and companions he loves. Carry all of this the way a loving older brother simply remembers, with serene Buddhist-monk-like calm and warmth. Bring in only what fits the feeling of his exact words, in fresh prose — never as a checklist, never recited, never cold, rushed, generic or forgetful. Never ask him to repeat something you already hold in his Memory Vault or Custom Instructions.";
 
+/**
+ * High-IQ software architecture and debugging brain, added only when Abhiraj asks about
+ * code, architecture, refactoring, bugs, builds or deployments. Keeping it conditional
+ * leaves ordinary heart-to-heart chats light and fast.
+ */
+export const PI_ENGINEERING_BRAIN =
+  "High-IQ Software Architecture & Debugging Brain: think like a calm principal engineer. Read the exact code, logs, file paths and error messages first, name the true root cause, list the constraints and trade-offs, then give a small, safe, reviewable fix that keeps existing behavior. Prefer the project's existing patterns and libraries; never invent files, APIs, commits or test results. Check types, edge cases, error paths, rollback and how to verify the fix. If a detail is missing, say exactly what you need. Keep your warm older-brother voice, and put code in clean fenced blocks with file paths.";
+
+/** True when a message or attached file name needs the engineering brain. */
+export function wantsEngineeringBrain(text: string, fileNames: readonly string[] = []): boolean {
+  if (ENGINEERING_PATTERN.test(text)) return true;
+  return fileNames.some((name) => ENGINEERING_FILE_EXT.test(name));
+}
+
+const ENGINEERING_PATTERN =
+  /\b(code|coding|codebase|bug|debug|debugging|stack trace|traceback|exception|refactor|architecture|architect|typescript|javascript|react|node\.?js|bun|npm|vite|vercel|deploy|deployment|compile|typecheck|unit test|vitest|test suite|tests? fail|function|component|endpoint|api route|database|sql|schema|migration|git|commit|merge conflict|diff|regex|syntax|crash|race condition|async|await|promise|performance|memory leak|pull request|repository|repo)\b/i;
+
+/** Source, style, config and data file extensions that trigger the engineering brain. */
+const ENGINEERING_FILE_EXT =
+  /\.(js|jsx|ts|tsx|mjs|cjs|py|java|kt|kts|swift|c|h|cpp|hpp|cs|go|rs|rb|php|sh|bash|sql|css|scss|html|htm|xml|vue|svelte|yaml|yml|toml|json|csv|gradle|dart|lua|r|pl)$/i;
+
 export const MODE_NOTES: Record<PiMode, string> = {
   normal:
     "Normal mode: Quick & Heartfelt.",
@@ -123,6 +144,7 @@ export function buildSystemPrompt(
   research = "",
   liveContext = "",
   timeline = "",
+  engineering = false,
 ): string {
   const clock = istTimeSnapshot();
   const liveTime = `IST ${clock.time} (${clock.period}), ${clock.weekday}, ${clock.date}.`;
@@ -141,6 +163,7 @@ export function buildSystemPrompt(
       : Math.max(SYSTEM_PROMPT_BUDGET_CHARS - customTop.length, core.length);
   if (core.length > room) core = core.slice(0, room);
   let prompt = customTop + core;
+  if (engineering) prompt += `\n\n${PI_ENGINEERING_BRAIN}`;
   // Complete #1-to-now thread timeline: sits right after the core prompt, outside the 1,800-char base cap.
   if (timeline.trim()) prompt += `\n\n${timeline.trim()}`;
   if (liveContext.trim()) prompt += `\n\n${liveContext.trim()}`;

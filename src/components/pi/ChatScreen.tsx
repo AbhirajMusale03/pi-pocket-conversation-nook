@@ -98,6 +98,10 @@ function SubmitButton({
 /** Minimum time the writing pen stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
+/** Memory vault payload: best 3 passages, up to 5,000 characters each, so Pi really remembers. */
+const MEMORY_PAYLOAD_COUNT = 3;
+const MEMORY_PAYLOAD_CHARS = 5_000;
+
 /** Everything the 📎 button accepts: photos, audio, video, PDFs, text, markdown, JSON and code files. */
 const CHAT_ATTACH_ACCEPT =
   "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,.js,.jsx,.ts,.tsx,.mjs,.cjs,.py,.java,.kt,.swift,.c,.h,.cpp,.hpp,.cs,.go,.rs,.rb,.php,.sh,.bash,.sql,.css,.scss,.html,.htm,.xml,.vue,.svelte,.yaml,.yml,.toml,.csv,.gradle,.dart,.lua,.r,.pl,application/pdf,application/json,text/plain,text/markdown,text/csv,application/javascript,text/javascript,application/xml,text/html,text/css";
@@ -656,9 +660,13 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const relevantMemories = await memoryContext(saved, query);
-          // Images are not sent: the whole request must stay under 3.5 KB (no HTTP 413).
+          // Send the best-matching memory passages (with full section text) and up to two
+          // saved photos that fit this message. The server keeps the whole payload bounded.
           const styleImages: string[] = [];
-          const memoryImages: string[] = [];
+          const memoryImages = relevantMemories
+            .map((memory) => memory.image)
+            .filter((image): image is string => Boolean(image))
+            .slice(0, 2);
           return {
             body: {
               id,
@@ -667,9 +675,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               stream: false,
               singlePacket: true,
               responseType: "json",
-              memories: relevantMemories.slice(0, 2).map((memory) => ({
-                name: String(memory.name ?? "").slice(0, 80),
-                text: String(memory.text ?? "").slice(0, 120),
+              memories: relevantMemories.slice(0, MEMORY_PAYLOAD_COUNT).map((memory) => ({
+                name: String(memory.name ?? "").slice(0, 120),
+                text: String(memory.text ?? "").slice(0, MEMORY_PAYLOAD_CHARS),
               })),
               instructions: String(current.instructions ?? "").slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS),
               model: current.model,
