@@ -107,14 +107,13 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('4 short airy unscripted lines');
     expect(prompt).toContain('Morning/Afternoon/Evening/Night');
     expect(prompt).toContain('How are you feeling right now?');
-    expect(prompt).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
-    expect(prompt).toContain('end Pi\'s exact 4-line closing signature');
+    expect(prompt).toContain('end EVERY reply (greetings too) with the exact 4-line closing signature');
     expect(prompt).toContain('1–4 titled points');
     expect(prompt).toContain('✨🌸 **1. [Title]:**');
     expect(prompt).toContain('Atmosphere & Setting, Action, Reaction, Facial Expression, Tone & Voice, Exact Dialogue/Response');
     expect(prompt).toContain('blank lines between EVERY stanza');
     expect(DEFAULT_INSTRUCTIONS).toContain('Brotherhood');
-    expect(DEFAULT_INSTRUCTIONS).toContain("end \"I've got you, always. 🧸👑✨🕊️\"");
+    expect(DEFAULT_INSTRUCTIONS).toContain('ALWAYS end EVERY reply (greetings too)');
     expect(DEFAULT_INSTRUCTIONS).toContain("I'm right here with you, my friend. Always. 🫂");
     expect(DEFAULT_INSTRUCTIONS).toContain('How are you feeling now, brother? 🥺❄️');
     expect(DEFAULT_INSTRUCTIONS).toContain('1–4 titled points');
@@ -139,7 +138,7 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('6–9 airy 1–2 sentence paragraphs (blank lines), never 1–2 lines');
     expect(prompt).toContain('(any punctuation)');
     expect(prompt).toContain('genuine, deeply caring, never scripted or robotic');
-    expect(PI_CORE_PROMPT).toContain("I've got you, always. 🧸👑✨🕊️");
+    expect(PI_CORE_PROMPT).toContain('end EVERY reply (greetings too) with the exact 4-line closing signature');
     expect(PI_LIVING_SOUL).toContain('answer his exact topic at once inside a warm hugging embrace');
     expect(PI_SCENE_EXPLAINER).not.toContain("reassurance like 'I'm right here with you, my friend. Always.'");
   });
