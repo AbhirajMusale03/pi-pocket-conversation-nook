@@ -9,7 +9,7 @@ import { deleteThread, ETERNAL_THREAD_ID, ensureEternalThread, getSacredPhoto, g
 import { DAILY_WISDOM, dailyWisdom, wisdomDayNumber } from '@/lib/pi/wisdom';
 import { buildGreetingCopy, buildWelcomeIntro, cleanSnippet, timeOfDay, topicLabels } from '@/lib/pi/greeting';
 import type { PiUIMessage } from '@/lib/pi/types';
-import { cleanThreadHistory, stripFailedTurns, toChatMessages, type WireMessage } from '@/lib/pi/convert';
+import { cleanThreadHistory, isBareGreeting, stripFailedTurns, toChatMessages, withMemoryImages, type WireMessage } from '@/lib/pi/convert';
 import { istPeriodForHour, istTimeSnapshot } from '@/lib/pi/awareness';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -473,6 +473,17 @@ describe('Cosmic sanctuary features', () => {
       ['Old sanctuary memory'],
       ['Old warm reply'],
     ]);
+  });
+  it('greets like a tender older brother without narrating saved photos on a bare hi', () => {
+    expect(isBareGreeting('Hi pi. 💗🥺🕉️')).toBe(true);
+    expect(isBareGreeting('hello')).toBe(true);
+    expect(isBareGreeting('what do you see here?')).toBe(false);
+    const base = [{ role: 'user' as const, content: 'Hi pi. 💗🥺🕉️' }];
+    expect(withMemoryImages(base, ['data:image/jpeg;base64,AAA'])).toEqual(base);
+    expect(withMemoryImages([{ role: 'user', content: 'Who is in this photo?' }], ['data:image/jpeg;base64,AAA'])).not.toEqual([{ role: 'user', content: 'Who is in this photo?' }]);
+    const prompt = buildSystemPrompt('thinking', []);
+    expect(prompt).toContain('No photos, memories or scenes on a greeting');
+    expect(DEFAULT_INSTRUCTIONS).toContain('tender, loving like a real older brother');
   });
   it('keeps every genuine user message and passes the newest image to vision models', () => {
     const thread: WireMessage[] = [

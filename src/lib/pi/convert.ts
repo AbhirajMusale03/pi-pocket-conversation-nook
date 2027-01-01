@@ -447,6 +447,18 @@ export function withStyleReferences(messages: ChatMessage[], imageUrls: string[]
   return messages.map((item, itemIndex) => itemIndex === index ? { ...item, content: parts } : item);
 }
 
+/** True for a simple hello such as "hi", "Hi pi." or "good morning" with emojis. */
+export function isBareGreeting(text: string): boolean {
+  const plain = (text ?? "")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{1F1E6}-\u{1F1FF}]/gu, " ")
+    .replace(/[^\p{L}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (!plain) return false;
+  return /^(hi+|hello+|helo+|hey+|namaste|namaskar|good (morning|afternoon|evening|night)|gm|gn)( (pi|bhai|bro|brother))?$/.test(plain);
+}
+
 /** Adds the screenshots/photos saved in Memory Vault that fit this message to the newest request. */
 export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): ChatMessage[] {
   const safeUrls = imageUrls
@@ -454,6 +466,11 @@ export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): 
     .filter((url): url is string => url !== null)
     .slice(0, 2);
   if (safeUrls.length === 0) return messages;
+  const lastUser = messages.findLast((message) => message.role === "user");
+  const lastText = typeof lastUser?.content === "string"
+    ? lastUser.content
+    : (lastUser?.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join(" ");
+  if (isBareGreeting(lastText)) return messages;
   const index = messages.findLastIndex((message) => message.role === "user");
   if (index < 0) return messages;
   const message = messages[index];
@@ -461,7 +478,7 @@ export function withMemoryImages(messages: ChatMessage[], imageUrls: string[]): 
   const current = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
   const parts: ContentPart[] = [
     ...current,
-    { type: "text", text: "Abhiraj saved these screenshots or photos in his Memory Vault, and they fit this message. Look at them closely and talk warmly about what you truly see." },
+    { type: "text", text: "Abhiraj saved these screenshots or photos in his Memory Vault. Talk about them only when he asks about them or they truly fit his message; never turn a simple greeting into image talk." },
     ...safeUrls.map((url) => ({ type: "image_url" as const, image_url: { url } })),
   ];
   return messages.map((item, itemIndex) => (itemIndex === index ? { ...item, content: parts } : item));

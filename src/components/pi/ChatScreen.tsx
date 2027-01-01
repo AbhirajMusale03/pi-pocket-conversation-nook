@@ -34,7 +34,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AttachButton, CHAT_ATTACH_ACCEPT } from "@/components/pi/AttachButton";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
-import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
+import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isBareGreeting, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { pullLatest } from "@/lib/pi/cloud-sync";
 import { sliceSafe, stripLoneSurrogates } from "@/lib/pi/uri";
 import type { LiveLocation } from "@/lib/pi/awareness";
@@ -617,7 +617,8 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           const wireMessages = compactWireMessages(trimForRequest(activeMessages), HISTORY_LIMIT);
           const query = latestUserText(wireMessages);
           const saved = getMemories();
-          const relevantMemories = await memoryContext(saved, query);
+          // A simple hi needs no memory retrieval or saved photos; Pi just greets him warmly.
+          const relevantMemories = isBareGreeting(query) ? [] : await memoryContext(saved, query);
           // Send the best-matching memory passages (with full section text) and up to two
           // saved photos that fit this message. The server keeps the whole payload bounded.
           const styleImages: string[] = [];
