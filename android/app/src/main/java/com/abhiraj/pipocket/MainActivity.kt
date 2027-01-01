@@ -1,6 +1,7 @@
 package com.abhiraj.pipocket
 
 import android.Manifest
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -16,6 +17,8 @@ import android.provider.Settings
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.MimeTypeMap
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -48,6 +51,27 @@ class MainActivity : ComponentActivity() {
     private var downloadId: Long = -1L
     private var geoOrigin: String? = null
     private var geoCallback: GeolocationPermissions.Callback? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = fileChooserCallback
+            fileChooserCallback = null
+            if (callback == null) return@registerForActivityResult
+            val uris = mutableListOf<Uri>()
+            if (result.resultCode == Activity.RESULT_OK) {
+                val data = result.data
+                val clip = data?.clipData
+                if (clip != null) {
+                    for (index in 0 until clip.itemCount) {
+                        clip.getItemAt(index)?.uri?.let { uris.add(it) }
+                    }
+                } else {
+                    data?.data?.let { uris.add(it) }
+                }
+            }
+            callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        }
 
     private val locationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
@@ -183,6 +207,44 @@ class MainActivity : ComponentActivity() {
             }
         }
         webView.webChromeClient = object : WebChromeClient() {
+            /**
+             * Opens the native Android photo/document picker for every web file input
+             * anywhere in the app (chat composer, settings, profile). Uses the system
+             * Storage Access Framework, so no storage permission is needed.
+             */
+            override fun onShowFileChooser(
+                view: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                // Finish any older request cleanly before starting a new one.
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+
+                val params = fileChooserParams
+                val multiple = params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+                    val mimeTypes = normalizeMimeTypes(params?.acceptTypes)
+                    if (mimeTypes.isNotEmpty()) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+                    }
+                }
+
+                return try {
+                    fileChooserLauncher.launch(
+                        Intent.createChooser(intent, getString(R.string.pick_file)),
+                    )
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    fileChooserCallback = null
+                    filePathCallback?.onReceiveValue(null)
+                    false
+                }
+            }
+
             /** Cleanly grants live location to the web app after the Android permission prompt. */
             override fun onGeolocationPermissionsShowPrompt(
                 origin: String?,
@@ -212,6 +274,32 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /**
+     * Turns HTML `accept` tokens into Android MIME types for EXTRA_MIME_TYPES.
+     * Returns an empty array for "any file" so the picker shows everything.
+     */
+    private fun normalizeMimeTypes(acceptTypes: Array<String>?): Array<String> {
+        if (acceptTypes == null || acceptTypes.isEmpty()) return emptyArray()
+        val result = LinkedHashSet<String>()
+        for (raw in acceptTypes) {
+            val token = raw.trim().lowercase()
+            if (token.isEmpty()) continue
+            if (token == "*/*") return emptyArray()
+            if (token.contains("/")) {
+                result.add(token)
+                continue
+            }
+            val extension = token.removePrefix(".")
+            if (extension.isEmpty()) continue
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            when {
+                mime != null -> result.add(mime)
+                extension == "md" || extension == "markdown" -> result.add("text/markdown")
+            }
+        }
+        return result.toTypedArray()
     }
 
     /** Keeps every web page inside this app. Only non-web links (mail, phone, app links) leave it. */

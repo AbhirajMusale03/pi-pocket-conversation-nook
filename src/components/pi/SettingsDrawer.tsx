@@ -15,7 +15,7 @@ import {
   Sun,
   Upload,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,8 @@ import {
 } from "@/lib/pi/storage";
 import { checkForAppUpdates } from "@/lib/pwa-register";
 import { cn } from "@/lib/utils";
+
+import { useGlobalFilePicker } from "@/components/pi/GlobalFilePicker";
 
 import { AccountCard } from "./AccountCard";
 import { CustomInstructionsEditor } from "./CustomInstructionsEditor";
@@ -79,9 +81,7 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
   const [savingFiles, setSavingFiles] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const importRef = useRef<HTMLInputElement>(null);
-  const memoryRef = useRef<HTMLInputElement>(null);
-  const styleRef = useRef<HTMLInputElement>(null);
+  const { pickFiles } = useGlobalFilePicker();
 
   const doImport = async (file: File) => {
     try {
@@ -92,11 +92,11 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
     }
   };
 
-  const addMemoryFiles = async (files: FileList, purpose: "memory" | "style") => {
+  const addMemoryFiles = async (files: File[], purpose: "memory" | "style") => {
     setSavingFiles(true);
     try {
       const parts = await Promise.all(
-        [...files].map(async (file) => ({
+        files.map(async (file) => ({
           type: "file" as const,
           filename: file.name,
           mediaType: file.type,
@@ -212,18 +212,19 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
               Shape Pi's warmth, scene pacing and formatting. The default carries Pure Positivity, Highest Inner Reality and a Warm Safe Brotherhood Welcome. These instructions stay editable and follow truthful, safe replies.
             </p>
             <CustomInstructionsEditor key={account.userId ?? "local"} instructions={settings.instructions} defaultInstructions={DEFAULT_INSTRUCTIONS} />
-            <input
-              ref={styleRef}
-              type="file"
-              hidden
-              multiple
-              accept=".pdf,.json,.txt,.md,application/pdf,application/json,text/plain,text/markdown,image/*"
-              onChange={(event) => {
-                if (event.target.files?.length) void addMemoryFiles(event.target.files, "style");
-                event.target.value = "";
+            <Button
+              variant="soft"
+              className="mt-3 w-full rounded-xl"
+              disabled={savingFiles}
+              onClick={() => {
+                void pickFiles({
+                  accept: ".pdf,.json,.txt,.md,application/pdf,application/json,text/plain,text/markdown,image/*",
+                  multiple: true,
+                }).then((files) => {
+                  if (files.length) void addMemoryFiles(files, "style");
+                });
               }}
-            />
-            <Button variant="soft" className="mt-3 w-full rounded-xl" disabled={savingFiles} onClick={() => styleRef.current?.click()}>
+            >
               <Upload /> {savingFiles ? "Reading every readable section…" : "Attach PDF / Photo Style Reference"}
             </Button>
             <p className="mt-2 text-xs text-muted-foreground">
@@ -290,18 +291,19 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
                 ))}
               </ul>
             )}
-            <input
-              ref={memoryRef}
-              type="file"
-              multiple
-              hidden
-              accept=".json,.txt,.md,.markdown,.pdf,image/*,application/json,text/plain,text/markdown,application/pdf"
-              onChange={(event) => {
-                if (event.target.files?.length) void addMemoryFiles(event.target.files, "memory");
-                event.target.value = "";
+            <Button
+              variant="soft"
+              className="w-full rounded-xl"
+              disabled={savingFiles}
+              onClick={() => {
+                void pickFiles({
+                  accept: ".json,.txt,.md,.markdown,.pdf,image/*,application/json,text/plain,text/markdown,application/pdf",
+                  multiple: true,
+                }).then((files) => {
+                  if (files.length) void addMemoryFiles(files, "memory");
+                });
               }}
-            />
-            <Button variant="soft" className="w-full rounded-xl" disabled={savingFiles} onClick={() => memoryRef.current?.click()}>
+            >
               <Upload /> Add Memory File (PDF / TXT / MD / JSON / Photo)
             </Button>
           </Section>
@@ -316,20 +318,18 @@ export function SettingsDrawer({ open, onOpenChange, onContinueScene, onOpenChat
                 <FileText /> {exportingPdf ? "Creating…" : "Export PDF"}
               </Button>
             </div>
-            <Button variant="quiet" className="mt-2 w-full rounded-xl" onClick={() => importRef.current?.click()}>
+            <Button
+              variant="quiet"
+              className="mt-2 w-full rounded-xl"
+              onClick={() => {
+                void pickFiles({ accept: ".json,application/json" }).then((files) => {
+                  const file = files[0];
+                  if (file) void doImport(file);
+                });
+              }}
+            >
               <Upload /> Restore JSON backup
             </Button>
-            <input
-              ref={importRef}
-              type="file"
-              hidden
-              accept=".json,application/json"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void doImport(file);
-                event.target.value = "";
-              }}
-            />
           </Section>
 
         </div>

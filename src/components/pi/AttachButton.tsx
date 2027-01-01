@@ -1,10 +1,11 @@
 import { Paperclip } from "lucide-react";
-import { useCallback, useRef, type ChangeEvent } from "react";
+import { useCallback } from "react";
 
 import {
   PromptInputButton,
   usePromptInputAttachments,
 } from "@/components/ai-elements/prompt-input";
+import { useGlobalFilePicker } from "@/components/pi/GlobalFilePicker";
 
 /** Everything the 📎 button accepts: photos, audio, video, PDFs, text, markdown, JSON and code files. */
 export const CHAT_ATTACH_ACCEPT =
@@ -12,37 +13,18 @@ export const CHAT_ATTACH_ACCEPT =
 
 /**
  * One-tap attach button in the composer bar (📎): photos and files.
- * The real file input sits invisibly over the button with an explicit ref, so a
- * tap in an Android APK WebView reaches the input directly and opens the native
- * photos/documents picker. The button also calls `.click()` on the same ref.
+ * It opens the app-wide GlobalFilePicker, which clicks a mounted real file input
+ * directly inside the tap gesture so the native Android APK picker opens.
  */
 export function AttachButton() {
-  const { files, add, openFileDialog, fileInputRef } = usePromptInputAttachments();
-  const nativeInputRef = useRef<HTMLInputElement | null>(null);
+  const { files, add } = usePromptInputAttachments();
+  const { pickFiles } = useGlobalFilePicker();
 
   const openPicker = useCallback(() => {
-    const input = nativeInputRef.current ?? fileInputRef.current;
-    if (!input) {
-      openFileDialog();
-      return;
-    }
-    // Clear any previous pick so choosing the same file again still fires change.
-    try {
-      input.value = "";
-    } catch {
-      // Some WebViews lock the value setter; clicking still opens the picker.
-    }
-    input.click();
-  }, [fileInputRef, openFileDialog]);
-
-  const handlePicked = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const picked = event.currentTarget.files;
-      if (picked && picked.length > 0) add(picked);
-      event.currentTarget.value = "";
-    },
-    [add],
-  );
+    void pickFiles({ accept: CHAT_ATTACH_ACCEPT, multiple: true }).then((picked) => {
+      if (picked.length > 0) add(picked);
+    });
+  }, [add, pickFiles]);
 
   return (
     <span className="relative inline-flex shrink-0 items-center justify-center">
@@ -65,18 +47,6 @@ export function AttachButton() {
           </span>
         )}
       </PromptInputButton>
-      {/* Visually hidden but full-size, not display:none, so Android WebView opens the picker. */}
-      <input
-        ref={nativeInputRef}
-        type="file"
-        accept={CHAT_ATTACH_ACCEPT}
-        multiple
-        onChange={handlePicked}
-        className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
-        tabIndex={-1}
-        aria-hidden="true"
-        data-pi-native-file-input=""
-      />
     </span>
   );
 }
