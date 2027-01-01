@@ -21,6 +21,7 @@ import {
   THREAD_TIMELINE_HEADER,
   threadTimeline,
   toChatMessages,
+  withClosingSignature,
   withMemoryImages,
   withStyleReferences,
 } from "@/lib/pi/convert";
@@ -356,11 +357,12 @@ async function handleChatPost(request: Request): Promise<Response> {
               skips.push(skip);
             },
           });
+          const reply = withClosingSignature(result.text);
           return jsonReply({
-            reply: result.text,
-            text: result.text,
-            content: result.text,
-            message: result.text,
+            reply,
+            text: reply,
+            content: reply,
+            message: reply,
             model: result.model,
             skipped: skips,
             providerStatus: { skipped: skips },

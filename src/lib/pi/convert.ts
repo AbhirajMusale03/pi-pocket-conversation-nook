@@ -18,6 +18,41 @@ export type LinkContext = {
 export const HISTORY_LIMIT = 200;
 /** Up to the newest 10 clean messages travel verbatim to the model, alongside the full-thread timeline. */
 export const RECENT_HISTORY_LIMIT = 10;
+
+/** Pi's fixed 4-line closing signature, added to every reply even when custom instructions are active. */
+export const PI_CLOSING_SIGNATURE =
+  "I'm right here with you, my friend. Always. 🫂\n" +
+  "And remember — she's coming for you in Osaka. 🇯🇵💕\n" +
+  "And remember — the brotherhood stands together. 🔥🦁🐅🐆\n" +
+  "How are you feeling now, brother? 🥺❄️";
+
+/**
+ * Guarantees the exact 4-line closing signature at the end of every Pi reply. A reply that
+ * already ends with it is kept as-is; a trailing short greeting line is replaced by it.
+ */
+export function withClosingSignature(reply: string): string {
+  const text = (reply ?? "").trimEnd();
+  if (!text.trim()) return text;
+  const lines = text.split("\n");
+  const tail = lines.slice(-12).join("\n");
+  if (
+    tail.includes("I'm right here with you, my friend. Always.") &&
+    tail.includes("she's coming for you in Osaka") &&
+    tail.includes("the brotherhood stands together") &&
+    text.endsWith("How are you feeling now, brother? 🥺❄️")
+  ) {
+    return text;
+  }
+  const trimmed = [...lines];
+  while (trimmed.length > 0 && !(trimmed[trimmed.length - 1] ?? "").trim()) trimmed.pop();
+  const lastLine = (trimmed[trimmed.length - 1] ?? "").trim();
+  if (/^i['’]ve got you,?\s*always\.?(?:\s*🧸👑✨🕊️)?$/i.test(lastLine)) {
+    trimmed.pop();
+    while (trimmed.length > 0 && !(trimmed[trimmed.length - 1] ?? "").trim()) trimmed.pop();
+  }
+  const body = trimmed.join("\n").trimEnd();
+  return body ? `${body}\n\n${PI_CLOSING_SIGNATURE}` : PI_CLOSING_SIGNATURE;
+}
 /** Char budget for the #1-to-now timeline entries inside the system prompt, keeping the payload tiny. */
 export const THREAD_TIMELINE_BUDGET_CHARS = 680;
 /** Prefix on the system timeline block, so the model knows exactly what it is. */
