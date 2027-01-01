@@ -7,7 +7,7 @@ import { extractUrls, platformOf, readMeta } from "@/lib/pi/links";
 import { adaptForModel, BACKUP_MODELS, canHandle, CLOUDFLARE_AI_MODELS, CLOUDFLARE_ATTEMPT_MS, cloudflareAiUrl, completeWithBackup, FAST_CHAIN_BUDGET_MS, FIRST_TOKEN_MS, FREE_MODELS, FREQUENCY_PENALTY, GEMINI_API_BASE, GEMINI_MODELS, GEMINI_THINKING_LEVEL, geminiUrl, isGeminiKey, isUnusableReply, MODEL_ATTEMPT_MS, modelOrder, OPENROUTER_PLUGINS, OPENROUTER_URL, OpenRouterError, PRESENCE_PENALTY, resolveProviderKeys, RESPONSE_TIMEOUT_MS, sanitizeConversation, streamWithBackup, streamWithFallback, thinkingLevelFor, toGeminiBody } from "@/lib/pi/openrouter";
 import { DEFAULT_SETTINGS, stripHeavyMedia } from "@/lib/pi/storage";
 import type { PiUIMessage } from "@/lib/pi/types";
-import { buildSystemPrompt, PI_CORE_PROMPT, PI_SEARCH_GUIDANCE } from "@/lib/pi/prompt";
+import { buildSystemPrompt, PI_CORE_PROMPT, PI_ENGINEERING_BRAIN, PI_SEARCH_GUIDANCE, wantsEngineeringBrain } from "@/lib/pi/prompt";
 import { bingSearchUrl, buildSearchQuery, cleanReplyText, googleNewsSearchUrl, googleResearchUrl, googleSearchUrl, jinaReaderUrl, liveSearchContext, rememberedResearch, resolvePronouns, resolveResultUrl, searchNote, searchOffNote, searchQuery, stripRawHtml, wantsPersonStudy, wantsSearch, webSearch } from "@/lib/pi/search";
 import { speakableText, speechLang } from "@/lib/pi/speech";
 
@@ -713,6 +713,52 @@ describe("Pi prompt and history", () => {
     expect(trimmed[0]?.parts[0]?.type).toBe("text");
     expect(trimmed[2]?.parts[0]?.type).toBe("file");
   });
+
+  it("passes attached file previews and the newest photo to the model together", () => {
+    const sent = toChatMessages(
+      [
+        {
+          role: "user",
+          parts: [
+            {
+              type: "data-attachment",
+              data: { name: "notes.md", kind: "markdown", text: "# Study plan\nChapter 4", size: 20 },
+            },
+            { type: "file", mediaType: "image/jpeg", url: "data:image/jpeg;base64,AAA", filename: "photo.jpg" },
+            { type: "text", text: "Read both please" },
+          ],
+        },
+      ],
+      "Be kind.",
+    );
+    const last = sent.at(-1);
+    expect(Array.isArray(last?.content)).toBe(true);
+    const json = JSON.stringify(last?.content);
+    expect(json).toContain("notes.md");
+    expect(json).toContain("Chapter 4");
+    expect(json).toContain('"type":"image_url"');
+  });
+
+  it("uses a vision model first when a photo is attached, even if a text-only model is preferred", async () => {
+    const { impl, calls } = mockFetch({ "google/gemma-4-31b-it:free": () => sse(["I see it 🌸"]) });
+    await streamWithFallback({
+      ...base,
+      preferredModel: "z-ai/glm-5.3:free",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "What is this?" },
+            { type: "image_url", image_url: { url: "data:image/jpeg;base64,AAA" } },
+          ],
+        },
+      ],
+      fetchImpl: impl,
+    });
+    expect(calls[0]).not.toBe("z-ai/glm-5.3:free");
+    expect(canHandle(calls[0] ?? "", "image")).toBe(true);
+    expect(calls).toContain("google/gemma-4-31b-it:free");
+  });
 });
 
 describe("Pi media links", () => {
@@ -765,6 +811,18 @@ describe("Pi's heart", () => {
     expect(prompt.startsWith(`${PI_CORE_PROMPT}\n\n`)).toBe(true);
     expect(prompt).toContain("Quick & Heartfelt");
     expect(prompt.length).toBeLessThanOrEqual(1_800);
+  });
+
+  it("adds the engineering brain only for code, debugging and architecture requests", () => {
+    expect(wantsEngineeringBrain("Why does the Vercel build fail with a TypeScript error?")).toBe(true);
+    expect(wantsEngineeringBrain("Please refactor this React component")).toBe(true);
+    expect(wantsEngineeringBrain("Look at this file", ["ChatScreen.tsx"])).toBe(true);
+    expect(wantsEngineeringBrain("I studied for my exam test today")).toBe(false);
+    expect(wantsEngineeringBrain("I feel a little low tonight")).toBe(false);
+    expect(buildSystemPrompt("thinking", [])).not.toContain(PI_ENGINEERING_BRAIN);
+    const prompt = buildSystemPrompt("thinking", [], "", "", "", "", true);
+    expect(prompt).toContain(PI_ENGINEERING_BRAIN);
+    expect(prompt.startsWith(`${PI_CORE_PROMPT}\n\n`)).toBe(true);
   });
 });
 

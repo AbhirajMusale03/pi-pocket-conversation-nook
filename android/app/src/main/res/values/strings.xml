@@ -7,4 +7,5 @@
     <string name="update_banner_close">Hide update banner</string>
     <string name="update_downloading">Downloading update… Tap to install when ready</string>
     <string name="update_failed">Update download failed — Tap to retry</string>
+    <string name="pick_file">Choose a photo or file</string>
 </resources>

@@ -2,7 +2,7 @@ import { useChat } from "@ai-sdk/react";
 import { useNavigate } from "@tanstack/react-router";
 import { DefaultChatTransport } from "ai";
 import { nanoid } from "nanoid";
-import { Archive, History, Paperclip, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
+import { Archive, History, Plus, RotateCcw, Settings, Sparkles } from "lucide-react";
 import {
   Fragment,
   forwardRef,
@@ -26,13 +26,13 @@ import {
 } from "@/components/ai-elements/conversation";
 import {
   PromptInput,
-  PromptInputButton,
   PromptInputSubmit,
   PromptInputTextarea,
   usePromptInputAttachments,
   type PromptInputMessage,
 } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
+import { AttachButton, CHAT_ATTACH_ACCEPT } from "@/components/pi/AttachButton";
 import { documentsToMemories, MAX_FILE_BYTES, processFiles, toPreview } from "@/lib/pi/attachments";
 import { FRESH_PAGE_ID_PREFIX, FRESH_PAGE_LABEL, HISTORY_LIMIT, freshPageStart, isFreshPageDivider, isStaleRefusalTurn, latestUserText, stripFailedTurns, trimForRequest, type WireMessage } from "@/lib/pi/convert";
 import { pullLatest } from "@/lib/pi/cloud-sync";
@@ -98,31 +98,9 @@ function SubmitButton({
 /** Minimum time the writing pen stays visible before Pi's reply is revealed. */
 const TYPING_MIN_MS = 4000;
 
-/** Everything the 📎 button accepts: screenshots/photos (image/*) and readable files. */
-const CHAT_ATTACH_ACCEPT =
-  "image/*,audio/*,video/*,.pdf,.txt,.md,.markdown,.json,application/pdf,application/json,text/plain,text/markdown";
-
-/** One-tap attach button in the composer bar (📎): screenshots, photos and files. */
-function AttachButton() {
-  const { files, openFileDialog } = usePromptInputAttachments();
-  return (
-    <PromptInputButton
-      type="button"
-      aria-label="Attach screenshot, photo or file"
-      title="Attach screenshot, photo or file"
-      tooltip="Attach screenshot, photo or file"
-      onClick={openFileDialog}
-      className="relative shrink-0 rounded-full text-foreground/80 hover:text-foreground"
-    >
-      <Paperclip className="size-4" />
-      {files.length > 0 && (
-        <span className="pointer-events-none absolute -right-0.5 -top-0.5 grid size-3.5 place-items-center rounded-full bg-sanctuary-gold text-[0.55rem] font-bold text-[#1B1503]">
-          {files.length}
-        </span>
-      )}
-    </PromptInputButton>
-  );
-}
+/** Memory vault payload: best 3 passages, up to 5,000 characters each, so Pi really remembers. */
+const MEMORY_PAYLOAD_COUNT = 3;
+const MEMORY_PAYLOAD_CHARS = 5_000;
 
 /** True when a reply begins with an HTML document marker instead of real words. */
 function isRawHtmlReply(text: string): boolean {
@@ -640,9 +618,13 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
           const query = latestUserText(wireMessages);
           const saved = getMemories();
           const relevantMemories = await memoryContext(saved, query);
-          // Images are not sent: the whole request must stay under 3.5 KB (no HTTP 413).
+          // Send the best-matching memory passages (with full section text) and up to two
+          // saved photos that fit this message. The server keeps the whole payload bounded.
           const styleImages: string[] = [];
-          const memoryImages: string[] = [];
+          const memoryImages = relevantMemories
+            .map((memory) => memory.image)
+            .filter((image): image is string => Boolean(image))
+            .slice(0, 2);
           return {
             body: {
               id,
@@ -651,9 +633,9 @@ export default function ChatScreen({ threadId }: { threadId: string }) {
               stream: false,
               singlePacket: true,
               responseType: "json",
-              memories: relevantMemories.slice(0, 2).map((memory) => ({
-                name: String(memory.name ?? "").slice(0, 80),
-                text: String(memory.text ?? "").slice(0, 120),
+              memories: relevantMemories.slice(0, MEMORY_PAYLOAD_COUNT).map((memory) => ({
+                name: String(memory.name ?? "").slice(0, 120),
+                text: String(memory.text ?? "").slice(0, MEMORY_PAYLOAD_CHARS),
               })),
               instructions: String(current.instructions ?? "").slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS),
               model: current.model,

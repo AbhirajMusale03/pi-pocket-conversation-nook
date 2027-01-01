@@ -26,7 +26,7 @@ import {
 import { readLinks } from "@/lib/pi/links";
 import { completeWithBackup, resolveProviderKeys, sanitizeConversation, FAST_CHAIN_BUDGET_MS, type ChatMessage, type ProviderSkip } from "@/lib/pi/openrouter";
 import { DEFAULT_INSTRUCTIONS } from "@/lib/pi/preferences";
-import { buildSystemPrompt } from "@/lib/pi/prompt";
+import { buildSystemPrompt, wantsEngineeringBrain } from "@/lib/pi/prompt";
 import {
   buildSearchQuery,
   liveSearchContext,
@@ -105,7 +105,26 @@ function buildPlaceOutcome(location: LiveLocation, places: PlaceInfo[], query: s
 
 /** Safe outer cap so a huge thread still never hits HTTP 413. */
 const MAX_CHAT_PAYLOAD_CHARS = 240_000;
-const MAX_SYSTEM_PROMPT_CHARS = 16_000;
+/** Room for the base prompt plus the whole Memory Vault budget (40,000 chars). */
+const MAX_SYSTEM_PROMPT_CHARS = 60_000;
+
+/** Replaces every media part with a short honest note, keeping all text words. */
+function stripMediaParts(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((message) => {
+    if (typeof message.content === "string") return message;
+    const parts = message.content.map((part) => {
+      if (part.type === "text") return part;
+      const note =
+        part.type === "image_url"
+          ? "[shared a photo earlier]"
+          : part.type === "input_audio"
+            ? "[shared an audio clip earlier]"
+            : "[shared a video earlier]";
+      return { type: "text" as const, text: note };
+    });
+    return { ...message, content: parts.map((part) => (part as { text: string }).text).join("\n") };
+  });
+}
 
 /**
  * Keeps complete conversation memory: every clean message and multimodal image part travels
@@ -127,6 +146,29 @@ function compactChatPayload(messages: ChatMessage[]): ChatMessage[] {
   const payloadSize = () => JSON.stringify([...system, ...conversation]).length;
   while (conversation.length > 2 && payloadSize() > MAX_CHAT_PAYLOAD_CHARS) {
     conversation = conversation.slice(1);
+  }
+  // Two huge turns can still exceed the limit (for example several large photos in one
+  // message). Keep every word: first turn older media into short notes, then drop the
+  // oldest photos of the newest message until the payload fits.
+  if (payloadSize() > MAX_CHAT_PAYLOAD_CHARS && conversation.length > 0) {
+    const lastIndex = conversation.length - 1;
+    conversation = conversation.map((message, index) =>
+      index === lastIndex || typeof message.content === "string"
+        ? message
+        : { ...message, content: stripMediaParts([message])[0]?.content ?? message.content },
+    );
+    while (payloadSize() > MAX_CHAT_PAYLOAD_CHARS) {
+      const last = conversation[lastIndex];
+      if (!last || typeof last.content === "string") break;
+      const firstMedia = last.content.findIndex((part) => part.type !== "text");
+      if (firstMedia === -1) break;
+      const next = last.content.filter((_, index) => index !== firstMedia);
+      conversation = conversation.map((message, index) =>
+        index === lastIndex
+          ? { ...message, content: next.length === 1 && next[0]?.type === "text" ? next[0].text : next }
+          : message,
+      );
+    }
   }
   return sanitizeConversation([...system, ...conversation]).filter((message) => {
     if (message.role === "system") return true;
@@ -267,6 +309,15 @@ async function handleChatPost(request: Request): Promise<Response> {
         // Pi always carries Abhiraj's Custom Instructions and Memory Vault, so every reply
         // sounds like a loving older brother who already knows him deeply.
         const instructions = parsed.instructions.trim() || DEFAULT_INSTRUCTIONS;
+        // Last user message's file names, so a code or config file turns on the engineering brain.
+        const lastUser = messages[messages.length - 1];
+        const attachedNames: string[] = [];
+        for (const part of lastUser?.parts ?? []) {
+          if (part.type !== "data-attachment") continue;
+          const data = part["data"] as { name?: unknown } | undefined;
+          if (typeof data?.name === "string") attachedNames.push(data.name);
+        }
+        const engineering = wantsEngineeringBrain(userText, attachedNames);
         // Merge any consecutive same-role turns with a newline so roles always alternate
         // and double-sends or retries never trigger a 400 Bad Request.
         const chatMessages = compactChatPayload(sanitizeConversation(
@@ -275,7 +326,7 @@ async function handleChatPost(request: Request): Promise<Response> {
               toChatMessages(
                 messages,
                 // Always use the deepest, most thoughtful voice, silently in the background.
-                buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext, timeline),
+                buildSystemPrompt("thinking", parsed.memories, instructions, research, locationContext, timeline, engineering),
                 links,
               ),
               parsed.styleImages,

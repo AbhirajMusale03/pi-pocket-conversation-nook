@@ -1,6 +1,7 @@
 /** Turns picked files into message parts: photos are shrunk, documents become readable text. */
 import type { FileUIPart } from "ai";
 
+import { dataUrlToBytesSync } from "./file-reader";
 import { indexDocument } from "./memory-client";
 import type { AttachmentData, AttachmentKind, Memory } from "./types";
 
@@ -10,7 +11,30 @@ export const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 /** Pi listens to the first five minutes of any audio. */
 export const MAX_AUDIO_SECONDS = 300;
 /** Only this much of a file is kept inside the chat bubble; the WHOLE file goes to memory. */
-const PREVIEW_CHARS = 4_000;
+const PREVIEW_CHARS = 12_000;
+
+/** Source-code and markup files Pi can read as plain text. */
+const CODE_EXT =
+  /\.(js|jsx|ts|tsx|mjs|cjs|py|java|kt|kts|swift|c|h|cpp|hpp|cs|go|rs|rb|php|sh|bash|zsh|sql|css|scss|less|html|htm|xml|svg|vue|svelte|yaml|yml|toml|ini|conf|csv|tsv|gradle|dart|lua|r|pl)$/;
+const CODE_MIME = /(javascript|ecmascript|typescript|x-python|x-java|x-c\+\+|x-c|x-sh|x-httpd-php|sql|yaml|toml|csv|xml)/i;
+
+/** True for readable code, markup, style, data and config files. */
+export function isCodeFile(name: string, mediaType: string): boolean {
+  return CODE_EXT.test(name.toLowerCase()) || CODE_MIME.test(mediaType);
+}
+
+/** Short badge label shown on a file preview box. */
+export function fileBadge(name: string, mediaType: string): string {
+  const lower = name.toLowerCase();
+  if (mediaType.startsWith("image/")) return "Photo";
+  if (mediaType.startsWith("audio/")) return "Audio";
+  if (mediaType.startsWith("video/")) return "Video";
+  if (mediaType === "application/pdf" || lower.endsWith(".pdf")) return "PDF";
+  if (mediaType === "application/json" || lower.endsWith(".json")) return "JSON";
+  if (mediaType === "text/markdown" || lower.endsWith(".md") || lower.endsWith(".markdown")) return "Markdown";
+  if (isCodeFile(name, mediaType)) return "Code";
+  return "Text";
+}
 
 export type ProcessedParts = {
   images: FileUIPart[];
@@ -32,10 +56,20 @@ export function kindOf(name: string, mediaType: string): AttachmentKind | "image
   if (mediaType === "application/json" || lower.endsWith(".json")) return "json";
   if (mediaType === "text/markdown" || lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
   if (mediaType.startsWith("text/") || lower.endsWith(".txt")) return "text";
+  // Code, markup, style, config and CSV files travel as readable plain text.
+  if (isCodeFile(name, mediaType)) return "text";
   return null;
 }
 
 async function dataUrlToBytes(url: string): Promise<Uint8Array> {
+  // Decode data URLs directly first: some Android WebViews block fetch() on data: URLs.
+  if (url.startsWith("data:")) {
+    try {
+      return dataUrlToBytesSync(url);
+    } catch {
+      // Fall through to fetch for unusual payloads.
+    }
+  }
   const res = await fetch(url);
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -147,12 +181,21 @@ export async function processFiles(files: FileUIPart[]): Promise<ProcessedParts>
     const kind = kindOf(name, file.mediaType ?? "");
     try {
       if (!kind) {
-        result.errors.push(`${name}: Pi can take photos, audio, videos, PDFs, JSON, TXT and Markdown files.`);
+        result.errors.push(`${name}: Pi can take photos, audio, videos, PDFs, JSON, TXT, Markdown and code files.`);
         continue;
       }
       if (kind === "image") {
-        const url = await shrinkImage(file.url);
-        result.images.push({ type: "file", mediaType: "image/jpeg", filename: name, url });
+        let url: string;
+        try {
+          url = await shrinkImage(file.url);
+        } catch {
+          // Some browsers cannot decode certain photos (for example HEIC). Send the
+          // original when it is already a valid server URL so vision still gets a chance.
+          if (!/^(?:data:image\/|https?:\/\/)/i.test(file.url)) throw new Error("image decode failed");
+          url = file.url;
+        }
+        const mediaType = url.startsWith("data:image/jpeg") ? "image/jpeg" : file.mediaType || "image/jpeg";
+        result.images.push({ type: "file", mediaType, filename: name, url });
         continue;
       }
       if (kind === "audio") {
