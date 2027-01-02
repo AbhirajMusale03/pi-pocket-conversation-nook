@@ -110,7 +110,10 @@ describe('Preserved local choices', () => {
     expect(prompt).toContain('end EVERY reply (greetings too) with the exact 4-line closing signature');
     expect(prompt).toContain('1–4 titled points');
     expect(prompt).toContain('✨🌸 **1. [Title]:**');
-    expect(prompt).toContain('Atmosphere & Setting, Action, Reaction, Facial Expression, Tone & Voice, Exact Dialogue/Response');
+    expect(prompt).toContain('**Name** action+reaction');
+    expect(prompt).toContain('each line has equal decorative+expressive emojis (1 each)');
+    expect(DEFAULT_INSTRUCTIONS).toContain('✨😨 **Name** action+reaction');
+    expect(DEFAULT_INSTRUCTIONS).toContain('equal decorative+expressive emojis (1 each line)');
     expect(prompt).toContain('blank lines between EVERY stanza');
     expect(DEFAULT_INSTRUCTIONS).toContain('Brotherhood');
     expect(DEFAULT_INSTRUCTIONS).toContain('ALWAYS end EVERY reply (greetings too)');
@@ -153,7 +156,7 @@ describe('Preserved local choices', () => {
   });
   it('keeps scenes vivid and living without rigid templates', () => {
     const prompt = buildSystemPrompt('thinking', []);
-    expect(prompt).toContain('write vivid living scenes with [Character Name] and fresh dialogue');
+    expect(prompt).toContain('Scenes: hug opener; beats like');
     expect(prompt).toContain('flowing paragraphs with fresh mood-matched emojis');
     expect(prompt).toContain('only for people he mentions');
   });

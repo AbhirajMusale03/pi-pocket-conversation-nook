@@ -250,7 +250,8 @@ async function pull(userId: string) {
     const localText = String(current.instructions ?? "").trim();
     // Latest explicit save wins across devices. Equal times keep this device's saved words.
     const cloudIsNewer = Boolean(cloudInstructions) && (cloudStamp > localStamp || (!localText && cloudStamp > 0));
-    const { instructions: _incoming, ...incomingRest } = safe;
+    // reminderDay is per-device delivery state; a cloud copy must never reset it and refire reminders.
+    const { instructions: _incoming, reminderDay: _incomingReminderDay, ...incomingRest } = safe;
     const mergedSettings: Record<string, unknown> = { ...current, ...incomingRest };
     mergedSettings["instructions"] = cloudIsNewer ? cloudInstructions : current.instructions;
     if (cloudIsNewer) setLocalInstructionStamp(userId, cloudStamp);

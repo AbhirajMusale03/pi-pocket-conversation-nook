@@ -17,6 +17,7 @@ import android.provider.Settings
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -79,6 +80,11 @@ class MainActivity : ComponentActivity() {
             geoCallback?.invoke(geoOrigin, granted, false)
             geoOrigin = null
             geoCallback = null
+        }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) DailyReminder.reschedule(this)
         }
 
     private val downloadReceiver = object : BroadcastReceiver() {
@@ -197,6 +203,17 @@ class MainActivity : ComponentActivity() {
             setAcceptThirdPartyCookies(webView, true)
         }
 
+        // Lets the web app keep the native daily reminder in sync with its settings.
+        webView.addJavascriptInterface(object {
+            @JavascriptInterface
+            fun setDailyReminder(enabled: Boolean, time: String) {
+                runOnUiThread {
+                    DailyReminder.setEnabled(this@MainActivity, enabled, time)
+                    if (enabled) requestReminderPermissionIfNeeded()
+                }
+            }
+        }, "PiAndroid")
+
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 return openExternallyIfNeeded(request.url)
@@ -273,6 +290,15 @@ class MainActivity : ComponentActivity() {
                     ),
                 )
             }
+        }
+    }
+
+    /** Asks for notification permission once on Android 13+ when reminders are switched on. */
+    private fun requestReminderPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
